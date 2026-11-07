@@ -70,6 +70,7 @@ from winnie_api.proactive.adapters import (
 )
 from winnie_api.schedule.router import router as schedule_router
 from winnie_api.schedule.service import ScheduleService, ScheduleUnavailable
+from winnie_api.senses.router import router as senses_router
 from winnie_api.settings import Settings, load_settings
 from winnie_api.usage.balances import BalanceService
 from winnie_api.usage.router import router as usage_router
@@ -245,6 +246,10 @@ def create_app(
         app.state.default_user_id = resolved.meetings.default_user_id
         app.state.index_base_url = resolved.index.base_url if resolved.index.enabled else ""
         app.state.index_timeout = resolved.index.timeout_seconds
+        app.state.senses_base_url = (
+            resolved.senses.base_url if resolved.senses.enabled else ""
+        )
+        app.state.senses_timeout = resolved.senses.timeout_seconds
         app.state.http = http_client
         app.state.runtime = runtime
         app.state.assistant_service = None
@@ -480,6 +485,11 @@ def create_app(
     # router only proxies to it, so the host owns the mount.
     if resolved.index.enabled:
         app.include_router(index_router, prefix="/api/v1")
+    # The room camera is the same shape: the daemon owns the device and this
+    # host proxies it, so a client never learns the daemon's port and never
+    # reaches it without a session.
+    if resolved.senses.enabled:
+        app.include_router(senses_router, prefix="/api/v1")
     if resolved.ai.enabled:
         app.include_router(ai_router, prefix="/api/v1")
         # Voice chat is a short ASR call on the same binding as meeting notes,

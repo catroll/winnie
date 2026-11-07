@@ -10,6 +10,7 @@ import shutil
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from . import clips
 from .segment import prune_index
 
 
@@ -24,6 +25,7 @@ def prune(root: Path, days: int, now: datetime | None = None) -> dict:
             "removed_days": [],
             "removed_bytes": 0,
             "pruned_index": 0,
+            "pruned_clips": 0,
         }
     today = (now or datetime.now()).date()
     cutoff = today - timedelta(days=days - 1)
@@ -47,12 +49,16 @@ def prune(root: Path, days: int, now: datetime | None = None) -> dict:
 
     freed += _prune_failed(root / "failed", cutoff)
     pruned = prune_index(root)
+    # MP4s are a disposable cache; they are kept for a week, not for the whole
+    # retention window, because a clip can be rebuilt from its Matroska source.
+    pruned_clips = clips.prune(root, days=min(days, clips.CACHE_DAYS), now=now)
     return {
         "enabled": True,
         "cutoff": cutoff.isoformat(),
         "removed_days": removed,
         "removed_bytes": freed,
         "pruned_index": pruned,
+        "pruned_clips": pruned_clips,
     }
 
 

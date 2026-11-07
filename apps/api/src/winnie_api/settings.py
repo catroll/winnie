@@ -44,6 +44,21 @@ class IndexConfig(BaseModel):
     timeout_seconds: float = 60.0
 
 
+class SensesConfig(BaseModel):
+    """Where the room-camera daemon listens, if it is running.
+
+    The daemon binds loopback because it owns the one process allowed to open
+    the camera; the console and the phone reach video through this API instead,
+    with the session they already have.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    base_url: str = "http://127.0.0.1:8077"
+    timeout_seconds: float = 30.0
+
+
 class ScheduleConfig(BaseModel):
     """The owner's weekly schedule tree (WLB ``work/``).
 
@@ -89,6 +104,7 @@ class Settings(BaseModel):
     proactive: ProactiveConfig = Field(default_factory=ProactiveConfig)
     push: PushConfig = Field(default_factory=PushConfig)
     index: IndexConfig = Field(default_factory=IndexConfig)
+    senses: SensesConfig = Field(default_factory=SensesConfig)
     schedule: ScheduleConfig = Field(default_factory=ScheduleConfig)
     ai: AIConfig = Field(default_factory=AIConfig)
     usage: UsageConfig = Field(default_factory=UsageConfig)

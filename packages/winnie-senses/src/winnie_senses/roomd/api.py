@@ -1,21 +1,30 @@
 """Loopback HTTP API for the room daemon.
 
 Small on purpose: the daemon is the only process allowed to touch the camera,
-so everything else — snapshot, state, segments, release — goes through here.
+so everything else — snapshot, state, segments, clips, release — goes through
+here.  The API server in ``apps/api`` proxies these routes to the console and
+the Android client, which is why nothing here needs its own login: it is bound
+to 127.0.0.1 and only reachable from the same host.
 """
 
 from __future__ import annotations
 
 import json
+import re
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from . import clips
 from .service import RoomService
+
+_DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+_SEGMENT = re.compile(r"^\d{4}(-\d+)?\.mkv$")
 
 
 class _Handler(BaseHTTPRequestHandler):
     service: RoomService  # set by `make_server`
-    server_version = "winnie-roomd/0.1"
+    server_version = "winnie-roomd/0.2"
 
     def log_message(self, format: str, *args) -> None:  # noqa: A002 - stdlib name
         return  # per-request noise belongs in the access log, not the daemon log
@@ -33,36 +42,141 @@ class _Handler(BaseHTTPRequestHandler):
     def _not_found(self) -> None:
         self._json({"error": "not found", "path": self.path}, status=404)
 
+    def _snapshot(self) -> None:
+        jpeg = self.service.snapshot()
+        if jpeg is None:
+            self._json({"error": "no frame yet"}, status=503)
+            return
+        self.send_response(200)
+        self.send_header("Content-Type", "image/jpeg")
+        self.send_header("Content-Length", str(len(jpeg)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(jpeg)
+
+    def _clip(self, day: str, name: str, *, body: bool = True) -> None:
+        root = self.service.cfg.out_dir
+        if not _DAY.match(day) or not _SEGMENT.match(name):
+            self._json({"error": "clip needs a date (YYYY-MM-DD) and a name"}, status=400)
+            return
+        source = root / "segments" / day / name
+        if not source.is_file():
+            self._json({"error": "no such clip", "date": day, "name": name}, status=404)
+            return
+        try:
+            mp4 = clips.remux(source, root)
+        except Exception as exc:  # a broken minute must not take the daemon down
+            self._json({"error": f"cannot remux clip: {exc}"}, status=500)
+            return
+        self._file(mp4, "video/mp4", body=body)
+
+    def _file(self, path: Path, content_type: str, *, body: bool = True) -> None:
+        """Serve a file with Range support, which phone players require."""
+        size = path.stat().st_size
+        start, end, status = 0, size - 1, 200
+        spec = self.headers.get("Range", "")
+        if spec.startswith("bytes=") and size > 0:
+            first = spec[6:].split(",", 1)[0].strip()
+            left, _, right = first.partition("-")
+            try:
+                if left:
+                    start = int(left)
+                    end = int(right) if right else size - 1
+                elif right:  # suffix range: the last N bytes
+                    start = max(0, size - int(right))
+                    end = size - 1
+            except ValueError:
+                start, end = 0, size - 1
+            start = max(0, start)
+            end = min(size - 1, end)
+            status = 206 if start <= end else 416
+
+        if status == 416:
+            self.send_response(416)
+            self.send_header("Content-Range", f"bytes */{size}")
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+            return
+
+        length = end - start + 1
+        self.send_response(status)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(length))
+        self.send_header("Accept-Ranges", "bytes")
+        if status == 206:
+            self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+        self.send_header("Cache-Control", "private, max-age=600")
+        self.end_headers()
+        if not body:
+            return
+        try:
+            with path.open("rb") as handle:
+                handle.seek(start)
+                remaining = length
+                while remaining > 0:
+                    chunk = handle.read(min(65536, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            return  # the viewer closed the player mid-clip; not an error here
+
     # ---- routes --------------------------------------------------------
 
     def do_GET(self) -> None:  # noqa: N802 - stdlib name
         url = urlparse(self.path)
+        params = parse_qs(url.query)
         if url.path == "/health":
             camera = self.service.state().get("camera")
             self._json({"ok": camera in {"running", "paused"}, "camera": camera})
         elif url.path == "/state":
             self._json(self.service.state())
+        elif url.path == "/days":
+            self._json({"days": self.service.days()})
         elif url.path == "/segments":
-            limit = _int_param(url.query, "limit", 50, maximum=500)
-            self._json({"segments": self.service.segments(limit)})
-        elif url.path == "/snapshot":
-            jpeg = self.service.snapshot()
-            if jpeg is None:
-                self._json({"error": "no frame yet"}, status=503)
+            limit = _int_param(url.query, "limit", 50, maximum=2000)
+            day = (params.get("date") or [""])[0]
+            if day and not _DAY.match(day):
+                self._json({"error": "date must be YYYY-MM-DD"}, status=400)
                 return
-            self.send_response(200)
-            self.send_header("Content-Type", "image/jpeg")
-            self.send_header("Content-Length", str(len(jpeg)))
-            self.send_header("Cache-Control", "no-store")
-            self.end_headers()
-            self.wfile.write(jpeg)
+            self._json({"segments": self.service.segments(limit, day or None)})
+        elif url.path == "/clip":
+            self._clip((params.get("date") or [""])[0], (params.get("name") or [""])[0])
+        elif url.path == "/snapshot":
+            self._snapshot()
         elif url.path == "/":
             self._json(
                 {
                     "service": "winnie-roomd",
-                    "routes": ["/health", "/state", "/snapshot", "/segments"],
+                    "routes": [
+                        "/health",
+                        "/state",
+                        "/snapshot",
+                        "/days",
+                        "/segments",
+                        "/clip",
+                    ],
                 }
             )
+        else:
+            self._not_found()
+
+    def do_HEAD(self) -> None:  # noqa: N802 - stdlib name
+        url = urlparse(self.path)
+        params = parse_qs(url.query)
+        if url.path == "/clip":
+            self._clip(
+                (params.get("date") or [""])[0],
+                (params.get("name") or [""])[0],
+                body=False,
+            )
+        elif url.path == "/snapshot":
+            jpeg = self.service.snapshot()
+            self.send_response(200 if jpeg else 503)
+            self.send_header("Content-Type", "image/jpeg")
+            self.send_header("Content-Length", str(len(jpeg) if jpeg else 0))
+            self.end_headers()
         else:
             self._not_found()
 

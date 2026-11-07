@@ -206,14 +206,19 @@ def prune_index(root: Path) -> int:
     return removed
 
 
-def read_index(root: Path, limit: int = 50) -> list[dict]:
-    """The last `limit` entries of the segment index, newest last."""
+def read_index(root: Path, limit: int | None = 50) -> list[dict]:
+    """The last `limit` entries of the segment index, newest last.
+
+    ``limit=None`` reads the whole index: a day view needs every minute in the
+    day, and the console's history view needs every day on disk.
+    """
     index = root / "index.jsonl"
     if not index.exists():
         return []
     lines = index.read_text(encoding="utf-8").splitlines()
+    selected = lines if limit is None else lines[-limit:]
     entries: list[dict] = []
-    for line in lines[-limit:]:
+    for line in selected:
         try:
             entry = json.loads(line)
         except json.JSONDecodeError:
@@ -223,3 +228,36 @@ def read_index(root: Path, limit: int = 50) -> list[dict]:
         entry.setdefault("complete", True)
         entries.append(entry)
     return entries
+
+
+def entries_for_day(root: Path, day: str, limit: int | None = None) -> list[dict]:
+    """Entries whose segment starts on `day` (``YYYY-MM-DD``), newest last."""
+    if len(day) != 10:
+        return []
+    entries = [
+        entry for entry in read_index(root, None)
+        if str(entry.get("start", "")).startswith(day)
+    ]
+    return entries if limit is None else entries[-limit:]
+
+
+def day_summaries(root: Path) -> list[dict]:
+    """One summary per recorded day, newest first.
+
+    The console uses this as the date picker: it is cheaper than listing every
+    segment just to learn which days exist, and it survives a day whose files
+    were removed by hand (``prune_index`` drops those entries on the next run).
+    """
+    buckets: dict[str, dict] = {}
+    for entry in read_index(root, None):
+        day = str(entry.get("start", ""))[:10]
+        if len(day) != 10:
+            continue
+        bucket = buckets.setdefault(
+            day, {"date": day, "segments": 0, "bytes": 0, "static": 0}
+        )
+        bucket["segments"] += 1
+        bucket["bytes"] += int(entry.get("bytes") or 0)
+        if entry.get("static"):
+            bucket["static"] += 1
+    return [buckets[day] for day in sorted(buckets, reverse=True)]

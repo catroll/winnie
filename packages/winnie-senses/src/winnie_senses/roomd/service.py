@@ -21,7 +21,14 @@ from .config import Config
 from .detect import activity
 from .frames import FfmpegCapture
 from .retention import prune
-from .segment import Frame, MinuteSegment, minute_start, read_index
+from .segment import (
+    Frame,
+    MinuteSegment,
+    day_summaries,
+    entries_for_day,
+    minute_start,
+    read_index,
+)
 
 log = logging.getLogger("winnie_senses.roomd")
 
@@ -180,8 +187,13 @@ class RoomService:
     def snapshot(self) -> bytes | None:
         return self._latest_jpeg
 
-    def segments(self, limit: int = 50) -> list[dict]:
+    def segments(self, limit: int = 50, day: str | None = None) -> list[dict]:
+        if day:
+            return entries_for_day(self.cfg.out_dir, day, limit)
         return read_index(self.cfg.out_dir, limit)
+
+    def days(self) -> list[dict]:
+        return day_summaries(self.cfg.out_dir)
 
     # ---- capture loop --------------------------------------------------
 
