@@ -69,6 +69,8 @@ class RoomService:
             "last_prune": None,
             "detect": "off",
             "detect_model": str(config.detect_model),
+            "detect_confidence": config.detect_confidence,
+            "masks": [list(mask) for mask in config.masks],
             "detect_error": None,
             "people": None,
             "objects": [],
@@ -330,6 +332,7 @@ class RoomService:
                 model,
                 confidence=self.cfg.detect_confidence,
                 threads=max(1, min(4, os.cpu_count() or 1)),
+                masks=self.cfg.masks,
             )
         except Exception as exc:  # missing onnxruntime, bad model, ...
             self._set(detect="error", detect_error=f"cannot load detector: {exc}")

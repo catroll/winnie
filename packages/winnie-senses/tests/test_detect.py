@@ -6,7 +6,7 @@ import unittest
 
 import numpy as np
 
-from winnie_senses.roomd.detect import activity, letterbox_params, nms
+from winnie_senses.roomd.detect import activity, inside_mask, letterbox_params, nms
 
 
 class DetectHelpersTest(unittest.TestCase):
@@ -22,6 +22,12 @@ class DetectHelpersTest(unittest.TestCase):
         )
         scores = np.array([0.9, 0.8, 0.7], dtype=np.float32)
         self.assertEqual(nms(boxes, scores, 0.5), [0, 2])
+
+    def test_mask_uses_the_box_centre(self) -> None:
+        masks = [(0.0, 0.28, 0.55, 1.0)]  # the bed corner
+        self.assertTrue(inside_mask((0, 300, 200, 480), 640, 480, masks))
+        self.assertFalse(inside_mask((369, 73, 434, 253), 640, 480, masks))
+        self.assertFalse(inside_mask((0, 0, 10, 10), 640, 480, ()))
 
     def test_activity_follows_people_and_motion(self) -> None:
         self.assertEqual(activity(0, 0.4), "away")

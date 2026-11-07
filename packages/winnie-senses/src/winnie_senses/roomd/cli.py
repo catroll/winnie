@@ -13,6 +13,13 @@ from .config import Config
 from .service import RoomService
 
 
+def _mask(value: str) -> tuple[float, float, float, float]:
+    parts = [float(part) for part in value.split(",")]
+    if len(parts) != 4 or not all(0.0 <= part <= 1.0 for part in parts):
+        raise argparse.ArgumentTypeError("expected x1,y1,x2,y2 in 0..1")
+    return tuple(parts)  # type: ignore[return-value]
+
+
 def build_parser() -> argparse.ArgumentParser:
     # Defaults come from Config so a flag and the dataclass cannot drift apart.
     defaults = Config()
@@ -70,6 +77,13 @@ def build_parser() -> argparse.ArgumentParser:
         default=defaults.detect_confidence,
         help="minimum detection confidence",
     )
+    parser.add_argument(
+        "--mask",
+        action="append",
+        type=_mask,
+        metavar="X1,Y1,X2,Y2",
+        help="normalised rectangle to ignore (repeatable; e.g. the bed)",
+    )
     parser.add_argument("--log-level", default="INFO")
     return parser
 
@@ -95,6 +109,7 @@ def main(argv: list[str] | None = None) -> int:
         detect_model=args.detect_model,
         detect_interval=args.detect_interval,
         detect_confidence=args.detect_confidence,
+        masks=tuple(args.mask or ()),
     )
 
     service = RoomService(config)

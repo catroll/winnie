@@ -84,6 +84,7 @@ The first slice is deliberately small: no zones, no pose, no identity.
 | Runtime | onnxruntime CPU, 2 threads, **~17 ms per 640×480 frame** on this 6900HX |
 | Cadence | one detection a second (`--detect-interval`), independent of the 3 fps capture |
 | Reported | `person`, plus `bottle cup chair couch bed dining table tv laptop mouse remote keyboard cell phone book clock` |
+| Masks | normalised rectangles (`--mask x1,y1,x2,y2`, repeatable) whose detections are dropped; the bed is the first one in this room |
 | Activity | `away` (no person), `moving` (person and change score ≥ 6), `still` (otherwise) |
 
 `/state` carries `detect`, `people`, `objects` (label, confidence, box in source
@@ -102,8 +103,18 @@ curl -L -o data/models/nanodet.onnx \
 ```
 
 `make senses` prefers the venv when it exists. Disable detection with
-`--no-detect`, adjust the cut with `--detect-confidence` (default 0.5 — below
-that the model starts calling furniture a person).
+`--no-detect`, adjust the cut with `--detect-confidence` (default 0.4).
+
+**The bed needs a mask.** A folded quilt scores 0.80–0.87 as a person — higher
+than a real person behind the monitor at night (0.45–0.47), so no confidence
+threshold separates them. Run with the bed rectangle excluded:
+
+```sh
+make senses ARGS="--mask 0,0.28,0.55,1"
+```
+
+A detection is dropped when the *centre* of its box falls inside a mask. The
+same rectangles are the basis for the zone work (desk / bed / sofa).
 
 ## API (127.0.0.1:8077)
 

@@ -28,7 +28,10 @@ class Config:
     detect: bool = True
     detect_model: Path = Path("data/models/nanodet.onnx")
     detect_interval: float = 1.0
-    detect_confidence: float = 0.5
+    detect_confidence: float = 0.4
+    # Normalised (x1, y1, x2, y2) rectangles where detections are ignored; the
+    # bed is the first one.  A detection counts as inside when its centre is.
+    masks: tuple[tuple[float, float, float, float], ...] = ()
 
     def as_dict(self) -> dict:
         return {
@@ -45,4 +48,5 @@ class Config:
             "detect_model": str(self.detect_model),
             "detect_interval": self.detect_interval,
             "detect_confidence": self.detect_confidence,
+            "masks": [list(mask) for mask in self.masks],
         }

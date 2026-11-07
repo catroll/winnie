@@ -81,6 +81,20 @@ def letterbox_params(width: int, height: int) -> tuple[float, int, int, int, int
     return scale, new_w, new_h, (INPUT_SIZE - new_h) // 2, (INPUT_SIZE - new_w) // 2
 
 
+def inside_mask(
+    box: tuple[float, float, float, float] | np.ndarray,
+    width: int,
+    height: int,
+    masks: tuple[tuple[float, float, float, float], ...] | list,
+) -> bool:
+    """True when the box centre falls in one of the normalised rectangles."""
+    if not masks:
+        return False
+    centre_x = (box[0] + box[2]) / 2 / width
+    centre_y = (box[1] + box[3]) / 2 / height
+    return any(x1 <= centre_x <= x2 and y1 <= centre_y <= y2 for x1, y1, x2, y2 in masks)
+
+
 def activity(people: int, motion: float | None) -> str:
     """A coarse answer to "what is happening", from boxes and the change score."""
     if people == 0:
@@ -117,9 +131,10 @@ class Detector:
     def __init__(
         self,
         model_path: Path,
-        confidence: float = 0.35,
+        confidence: float = 0.4,
         iou: float = 0.6,
         threads: int = 2,
+        masks: tuple[tuple[float, float, float, float], ...] = (),
     ) -> None:
         import onnxruntime as ort
 
@@ -134,6 +149,7 @@ class Detector:
         self.input_name = self.session.get_inputs()[0].name
         self.confidence = confidence
         self.iou = iou
+        self.masks = tuple(masks)
         self._project = np.arange(REG_MAX + 1, dtype=np.float32)
         self._mean = np.array([103.53, 116.28, 123.675], dtype=np.float32)
         self._std = np.array([57.375, 57.12, 58.395], dtype=np.float32)
@@ -168,6 +184,8 @@ class Detector:
             x2 = float(np.clip((box[2] - left) / scale, 0, width))
             y2 = float(np.clip((box[3] - top) / scale, 0, height))
             if x2 - x1 < 1 or y2 - y1 < 1:
+                continue
+            if inside_mask((x1, y1, x2, y2), width, height, self.masks):
                 continue
             results.append(Detection(label, float(score), (x1, y1, x2, y2)))
         return results
