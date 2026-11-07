@@ -1,6 +1,10 @@
 # Senses: room cameras and microphones
 
-Status: **proposal**, nothing implemented. Last updated: 2026-11-01.
+Status: **proposal for the full layer; P0 and a first P1 slice are implemented**
+in [`packages/winnie-senses`](../packages/winnie-senses) — capture and retention,
+person/object detection with masks, and replay through the console and the
+Android client. Zones, pose, audio and the state signals are still open. Last
+updated: 2026-11-08.
 
 The owner wants cameras and microphones in the rooms as Winnie's eyes and ears,
 and contact that does not stop when the phone is in a pocket. This document is

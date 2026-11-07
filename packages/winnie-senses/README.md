@@ -138,6 +138,12 @@ to leak when a tab closes or a phone sleeps. Clips are fetched as bytes because
 `<img>`/`<video>` cannot send a bearer header; the console turns them into an
 object URL and the phone writes one to its cache directory.
 
+Remote access is the same problem as the rest of the API, and a camera raises
+the stakes: the bearer token is the only gate, and over plain HTTP it protects
+nothing. Before opening the camera from outside the LAN, put the console behind
+TLS — the tunnel's own certificate or a reverse proxy — rather than exposing
+`app-debug`'s `WINNIE_PUBLIC_URL` as `http://`.
+
 Playback is a **rewrite, not a remux**. A Matroska minute is a handful of frames
 spread over 60 s; copying that variable-rate timeline into MP4 makes the
 container report ~57 s (its duration comes from the last decode timestamp, which
