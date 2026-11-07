@@ -36,7 +36,10 @@ local detector now answers "is someone in the room, and where". Zones, pose and
   mtimes, drops the matching index lines and stale `failed/` frames;
 - **detects people and room objects** once a second: NanoDet-Plus-m-416 over
   onnxruntime on the CPU, reported in `/state` as `people`, `objects` and a
-  coarse `activity` of `away` / `still` / `moving`.
+  coarse `activity` of `away` / `still` / `moving`;
+- **serves what it recorded** as MP4: a minute is rewritten at a constant 3 fps
+  and cached, so the console and the phone get a 60 s timeline every player can
+  seek (`/clip`, and the day/timeline routes below).
 
 Measured on this camera: a perfectly still frame scores ~0.5 (JPEG noise floor),
 a seated person shifting in a chair ~1.4-1.6, and walking through the room
@@ -59,6 +62,7 @@ Output lands in `data/camera/` (gitignored):
 data/camera/
   segments/2026-11-07/1625.mkv   # one per minute: motion or placeholder
   index.jsonl                    # one line per saved minute
+  clips/2026-11-07/1625.mp4      # playback cache, rebuilt from the segment
   tmp/                           # frame staging, removed after mux
   failed/                        # frames kept when a mux fails
 ```
@@ -116,6 +120,32 @@ make senses ARGS="--mask 0,0.28,0.55,1"
 A detection is dropped when the *centre* of its box falls inside a mask. The
 same rectangles are the basis for the zone work (desk / bed / sofa).
 
+## Watching it (console and phone)
+
+The daemon stays on loopback. `apps/api` proxies it under `/api/v1/senses/*`
+with the session the console and the Android client already have, so the camera
+never becomes a second thing to log in to and the daemon's port never leaves the
+host:
+
+| Client | Shows |
+|---|---|
+| Console, **Camera** page | live frame (a polled JPEG at 2 fps), a day picker and the minutes of that day; a click plays the MP4 in the page |
+| Android, **Camera** tab | the same live frame, the days of the last 30 days, and a minute played from a cached MP4 in a dialog |
+
+"Live" is a polled JPEG rather than MJPEG or HLS on purpose: the source is 3 fps,
+so a frame every 400–500 ms carries the same information, and there is no stream
+to leak when a tab closes or a phone sleeps. Clips are fetched as bytes because
+`<img>`/`<video>` cannot send a bearer header; the console turns them into an
+object URL and the phone writes one to its cache directory.
+
+Playback is a **rewrite, not a remux**. A Matroska minute is a handful of frames
+spread over 60 s; copying that variable-rate timeline into MP4 makes the
+container report ~57 s (its duration comes from the last decode timestamp, which
+B-frame reordering leaves behind the last frame), and a phone seeks to that
+shorter end and never shows the tail. `clips.remux` therefore re-encodes at
+3 fps with `-vf fps=3` and caches the result — ~0.2 s and ~0.8 MB for a minute,
+rebuilt only when the source is newer, and pruned after 7 days.
+
 ## API (127.0.0.1:8077)
 
 | Route | Does |
@@ -123,7 +153,9 @@ same rectangles are the basis for the zone work (desk / bed / sofa).
 | `GET /health` | `{ok, camera}` |
 | `GET /state` | counters: frames seen/scored/kept, saved/static/dropped minutes, last score, disk free |
 | `GET /snapshot` | latest JPEG as seen, `image/jpeg` |
-| `GET /segments?limit=50` | tail of `index.jsonl` (entries carry `complete` and `static`) |
+| `GET /segments?limit=50[&date=YYYY-MM-DD]` | tail of `index.jsonl`, or the minutes of one day (entries carry `complete` and `static`) |
+| `GET /days` | one summary per recorded day: date, segment count, bytes, static count |
+| `GET /clip?date=YYYY-MM-DD&name=HHMM.mkv` | that minute as MP4 (`video/mp4`, `Range` supported, `HEAD` allowed) |
 | `POST /release?seconds=1800` | close the device so a video call can use it; auto-resume after N seconds (omit `seconds` to stay paused) |
 | `POST /resume` | take the device back now |
 
@@ -161,5 +193,8 @@ The suite covers the MJPEG splitter (chunk boundaries, resync), the change score
 (noise floor vs a person-sized change), and the minute muxer (a quiet minute → a
 one-frame 60 s placeholder, a kept minute → a VFR file whose last frame is held
 to the minute mark, a late-started minute → not padded), retention (cutoff day,
-index pruning, disabled mode), and the detection helpers (letterbox maths, NMS,
+index pruning, disabled mode), the clip layer (a 60 s MP4, cache reuse and
+invalidation, cache pruning), the daemon's HTTP routes (day filtering, a
+traversal-shaped date or name rejected before disk is touched, Range and HEAD),
+and the detection helpers (letterbox maths, NMS,
 the activity mapping). The model itself is not in the repository.

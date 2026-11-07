@@ -6,6 +6,7 @@ import { PublicOnly, RequireAdmin, RequireAuth } from './auth/guards';
 import { AppLayout } from './components/AppLayout';
 import { AccountPage } from './pages/AccountPage';
 import { AIPage } from './pages/AIPage';
+import { CameraPage } from './pages/CameraPage';
 import { ChatPage } from './pages/ChatPage';
 import { DashboardPage } from './pages/DashboardPage';
 import { ErrorsPage } from './pages/ErrorsPage';
@@ -50,6 +51,7 @@ export function App() {
             <Route path="/chat" element={<ChatPage />} />
             <Route path="/chat/:conversationId" element={<ChatPage />} />
             <Route path="/phone" element={<PhonePage />} />
+            <Route path="/camera" element={<CameraPage />} />
             <Route path="/meetings" element={<MeetingsPage />} />
             <Route path="/meetings/:meetingId" element={<MeetingDetailPage />} />
             <Route path="/tasks" element={<TasksPage />} />

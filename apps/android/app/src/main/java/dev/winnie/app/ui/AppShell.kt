@@ -38,6 +38,7 @@ import dev.winnie.app.data.Session
 import dev.winnie.app.ui.account.AccountScreen
 import dev.winnie.app.ui.account.AccountViewModel
 import dev.winnie.app.ui.chat.ChatHistoryScreen
+import dev.winnie.app.ui.camera.CameraScreen
 import dev.winnie.app.ui.chat.ChatScreen
 import dev.winnie.app.ui.chat.ChatViewModel
 import dev.winnie.app.ui.chat.VoiceState
@@ -56,6 +57,7 @@ enum class SignedInTab(@StringRes val labelRes: Int, @DrawableRes val icon: Int)
     Chat(R.string.tab_chat, R.drawable.ic_chat),
     Meetings(R.string.tab_meetings, R.drawable.ic_meetings),
     Phone(R.string.tab_phone, R.drawable.ic_phone_data),
+    Camera(R.string.tab_camera, R.drawable.ic_camera),
     Account(R.string.tab_account, R.drawable.ic_account),
 }
 
@@ -260,6 +262,11 @@ fun SignedInFlow(
                 )
 
                 SignedInTab.Phone -> PhoneDataScreen(
+                    container = container,
+                    bottomBar = navBar,
+                )
+
+                SignedInTab.Camera -> CameraScreen(
                     container = container,
                     bottomBar = navBar,
                 )

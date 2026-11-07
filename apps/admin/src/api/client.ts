@@ -22,6 +22,9 @@ import type {
   AssistantStatus,
   AssistantTaskList,
   AssistantTaskRunList,
+  CameraDayList,
+  CameraSegmentList,
+  CameraStatus,
   GatewayKeyCreated,
   GatewayKeyDraft,
   GatewayKeyList,
@@ -220,9 +223,58 @@ async function requestAudio<T>(path: string, audio: Blob): Promise<T> {
   return readResponse<T>(response, token);
 }
 
-/** Shared status handling so JSON and multipart requests fail identically. */
-async function readResponse<T>(response: Response, token: string | null): Promise<T> {
+/**
+ * Fetch a binary body (a JPEG snapshot or an MP4 clip) with the session token.
+ *
+ * `<img>` and `<video>` cannot carry an Authorization header, so the console
+ * fetches the bytes itself and gives the element an object URL. That also keeps
+ * the token out of query strings, where it would end up in access logs.
+ */
+async function requestBinary(path: string, signal?: AbortSignal): Promise<Blob> {
+  const headers = new Headers();
+  const token = getToken();
+  if (token) {
+    headers.set('Authorization', `Bearer ${token}`);
+  }
+
+  let response: Response;
+  try {
+    response = await fetch(`${API_BASE}${path}`, { headers, signal });
+  } catch (error) {
+    if (error instanceof DOMException && error.name === 'AbortError') {
+      throw error;
+    }
+    throw new ApiError(
+      0,
+      'Cannot reach the Winnie API. Check that the server is running and reachable.',
+    );
+  }
+
   if (response.status === 401 && token) {
+    unauthorizedHandler?.();
+  }
+  if (response.status === 403 && token) {
+    forbiddenHandler?.();
+  }
+
+  if (!response.ok) {
+    let detail = `Request failed with HTTP ${response.status}.`;
+    try {
+      detail = describeDetail(await response.json(), detail);
+    } catch {
+      // A binary error body carries no detail; the status is what matters.
+    }
+    throw new ApiError(
+      response.status,
+      detail,
+      parseRetryAfter(response.headers.get('Retry-After')),
+    );
+  }
+  return response.blob();
+}
+
+/** Shared status handling so JSON and multipart requests fail identically. */
+async function readResponse<T>(response: Response, token: string | null): Promise<T> {  if (response.status === 401 && token) {
     unauthorizedHandler?.();
   }
   if (response.status === 403 && token) {
@@ -312,6 +364,35 @@ export const api = {
     return request<{ key: GatewayKeyCreated['key'] }>(
       `/api/v1/gateway/keys/${encodeURIComponent(keyId)}`,
       { method: 'DELETE' },
+    );
+  },
+
+  // ---- room camera ----
+
+  cameraStatus(): Promise<CameraStatus> {
+    return request<CameraStatus>('/api/v1/senses/status');
+  },
+
+  cameraDays(): Promise<CameraDayList> {
+    return request<CameraDayList>('/api/v1/senses/days');
+  },
+
+  cameraSegments(date: string): Promise<CameraSegmentList> {
+    // A day has at most 1440 minutes and the console shows them all; the
+    // daemon caps the limit so a bad client cannot ask for the whole tree.
+    return request<CameraSegmentList>(
+      `/api/v1/senses/segments?date=${encodeURIComponent(date)}&limit=2000`,
+    );
+  },
+
+  /** One JPEG of the live stream; polled, because the camera is 3 fps. */
+  cameraSnapshot(signal?: AbortSignal): Promise<Blob> {
+    return requestBinary('/api/v1/senses/snapshot', signal);
+  },
+
+  cameraClip(date: string, name: string): Promise<Blob> {
+    return requestBinary(
+      `/api/v1/senses/clip?date=${encodeURIComponent(date)}&name=${encodeURIComponent(name)}`,
     );
   },
 

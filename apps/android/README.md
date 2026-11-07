@@ -1,11 +1,13 @@
 # Winnie Android client (MVP)
 
-Kotlin/Compose client for Winnie. It has four tabs — **Chat**, **Meetings**,
-**Phone** and **Account** — and signs in once against your own FastAPI backend.
+Kotlin/Compose client for Winnie. It has five tabs — **Chat**, **Meetings**,
+**Phone**, **Camera** and **Account** — and signs in once against your own
+FastAPI backend.
 The Chat tab talks to the assistant, Meetings records a meeting at 16 kHz mono,
 streams live captions, uploads the WAV and shows the transcript and structured
-minutes, Phone holds the opt-in phone-data sync and Account holds the
-notification stream, the remembered password and sign-out. It contains no AI
+minutes, Phone holds the opt-in phone-data sync, Camera shows the room and the
+recorded minutes, and Account holds the notification stream, the remembered
+password and sign-out. It contains no AI
 logic: the FastAPI `/api/v1` contract is the source of truth.
 
 ## What works
@@ -14,8 +16,8 @@ logic: the FastAPI `/api/v1` contract is the source of truth.
   remembered on request, encrypted with an AES/GCM key held in the Android
   Keystore; the password field has a show/hide eye and the login screen has an
   explicit **Remember username and password** checkbox, on by default
-- Bottom navigation: Chat, Meetings, Phone, Account. Detail screens (meeting,
-  recorder, conversation history, alerts) open on top of the tabs
+- Bottom navigation: Chat, Meetings, Phone, Camera, Account. Detail screens
+  (meeting, recorder, conversation history, alerts) open on top of the tabs
 - Assistant chat with Markdown rendering — headings, lists, tables, fenced code,
   quotes and links — a conversation history that includes every channel, and
   tool output collapsed behind **Show**
@@ -27,6 +29,10 @@ logic: the FastAPI `/api/v1` contract is the source of truth.
 - Phone data sync: calendar, call log, SMS, contacts, notifications, one
   location fix per sync, installed apps and a device profile, each an explicit
   opt-in; confirmed calendar and SMS writes from the assistant
+- Camera: a polled live frame (the source is 3 fps), the days that have
+  recordings, the minutes of a day with static/partial badges, and a minute
+  played from a cached MP4 in a dialog. Video travels through the same
+  `/api/v1` session as everything else; there is no camera login
 - Reminders from the server: a foreground service holds the push WebSocket,
   posts alerts, and wakes the phone to run a confirmed command immediately
 - Wake word: say "winnie" and the chat opens a hands-free turn. The keyword is

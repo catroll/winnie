@@ -319,8 +319,48 @@ class WinnieApi(
         json.encodeToString(PushTestRequest(title, body)),
     )
 
+    // -- room camera -----------------------------------------------------
+
+    suspend fun cameraStatus(): CameraStatus = getJson("/api/v1/senses/status")
+
+    suspend fun cameraDays(): CameraDayList = getJson("/api/v1/senses/days")
+
+    suspend fun cameraSegments(date: String): CameraSegmentList = getJson(
+        "/api/v1/senses/segments?date=${URLEncoder.encode(date, "UTF-8")}&limit=2000",
+    )
+
+    /**
+     * One JPEG of the live stream.
+     *
+     * The camera runs at 3 fps, so "watching live" is a polled frame rather than
+     * an MJPEG or HLS stream: the same authenticated request as every other
+     * call, and nothing to clean up when the screen closes.
+     */
+    suspend fun cameraSnapshot(): ByteArray = getBytes("/api/v1/senses/snapshot")
+
+    /** One stored minute as MP4, the format every Android player accepts. */
+    suspend fun cameraClip(date: String, name: String): ByteArray = getBytes(
+        "/api/v1/senses/clip?date=${URLEncoder.encode(date, "UTF-8")}" +
+            "&name=${URLEncoder.encode(name, "UTF-8")}",
+    )
+
     private suspend inline fun <reified T> getJson(path: String): T =
         decode(execute(request(path).get().build()))
+
+    /** A binary body (snapshot, clip); the JSON helpers would corrupt it. */
+    private suspend fun getBytes(path: String): ByteArray =
+        withContext(Dispatchers.IO) {
+            client.newCall(request(path).get().build()).execute().use { response ->
+                if (!response.isSuccessful) {
+                    val detail = errorDetail(response.body.string())
+                    if (response.code == 401) {
+                        throw UnauthorizedException(detail)
+                    }
+                    throw ApiException(response.code, detail)
+                }
+                response.body.bytes()
+            }
+        }
 
     /**
      * Acknowledge one proactive item, from the notification action.

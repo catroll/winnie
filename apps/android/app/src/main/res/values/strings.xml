@@ -32,6 +32,22 @@
     <string name="tab_phone">Phone</string>
     <string name="tab_account">Account</string>
 
+    <!-- Camera -->
+    <string name="tab_camera">Camera</string>
+    <string name="camera_title">Camera</string>
+    <string name="camera_live">Live view</string>
+    <string name="camera_waiting">Waiting for the camera…</string>
+    <string name="camera_people">%1$d people</string>
+    <string name="camera_activity_away">Nobody around</string>
+    <string name="camera_activity_still">Someone is here</string>
+    <string name="camera_activity_moving">Someone is moving</string>
+    <string name="camera_disk_free">Disk free %1$s</string>
+    <string name="camera_no_days">No recordings yet</string>
+    <string name="camera_no_clips">No clips for this day</string>
+    <string name="camera_play">Play</string>
+    <string name="camera_static">Static</string>
+    <string name="camera_partial">Partial</string>
+
     <!-- Login -->
     <string name="login_tagline">Your assistant, your meetings, your data.</string>
     <string name="login_server">Server address</string>

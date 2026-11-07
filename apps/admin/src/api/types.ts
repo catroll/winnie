@@ -1435,3 +1435,53 @@ export interface ErrorSummary {
   by_status: Record<string, number>;
   by_service: Record<string, number>;
 }
+
+// ---- room camera (docs/senses.md) ----
+
+export interface CameraStatus {
+  ok: boolean;
+  camera: string;
+  resolution?: string;
+  target_fps?: number;
+  people?: number;
+  activity?: string;
+  detect?: string;
+  detect_ms?: number | null;
+  detect_error?: string | null;
+  disk_free_bytes?: number | null;
+  retention_days?: number;
+  minutes_saved?: number;
+  minutes_dropped?: number;
+  minutes_static?: number;
+  last_prune?: Record<string, unknown> | null;
+  last_error?: string | null;
+}
+
+/** One recorded day: what the date picker shows without listing every file. */
+export interface CameraDay {
+  date: string;
+  segments: number;
+  bytes: number;
+  static: number;
+}
+
+export interface CameraDayList {
+  days: CameraDay[];
+}
+
+/** One recorded wall-clock minute. */
+export interface CameraSegment {
+  file: string;
+  start: string;
+  frames: number;
+  bytes: number;
+  first_frame?: string;
+  last_frame?: string;
+  max_score?: number;
+  complete?: boolean;
+  static?: boolean;
+}
+
+export interface CameraSegmentList {
+  segments: CameraSegment[];
+}
