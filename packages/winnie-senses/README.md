@@ -15,7 +15,7 @@ and retention only. No detection, no interpretation, no notifications yet.
   **3 frames per second**;
 - compares each evaluated frame with the last one it kept, on a 160×120
   grayscale signature (mean absolute difference, 0–255);
-- **skips frames below the threshold** — a static room is not written at all;
+- **skips frames below the threshold** — a static room costs one frame per minute;
 - writes **one Matroska file per wall-clock minute**, containing only the kept
   frames, with their real timestamps (variable frame rate);
 - **covers the full minute**: the first frame of the minute is written as an
@@ -23,7 +23,10 @@ and retention only. No detection, no interpretation, no notifications yet.
   a complete file plays as exactly 60.0 s even when its only event is at second
   13. A partial segment — the daemon started or stopped mid-minute — is not
   padded and is written with `"complete": false` in the index;
-- **drops the minute entirely** when no frame cleared the threshold;
+- **keeps a slot for every observed minute**: when nothing cleared the threshold
+  the minute is written as a **placeholder** — one frame held for 60 s, marked
+  `"static": true` in the index — so the timeline has no holes. A minute the
+  daemon did not observe from its start is still dropped (`minutes_dropped`);
 - keeps an append-only `index.jsonl` so the console can list what exists without
   walking the tree.
 
@@ -46,7 +49,7 @@ Output lands in `data/camera/` (gitignored):
 
 ```
 data/camera/
-  segments/2026-11-07/1625.mkv   # only minutes that changed
+  segments/2026-11-07/1625.mkv   # one per minute: motion or placeholder
   index.jsonl                    # one line per saved minute
   tmp/                           # frame staging, removed after mux
   failed/                        # frames kept when a mux fails
@@ -57,9 +60,9 @@ data/camera/
 | Route | Does |
 |---|---|
 | `GET /health` | `{ok, camera}` |
-| `GET /state` | counters: frames seen/scored/kept, static/saved minutes, last score, disk free |
+| `GET /state` | counters: frames seen/scored/kept, saved/static/dropped minutes, last score, disk free |
 | `GET /snapshot` | latest JPEG as seen, `image/jpeg` |
-| `GET /segments?limit=50` | tail of `index.jsonl` |
+| `GET /segments?limit=50` | tail of `index.jsonl` (entries carry `complete` and `static`) |
 | `POST /release?seconds=1800` | close the device so a video call can use it; auto-resume after N seconds (omit `seconds` to stay paused) |
 | `POST /resume` | take the device back now |
 
@@ -89,5 +92,6 @@ cd packages/winnie-senses && PYTHONPATH=src python3 -m unittest discover -s test
 ```
 
 The suite covers the MJPEG splitter (chunk boundaries, resync), the change score
-(noise floor vs a person-sized change), and the minute muxer (empty minute → no
-file, kept minute → a VFR file whose last frame is stamped at its real offset).
+(noise floor vs a person-sized change), and the minute muxer (a quiet minute → a
+one-frame 60 s placeholder, a kept minute → a VFR file whose last frame is held
+to the minute mark, a late-started minute → not padded).

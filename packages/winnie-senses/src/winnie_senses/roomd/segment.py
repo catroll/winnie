@@ -97,13 +97,16 @@ class MinuteSegment:
             str(out_file),
         ]
 
-    def finalize(self, complete: bool = True) -> dict | None:
+    def finalize(self, complete: bool = True, static: bool = False) -> dict | None:
         """Write the minute to disk; `None` when the minute never changed.
 
         A complete minute covers its full 60 s: the last kept frame is held
         until the minute ends, so a file whose only event is at second 13 still
         spans the whole minute.  A partial segment (daemon stopping mid-minute)
         is not padded, because the rest of that minute was never observed.
+
+        ``static`` marks a placeholder: one frame held for the whole minute,
+        used so a quiet minute still gets a slot on the timeline.
         """
         if self.empty:
             return None
@@ -154,6 +157,7 @@ class MinuteSegment:
                 "last_frame": datetime.fromtimestamp(self.frames[-1].ts).isoformat(),
                 "max_score": round(max(f.score for f in self.frames), 2),
                 "complete": complete,
+                "static": static,
             }
             with (self.root / "index.jsonl").open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
@@ -179,7 +183,11 @@ def read_index(root: Path, limit: int = 50) -> list[dict]:
     entries: list[dict] = []
     for line in lines[-limit:]:
         try:
-            entries.append(json.loads(line))
+            entry = json.loads(line)
         except json.JSONDecodeError:
             continue
+        # Entries written before these fields existed are still motion files.
+        entry.setdefault("static", False)
+        entry.setdefault("complete", True)
+        entries.append(entry)
     return entries

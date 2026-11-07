@@ -32,7 +32,7 @@ class RoomService:
 
         self._capture_thread: threading.Thread | None = None
         self._mux_thread: threading.Thread | None = None
-        self._mux_queue: queue.Queue[tuple[MinuteSegment, bool] | None] = queue.Queue()
+        self._mux_queue: queue.Queue[tuple[MinuteSegment, bool, bool] | None] = queue.Queue()
 
         self._latest_jpeg: bytes | None = None
         self._segment: MinuteSegment | None = None
@@ -57,6 +57,7 @@ class RoomService:
             "last_frame_at": None,
             "minutes_static": 0,
             "minutes_saved": 0,
+            "minutes_dropped": 0,
             "minutes_failed": 0,
             "last_saved": None,
             "last_error": None,
@@ -256,13 +257,30 @@ class RoomService:
 
     def _close_minute(self, complete: bool = True) -> None:
         segment, self._segment = self._segment, None
+        anchor = self._minute_anchor
         if segment is None or segment.empty:
-            self._inc("minutes_static")
+            # A quiet minute still gets a slot on the timeline: one frame held
+            # for the whole minute.  It is only written when the minute was
+            # observed from its start, and when we have that frame at all.
+            covered = (
+                anchor is not None
+                and self._minute is not None
+                and anchor[0] == self._minute
+                and anchor[1] - self._minute.timestamp() < 1.0
+            )
+            if complete and covered:
+                placeholder = MinuteSegment(
+                    self._minute, self.cfg.out_dir, 1.0 / self.cfg.target_fps
+                )
+                placeholder.add(Frame(anchor[1], anchor[2], 0.0))
+                self._mux_queue.put((placeholder, True, True))
+            else:
+                self._inc("minutes_dropped")
             return
         # A daemon that started mid-minute never saw the beginning, so that
         # first file must not claim to cover the whole minute.
         covered = segment.frames[0].ts - segment.start.timestamp() < 1.0
-        self._mux_queue.put((segment, complete and covered))
+        self._mux_queue.put((segment, complete and covered, False))
 
     # ---- muxing --------------------------------------------------------
 
@@ -271,23 +289,24 @@ class RoomService:
             item = self._mux_queue.get()
             if item is None:
                 return
-            segment, complete = item
+            segment, complete, static = item
             try:
-                entry = segment.finalize(complete=complete)
+                entry = segment.finalize(complete=complete, static=static)
             except Exception as exc:
                 self._inc("minutes_failed")
                 self._set(last_error=f"mux failed: {exc}")
                 log.warning("mux failed for %s: %s", segment.start, exc)
                 continue
             if entry is not None:
-                self._inc("minutes_saved")
+                self._inc("minutes_static" if static else "minutes_saved")
                 self._set(last_saved=entry["file"])
                 log.info(
-                    "saved %s (%d frames, %.1f KB, max score %.1f)",
+                    "saved %s (%d frames, %.1f KB, max score %.1f%s)",
                     entry["file"],
                     entry["frames"],
                     entry["bytes"] / 1024,
                     entry["max_score"],
+                    ", placeholder" if static else "",
                 )
 
     # ---- state helpers -------------------------------------------------

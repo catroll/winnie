@@ -103,6 +103,20 @@ class SegmentMuxTest(unittest.TestCase):
         self.assertGreaterEqual(duration, 59.5)
         self.assertLessEqual(duration, 60.5)
 
+    def test_static_placeholder_is_one_frame_and_sixty_seconds(self) -> None:
+        import datetime as dt
+
+        start = dt.datetime(2026, 11, 7, 17, 10)
+        segment = MinuteSegment(start, self.root)
+        segment.add(Frame(start.timestamp(), jpeg_bytes(128), 0.0))
+        entry = segment.finalize(complete=True, static=True)
+        assert entry is not None
+        self.assertTrue(entry["static"])
+        self.assertEqual(entry["frames"], 1)
+        duration = _duration(self.root / entry["file"])
+        self.assertGreaterEqual(duration, 59.5)
+        self.assertLessEqual(duration, 60.5)
+
     def test_partial_minute_is_not_padded(self) -> None:
         import datetime as dt
 
