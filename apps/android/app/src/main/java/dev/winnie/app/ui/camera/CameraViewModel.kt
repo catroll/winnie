@@ -66,7 +66,6 @@ class CameraViewModel(
     fun refresh() {
         loadStatus()
         loadDays()
-        _state.value.day?.let(::loadSegments)
     }
 
     private fun loadStatus() {
@@ -93,7 +92,9 @@ class CameraViewModel(
                 val selected = _state.value.day?.takeIf { day -> days.any { it.date == day } }
                     ?: days.firstOrNull()?.date
                 _state.update { it.copy(days = days, day = selected, loadingDays = false) }
-                if (selected != null && _state.value.segments.isEmpty()) {
+                // Reload the selected day too: coming back to the tab after a
+                // recording finished should show the new minute.
+                if (selected != null) {
                     loadSegments(selected)
                 }
             } catch (e: UnauthorizedException) {

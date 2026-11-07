@@ -92,6 +92,8 @@ fun CameraScreen(
         onDispose { viewModel.stopLive() }
     }
 
+    LaunchedEffect(Unit) { viewModel.refresh() }
+
     state.playing?.let { file ->
         ClipDialog(file = file, onDismiss = viewModel::stopPlayback)
     }
