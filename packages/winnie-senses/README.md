@@ -28,7 +28,10 @@ and retention only. No detection, no interpretation, no notifications yet.
   `"static": true` in the index — so the timeline has no holes. A minute the
   daemon did not observe from its start is still dropped (`minutes_dropped`);
 - keeps an append-only `index.jsonl` so the console can list what exists without
-  walking the tree.
+  walking the tree;
+- **deletes anything older than 30 days** (configurable): the pruner runs at
+  start and then hourly, follows the date in the directory name rather than
+  mtimes, drops the matching index lines and stale `failed/` frames.
 
 Measured on this camera: a perfectly still frame scores ~0.5 (JPEG noise floor),
 a seated person shifting in a chair ~1.4-1.6, and walking through the room
@@ -55,6 +58,17 @@ data/camera/
   failed/                        # frames kept when a mux fails
 ```
 
+## Retention
+
+Thirty days is the default, chosen from the measured write volume (~400 MB/day
+of motion plus ~25 MB/day of placeholders, so ~13 GB/month). The pruner treats a
+segment directory named `YYYY-MM-DD` as the age of everything inside it and
+deletes whole days older than the cutoff — the oldest kept day is
+`today - 29`, so exactly 30 calendar days survive. `prune_index` then drops
+index lines whose video is gone, and `failed/` frames older than the cutoff are
+removed too. The daily granularity means a file written at 00:00 and one at
+23:59 on the same day expire together.
+
 ## API (127.0.0.1:8077)
 
 | Route | Does |
@@ -77,6 +91,7 @@ daemon must let go, and it must come back by itself.
 | `--change-threshold` | `3.0` | mean absolute difference that counts as a change |
 | `--out-dir` | `data/camera` | where segments and the index go |
 | `--port` | `8077` | loopback HTTP |
+| `--retention-days` | `30` | delete segment days older than this (0 = keep forever) |
 | `--duration` | `0` | stop after N seconds, for a bounded test |
 
 If the room records too much, raise the threshold (4–5) or lower `--target-fps`.

@@ -22,6 +22,8 @@ class Config:
     bind: str = "127.0.0.1"
     port: int = 8077
     retry_seconds: float = 2.0
+    # Delete segment days older than this many calendar days (0 = keep forever).
+    retention_days: int = 30
 
     def as_dict(self) -> dict:
         return {
@@ -33,4 +35,5 @@ class Config:
             "out_dir": str(self.out_dir),
             "bind": self.bind,
             "port": self.port,
+            "retention_days": self.retention_days,
         }

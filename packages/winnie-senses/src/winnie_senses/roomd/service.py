@@ -17,6 +17,7 @@ from datetime import datetime
 from . import change
 from .config import Config
 from .frames import FfmpegCapture
+from .retention import prune
 from .segment import Frame, MinuteSegment, minute_start, read_index
 
 log = logging.getLogger("winnie_senses.roomd")
@@ -32,6 +33,7 @@ class RoomService:
 
         self._capture_thread: threading.Thread | None = None
         self._mux_thread: threading.Thread | None = None
+        self._retention_thread: threading.Thread | None = None
         self._mux_queue: queue.Queue[tuple[MinuteSegment, bool, bool] | None] = queue.Queue()
 
         self._latest_jpeg: bytes | None = None
@@ -59,6 +61,8 @@ class RoomService:
             "minutes_saved": 0,
             "minutes_dropped": 0,
             "minutes_failed": 0,
+            "retention_days": config.retention_days,
+            "last_prune": None,
             "last_saved": None,
             "last_error": None,
             "paused_until": None,
@@ -77,6 +81,10 @@ class RoomService:
             target=self._mux_loop, name="roomd-mux", daemon=True
         )
         self._mux_thread.start()
+        self._retention_thread = threading.Thread(
+            target=self._retention_loop, name="roomd-retention", daemon=True
+        )
+        self._retention_thread.start()
         log.info(
             "capturing %s at %dx%d, %s fps, threshold %.1f, out %s",
             self.cfg.device,
@@ -98,6 +106,9 @@ class RoomService:
         if self._mux_thread is not None:
             self._mux_thread.join(timeout=30)
             self._mux_thread = None
+        if self._retention_thread is not None:
+            self._retention_thread.join(timeout=10)
+            self._retention_thread = None
         self._set(camera="stopped")
         log.info("stopped")
 
@@ -281,6 +292,24 @@ class RoomService:
         # first file must not claim to cover the whole minute.
         covered = segment.frames[0].ts - segment.start.timestamp() < 1.0
         self._mux_queue.put((segment, complete and covered, False))
+
+    # ---- retention -----------------------------------------------------
+
+    def _retention_loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                stats = prune(self.cfg.out_dir, self.cfg.retention_days)
+                self._set(last_prune=stats)
+                if stats["removed_days"]:
+                    log.info(
+                        "retention removed %s (%.1f MB), pruned %d index lines",
+                        stats["removed_days"],
+                        stats["removed_bytes"] / 1e6,
+                        stats["pruned_index"],
+                    )
+            except Exception as exc:  # a broken prune must not kill the daemon
+                self._set(last_error=f"retention failed: {exc}")
+            self._stop.wait(3600.0)
 
     # ---- muxing --------------------------------------------------------
 

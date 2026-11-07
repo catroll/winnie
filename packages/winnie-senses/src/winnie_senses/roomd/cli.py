@@ -41,6 +41,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--bind", default=defaults.bind)
     parser.add_argument("--port", type=int, default=defaults.port)
     parser.add_argument(
+        "--retention-days",
+        type=int,
+        default=defaults.retention_days,
+        help="delete segments older than N days (0 = keep forever)",
+    )
+    parser.add_argument(
         "--duration", type=float, default=0.0, help="stop after N seconds (0 = forever)"
     )
     parser.add_argument("--log-level", default="INFO")
@@ -63,6 +69,7 @@ def main(argv: list[str] | None = None) -> int:
         out_dir=args.out_dir,
         bind=args.bind,
         port=args.port,
+        retention_days=args.retention_days,
     )
 
     service = RoomService(config)

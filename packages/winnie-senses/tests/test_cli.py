@@ -17,6 +17,7 @@ class CliDefaultsTest(unittest.TestCase):
         self.assertEqual(args.width, defaults.width)
         self.assertEqual(args.height, defaults.height)
         self.assertEqual(args.port, defaults.port)
+        self.assertEqual(args.retention_days, defaults.retention_days)
 
 
 if __name__ == "__main__":

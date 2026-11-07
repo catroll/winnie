@@ -1,9 +1,9 @@
 """One video file per wall-clock minute, holding only frames that changed.
 
-A minute in which nothing moved produces no file at all.  Kept frames keep
-their real timestamps: the muxer writes a variable-framerate Matroska, so a
-minute with one event at second 40 plays as a 1-frame file stamped 40 s in,
-not as a 3-second clip of unrelated time.
+A quiet minute still gets a slot: one frame held for 60 s, flagged
+``static``.  Kept frames keep their real timestamps: the muxer writes a
+variable-framerate Matroska, so a minute with one event at second 40 plays as
+a 1-frame file stamped 40 s in, not as a 3-second clip of unrelated time.
 """
 
 from __future__ import annotations
@@ -11,10 +11,14 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+import threading
 import uuid
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
+
+# Serialises index appends and index rewrites; the pruner must never race a mux.
+_INDEX_LOCK = threading.Lock()
 
 
 @dataclass
@@ -159,8 +163,9 @@ class MinuteSegment:
                 "complete": complete,
                 "static": static,
             }
-            with (self.root / "index.jsonl").open("a", encoding="utf-8") as handle:
-                handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            with _INDEX_LOCK:
+                with (self.root / "index.jsonl").open("a", encoding="utf-8") as handle:
+                    handle.write(json.dumps(entry, ensure_ascii=False) + "\n")
             return entry
         except Exception:
             # Never lose a minute to a mux bug: park the frames where they can
@@ -172,6 +177,33 @@ class MinuteSegment:
         finally:
             if tmp.exists():
                 shutil.rmtree(tmp, ignore_errors=True)
+
+
+def prune_index(root: Path) -> int:
+    """Drop index lines whose video no longer exists; returns how many went."""
+    index = root / "index.jsonl"
+    if not index.exists():
+        return 0
+    with _INDEX_LOCK:
+        kept: list[str] = []
+        removed = 0
+        for line in index.read_text(encoding="utf-8").splitlines():
+            if not line.strip():
+                continue
+            try:
+                entry = json.loads(line)
+            except json.JSONDecodeError:
+                removed += 1
+                continue
+            if (root / entry.get("file", "")).exists():
+                kept.append(line)
+            else:
+                removed += 1
+        if removed:
+            staging = index.with_name("index.jsonl.tmp")
+            staging.write_text("\n".join(kept) + ("\n" if kept else ""), encoding="utf-8")
+            staging.replace(index)
+    return removed
 
 
 def read_index(root: Path, limit: int = 50) -> list[dict]:
