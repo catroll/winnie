@@ -48,7 +48,18 @@ class MinutePolicyTest(unittest.TestCase):
         self.feed(30, 1, jpeg_bytes(230))  # a body-sized change
         self.assertIsNotNone(self.service._segment)
         assert self.service._segment is not None
-        self.assertEqual(len(self.service._segment.frames), 1)
+        # The anchor at the minute's first frame plus the change itself.
+        self.assertEqual(len(self.service._segment.frames), 2)
+        self.assertAlmostEqual(self.service._segment.frames[0].ts, self.t0)
+
+    def test_minute_that_started_late_is_not_padded(self) -> None:
+        # Daemon started at :14: that minute cannot claim a full 60 s.
+        self.service._on_frame(self.t0 + 14, jpeg_bytes(60))
+        self.service._on_frame(self.t0 + 15, jpeg_bytes(230))
+        self.service._on_frame(self.t0 + 61, jpeg_bytes(230))
+        segment, complete = self.service._mux_queue.get_nowait()
+        self.assertFalse(complete)
+        self.assertEqual(len(segment.frames), 2)
 
     def test_first_frame_is_a_baseline_not_an_event(self) -> None:
         self.feed(0, 1, jpeg_bytes(128))

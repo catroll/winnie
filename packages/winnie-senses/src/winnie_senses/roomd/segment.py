@@ -97,8 +97,14 @@ class MinuteSegment:
             str(out_file),
         ]
 
-    def finalize(self) -> dict | None:
-        """Write the minute to disk; `None` when the minute never changed."""
+    def finalize(self, complete: bool = True) -> dict | None:
+        """Write the minute to disk; `None` when the minute never changed.
+
+        A complete minute covers its full 60 s: the last kept frame is held
+        until the minute ends, so a file whose only event is at second 13 still
+        spans the whole minute.  A partial segment (daemon stopping mid-minute)
+        is not padded, because the rest of that minute was never observed.
+        """
         if self.empty:
             return None
         out = self._free_path(self.path)
@@ -109,14 +115,25 @@ class MinuteSegment:
         ).resolve()
         tmp.mkdir(parents=True, exist_ok=True)
         try:
+            # The concat demuxer only honours a duration as the gap to the
+            # *next* file, so holding the last frame until the minute ends
+            # needs one extra (duplicate) frame at the minute mark.
+            mux_frames = list(self.frames)
+            padded = False
+            if complete:
+                minute_end = self.start.timestamp() + 60.0
+                if minute_end > mux_frames[-1].ts + 0.001:
+                    last = mux_frames[-1]
+                    mux_frames.append(Frame(minute_end, last.jpeg, last.score))
+                    padded = True
             lines: list[str] = []
-            for index, frame in enumerate(self.frames):
+            for index, frame in enumerate(mux_frames):
                 name = f"f{index:05d}.jpg"
                 (tmp / name).write_bytes(frame.jpeg)
-                if index + 1 < len(self.frames):
-                    duration = max(0.01, self.frames[index + 1].ts - frame.ts)
+                if index + 1 < len(mux_frames):
+                    duration = max(0.01, mux_frames[index + 1].ts - frame.ts)
                 else:
-                    duration = self.frame_period
+                    duration = 0.04 if padded else self.frame_period
                 lines.append(f"file {_quote(tmp / name)}\nduration {duration:.5f}\n")
             list_file = tmp / "list.txt"
             list_file.write_text("".join(lines), encoding="utf-8")
@@ -136,6 +153,7 @@ class MinuteSegment:
                 "first_frame": datetime.fromtimestamp(self.frames[0].ts).isoformat(),
                 "last_frame": datetime.fromtimestamp(self.frames[-1].ts).isoformat(),
                 "max_score": round(max(f.score for f in self.frames), 2),
+                "complete": complete,
             }
             with (self.root / "index.jsonl").open("a", encoding="utf-8") as handle:
                 handle.write(json.dumps(entry, ensure_ascii=False) + "\n")

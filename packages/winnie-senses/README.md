@@ -18,6 +18,11 @@ and retention only. No detection, no interpretation, no notifications yet.
 - **skips frames below the threshold** — a static room is not written at all;
 - writes **one Matroska file per wall-clock minute**, containing only the kept
   frames, with their real timestamps (variable frame rate);
+- **covers the full minute**: the first frame of the minute is written as an
+  anchor (stamped at :00) and the last frame is held to the next minute mark, so
+  a complete file plays as exactly 60.0 s even when its only event is at second
+  13. A partial segment — the daemon started or stopped mid-minute — is not
+  padded and is written with `"complete": false` in the index;
 - **drops the minute entirely** when no frame cleared the threshold;
 - keeps an append-only `index.jsonl` so the console can list what exists without
   walking the tree.

@@ -16,6 +16,15 @@ from . import jpeg_bytes
 HAS_FFMPEG = shutil.which("ffmpeg") is not None
 
 
+def _duration(path: Path) -> float:
+    probe = subprocess.run(
+        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+        capture_output=True,
+        text=True,
+    )
+    return float(probe.stdout.strip().strip(","))
+
+
 class MinuteBoundaryTest(unittest.TestCase):
     def test_timestamp_maps_to_its_minute(self) -> None:
         import datetime as dt
@@ -55,13 +64,15 @@ class SegmentMuxTest(unittest.TestCase):
         start = dt.datetime(2026, 11, 7, 16, 25)
         base = start.timestamp() + 5
         segment = MinuteSegment(start, self.root)
+        # The first frame is the minute's anchor, exactly as the service adds it.
+        segment.add(Frame(start.timestamp(), jpeg_bytes(10), 0.0))
         for index, offset in enumerate((0.0, 0.5, 9.0)):
             segment.add(Frame(base + offset, jpeg_bytes(20 + index * 90), 5.0 + index))
         entry = segment.finalize()
         self.assertIsNotNone(entry)
         path = self.root / entry["file"]
         self.assertTrue(path.exists())
-        self.assertEqual(entry["frames"], 3)
+        self.assertEqual(entry["frames"], 4)
         self.assertEqual(entry["start"], start.isoformat())
         self.assertGreater(path.stat().st_size, 0)
 
@@ -72,8 +83,36 @@ class SegmentMuxTest(unittest.TestCase):
             text=True,
         )
         stamps = [float(line.strip(",")) for line in probe.stdout.splitlines() if line.strip(",")]
-        self.assertEqual(len(stamps), 3)
+        # Three real frames plus the duplicate that holds the last one to :00.
+        self.assertEqual(len(stamps), 5)
         self.assertGreater(stamps[-1] - stamps[0], 8.0)
+        self.assertGreaterEqual(stamps[-1], 59.5)
+
+    def test_complete_minute_covers_sixty_seconds(self) -> None:
+        import datetime as dt
+
+        start = dt.datetime(2026, 11, 7, 17, 0)
+        segment = MinuteSegment(start, self.root)
+        # Anchor at :00, one change at :13: the file must still span the minute.
+        segment.add(Frame(start.timestamp(), jpeg_bytes(10), 0.0))
+        segment.add(Frame(start.timestamp() + 13, jpeg_bytes(200), 9.0))
+        entry = segment.finalize(complete=True)
+        assert entry is not None
+        self.assertTrue(entry["complete"])
+        duration = _duration(self.root / entry["file"])
+        self.assertGreaterEqual(duration, 59.5)
+        self.assertLessEqual(duration, 60.5)
+
+    def test_partial_minute_is_not_padded(self) -> None:
+        import datetime as dt
+
+        start = dt.datetime(2026, 11, 7, 17, 5)
+        segment = MinuteSegment(start, self.root)
+        segment.add(Frame(start.timestamp() + 10, jpeg_bytes(120), 9.0))
+        entry = segment.finalize(complete=False)
+        assert entry is not None
+        self.assertFalse(entry["complete"])
+        self.assertLess(_duration(self.root / entry["file"]), 2.0)
 
     def test_relative_root_muxes_without_double_prefix(self) -> None:
         import datetime as dt

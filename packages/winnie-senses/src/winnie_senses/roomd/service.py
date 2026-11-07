@@ -32,11 +32,14 @@ class RoomService:
 
         self._capture_thread: threading.Thread | None = None
         self._mux_thread: threading.Thread | None = None
-        self._mux_queue: queue.Queue[MinuteSegment | None] = queue.Queue()
+        self._mux_queue: queue.Queue[tuple[MinuteSegment, bool] | None] = queue.Queue()
 
         self._latest_jpeg: bytes | None = None
         self._segment: MinuteSegment | None = None
         self._minute: datetime | None = None
+        # First evaluated frame of the current minute: written as the segment's
+        # anchor so a file starts at :00 even when the first change is later.
+        self._minute_anchor: tuple[datetime, float, bytes] | None = None
         self._last_signature = None
         self._last_eval = 0.0
         self._started_at = time.time()
@@ -89,7 +92,7 @@ class RoomService:
         if self._capture_thread is not None:
             self._capture_thread.join(timeout=5)
             self._capture_thread = None
-        self._close_minute()
+        self._close_minute(complete=False)
         self._mux_queue.put(None)
         if self._mux_thread is not None:
             self._mux_thread.join(timeout=30)
@@ -212,6 +215,20 @@ class RoomService:
             self._set(last_error=f"cannot decode frame: {exc}")
             return
 
+        minute = minute_start(ts)
+        if self._minute is not None and minute != self._minute:
+            self._close_minute()
+            self._minute_anchor = None
+        self._minute = minute
+        if self._minute_anchor is None:
+            # Label the anchor with the exact minute mark when we were already
+            # watching, so a complete file is exactly 60.0 s.  A daemon that
+            # started mid-minute keeps the real capture time, which the closing
+            # code uses to decide that the minute was not fully observed.
+            offset = ts - minute.timestamp()
+            anchor_ts = minute.timestamp() if offset <= period else ts
+            self._minute_anchor = (minute, anchor_ts, jpeg)
+
         previous = self._last_signature
         if previous is None:
             # The first frame is a baseline, not an event: a daemon that starts
@@ -224,37 +241,39 @@ class RoomService:
         self._inc("frames_scored")
         self._set(last_score=round(current, 2))
 
-        minute = minute_start(ts)
-        if self._minute is not None and minute != self._minute:
-            self._close_minute()
-        self._minute = minute
-
         if current < self.cfg.change_threshold:
             return
         segment = self._segment
         if segment is None:
             segment = MinuteSegment(minute, self.cfg.out_dir, period)
+            anchor = self._minute_anchor
+            if anchor is not None and anchor[0] == minute and anchor[1] < ts:
+                segment.add(Frame(anchor[1], anchor[2], 0.0))
             self._segment = segment
         segment.add(Frame(ts, jpeg, current))
         self._last_signature = signature
         self._inc("frames_kept")
 
-    def _close_minute(self) -> None:
+    def _close_minute(self, complete: bool = True) -> None:
         segment, self._segment = self._segment, None
         if segment is None or segment.empty:
             self._inc("minutes_static")
             return
-        self._mux_queue.put(segment)
+        # A daemon that started mid-minute never saw the beginning, so that
+        # first file must not claim to cover the whole minute.
+        covered = segment.frames[0].ts - segment.start.timestamp() < 1.0
+        self._mux_queue.put((segment, complete and covered))
 
     # ---- muxing --------------------------------------------------------
 
     def _mux_loop(self) -> None:
         while True:
-            segment = self._mux_queue.get()
-            if segment is None:
+            item = self._mux_queue.get()
+            if item is None:
                 return
+            segment, complete = item
             try:
-                entry = segment.finalize()
+                entry = segment.finalize(complete=complete)
             except Exception as exc:
                 self._inc("minutes_failed")
                 self._set(last_error=f"mux failed: {exc}")
