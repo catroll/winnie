@@ -49,6 +49,27 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument(
         "--duration", type=float, default=0.0, help="stop after N seconds (0 = forever)"
     )
+    parser.add_argument(
+        "--detect",
+        action=argparse.BooleanOptionalAction,
+        default=defaults.detect,
+        help="run person/object detection on the live stream",
+    )
+    parser.add_argument(
+        "--detect-model", type=Path, default=defaults.detect_model
+    )
+    parser.add_argument(
+        "--detect-interval",
+        type=float,
+        default=defaults.detect_interval,
+        help="seconds between detector runs",
+    )
+    parser.add_argument(
+        "--detect-confidence",
+        type=float,
+        default=defaults.detect_confidence,
+        help="minimum detection confidence",
+    )
     parser.add_argument("--log-level", default="INFO")
     return parser
 
@@ -70,6 +91,10 @@ def main(argv: list[str] | None = None) -> int:
         bind=args.bind,
         port=args.port,
         retention_days=args.retention_days,
+        detect=args.detect,
+        detect_model=args.detect_model,
+        detect_interval=args.detect_interval,
+        detect_confidence=args.detect_confidence,
     )
 
     service = RoomService(config)

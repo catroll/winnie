@@ -230,10 +230,11 @@ schedule-test: ## Run the schedule test suite (includes a read-only corpus check
 schedule-skill: ## Install the schedule Agent Skill into ~/.agents/skills/winnie-schedule
 	@PYTHONPATH='$(SCHEDULE_DIR)/src' python3 -m winnie_schedule skill install
 
-# The room camera daemon is pillow + ffmpeg; the system python already has
-# both, so it runs without a package virtualenv.
+# The camera daemon needs pillow + ffmpeg + numpy; detection adds onnxruntime,
+# which lives in the package venv when it exists.
+SENSES_PYTHON ?= $(shell test -x $(SENSES_DIR)/.venv/bin/python && echo $(SENSES_DIR)/.venv/bin/python || echo python3)
 senses: ## Run the room capture daemon in the foreground
-	@PYTHONPATH='$(SENSES_DIR)/src' python3 -m winnie_senses.roomd $(ARGS)
+	@PYTHONPATH='$(SENSES_DIR)/src' $(SENSES_PYTHON) -m winnie_senses.roomd $(ARGS)
 
 senses-test: ## Run the room capture daemon test suite
 	@cd '$(SENSES_DIR)' && PYTHONPATH='src' python3 -m unittest discover -s tests -t . -q

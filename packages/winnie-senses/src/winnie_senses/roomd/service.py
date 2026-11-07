@@ -7,7 +7,9 @@ capture, and a failed encode parks its frames instead of losing them.
 
 from __future__ import annotations
 
+import io
 import logging
+import os
 import queue
 import shutil
 import threading
@@ -16,6 +18,7 @@ from datetime import datetime
 
 from . import change
 from .config import Config
+from .detect import activity
 from .frames import FfmpegCapture
 from .retention import prune
 from .segment import Frame, MinuteSegment, minute_start, read_index
@@ -34,6 +37,7 @@ class RoomService:
         self._capture_thread: threading.Thread | None = None
         self._mux_thread: threading.Thread | None = None
         self._retention_thread: threading.Thread | None = None
+        self._detect_thread: threading.Thread | None = None
         self._mux_queue: queue.Queue[tuple[MinuteSegment, bool, bool] | None] = queue.Queue()
 
         self._latest_jpeg: bytes | None = None
@@ -63,6 +67,14 @@ class RoomService:
             "minutes_failed": 0,
             "retention_days": config.retention_days,
             "last_prune": None,
+            "detect": "off",
+            "detect_model": str(config.detect_model),
+            "detect_error": None,
+            "people": None,
+            "objects": [],
+            "activity": None,
+            "detect_at": None,
+            "detect_ms": None,
             "last_saved": None,
             "last_error": None,
             "paused_until": None,
@@ -85,6 +97,10 @@ class RoomService:
             target=self._retention_loop, name="roomd-retention", daemon=True
         )
         self._retention_thread.start()
+        self._detect_thread = threading.Thread(
+            target=self._detect_loop, name="roomd-detect", daemon=True
+        )
+        self._detect_thread.start()
         log.info(
             "capturing %s at %dx%d, %s fps, threshold %.1f, out %s",
             self.cfg.device,
@@ -109,6 +125,9 @@ class RoomService:
         if self._retention_thread is not None:
             self._retention_thread.join(timeout=10)
             self._retention_thread = None
+        if self._detect_thread is not None:
+            self._detect_thread.join(timeout=10)
+            self._detect_thread = None
         self._set(camera="stopped")
         log.info("stopped")
 
@@ -292,6 +311,66 @@ class RoomService:
         # first file must not claim to cover the whole minute.
         covered = segment.frames[0].ts - segment.start.timestamp() < 1.0
         self._mux_queue.put((segment, complete and covered, False))
+
+    # ---- detection -----------------------------------------------------
+
+    def _detect_loop(self) -> None:
+        if not self.cfg.detect:
+            self._set(detect="off")
+            return
+        model = self.cfg.detect_model
+        if not model.exists():
+            self._set(detect="unavailable", detect_error=f"model not found: {model}")
+            log.warning("detection disabled: %s not found", model)
+            return
+        try:
+            from .detect import Detector
+
+            detector = Detector(
+                model,
+                confidence=self.cfg.detect_confidence,
+                threads=max(1, min(4, os.cpu_count() or 1)),
+            )
+        except Exception as exc:  # missing onnxruntime, bad model, ...
+            self._set(detect="error", detect_error=f"cannot load detector: {exc}")
+            log.warning("detection disabled: %s", exc)
+            return
+        self._set(detect="running", detect_error=None)
+        log.info("detector loaded: %s", model)
+        while not self._stop.is_set():
+            started = time.time()
+            jpeg = self._latest_jpeg
+            if jpeg is None:
+                self._stop.wait(0.2)
+                continue
+            try:
+                from PIL import Image
+
+                detections = detector.detect(Image.open(io.BytesIO(jpeg)))
+            except Exception as exc:  # a bad frame must not kill the daemon
+                self._set(detect="error", detect_error=f"detect failed: {exc}")
+                self._stop.wait(self.cfg.detect_interval)
+                continue
+            people = sum(1 for item in detections if item.label == "person")
+            objects = [
+                {
+                    "label": item.label,
+                    "confidence": round(item.confidence, 2),
+                    "box": [round(value) for value in item.box],
+                }
+                for item in detections
+            ]
+            with self._lock:
+                motion = self._state.get("last_score")
+            self._set(
+                detect="running",
+                people=people,
+                objects=objects,
+                activity=activity(people, motion),
+                detect_at=datetime.now().isoformat(timespec="seconds"),
+                detect_ms=round((time.time() - started) * 1000),
+            )
+            self._stop.wait(self.cfg.detect_interval)
 
     # ---- retention -----------------------------------------------------
 

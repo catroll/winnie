@@ -6,8 +6,10 @@ loopback HTTP. That is not ceremony: a UVC device is exclusive, and the first
 version of this problem was a `Device or resource busy` from every program that
 was not the one holding the device.
 
-This is **P0** of the plan in [`docs/senses.md`](../../docs/senses.md): capture
-and retention only. No detection, no interpretation, no notifications yet.
+This is **P0 + the first P1 slice** of the plan in
+[`docs/senses.md`](../../docs/senses.md): capture and retention are done, and a
+local detector now answers "is someone in the room, and where". Zones, pose and
+"what are they doing" are still open.
 
 ## What it does
 
@@ -31,7 +33,10 @@ and retention only. No detection, no interpretation, no notifications yet.
   walking the tree;
 - **deletes anything older than 30 days** (configurable): the pruner runs at
   start and then hourly, follows the date in the directory name rather than
-  mtimes, drops the matching index lines and stale `failed/` frames.
+  mtimes, drops the matching index lines and stale `failed/` frames;
+- **detects people and room objects** once a second: NanoDet-Plus-m-416 over
+  onnxruntime on the CPU, reported in `/state` as `people`, `objects` and a
+  coarse `activity` of `away` / `still` / `moving`.
 
 Measured on this camera: a perfectly still frame scores ~0.5 (JPEG noise floor),
 a seated person shifting in a chair ~1.4-1.6, and walking through the room
@@ -69,6 +74,37 @@ index lines whose video is gone, and `failed/` frames older than the cutoff are
 removed too. The daily granularity means a file written at 00:00 and one at
 23:59 on the same day expire together.
 
+## Detection (P1)
+
+The first slice is deliberately small: no zones, no pose, no identity.
+
+| Piece | Choice |
+|---|---|
+| Model | NanoDet-Plus-m-416, COCO 80 classes, exported by the OpenCV Zoo (Apache-2.0), 3.8 MB |
+| Runtime | onnxruntime CPU, 2 threads, **~17 ms per 640×480 frame** on this 6900HX |
+| Cadence | one detection a second (`--detect-interval`), independent of the 3 fps capture |
+| Reported | `person`, plus `bottle cup chair couch bed dining table tv laptop mouse remote keyboard cell phone book clock` |
+| Activity | `away` (no person), `moving` (person and change score ≥ 6), `still` (otherwise) |
+
+`/state` carries `detect`, `people`, `objects` (label, confidence, box in source
+pixels), `activity`, `detect_at` and `detect_ms`. The detector reads the latest
+evaluated frame straight from the capture thread; a slow or missing model
+degrades to `detect: "unavailable"` and never stops the recording.
+
+Setup (the venv only adds onnxruntime; numpy and Pillow come from the system):
+
+```sh
+python3 -m venv --system-site-packages packages/winnie-senses/.venv
+packages/winnie-senses/.venv/bin/pip install onnxruntime
+mkdir -p data/models
+curl -L -o data/models/nanodet.onnx \
+  https://media.githubusercontent.com/media/opencv/opencv_zoo/main/models/object_detection_nanodet/object_detection_nanodet_2022nov.onnx
+```
+
+`make senses` prefers the venv when it exists. Disable detection with
+`--no-detect`, adjust the cut with `--detect-confidence` (default 0.5 — below
+that the model starts calling furniture a person).
+
 ## API (127.0.0.1:8077)
 
 | Route | Does |
@@ -92,6 +128,10 @@ daemon must let go, and it must come back by itself.
 | `--out-dir` | `data/camera` | where segments and the index go |
 | `--port` | `8077` | loopback HTTP |
 | `--retention-days` | `30` | delete segment days older than this (0 = keep forever) |
+| `--detect` / `--no-detect` | on | run person/object detection |
+| `--detect-confidence` | `0.5` | minimum confidence for a detection |
+| `--detect-interval` | `1.0` | seconds between detector runs |
+| `--detect-model` | `data/models/nanodet.onnx` | ONNX weights |
 | `--duration` | `0` | stop after N seconds, for a bounded test |
 
 If the room records too much, raise the threshold (4–5) or lower `--target-fps`.
@@ -109,4 +149,6 @@ cd packages/winnie-senses && PYTHONPATH=src python3 -m unittest discover -s test
 The suite covers the MJPEG splitter (chunk boundaries, resync), the change score
 (noise floor vs a person-sized change), and the minute muxer (a quiet minute → a
 one-frame 60 s placeholder, a kept minute → a VFR file whose last frame is held
-to the minute mark, a late-started minute → not padded).
+to the minute mark, a late-started minute → not padded), retention (cutoff day,
+index pruning, disabled mode), and the detection helpers (letterbox maths, NMS,
+the activity mapping). The model itself is not in the repository.

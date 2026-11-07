@@ -24,6 +24,11 @@ class Config:
     retry_seconds: float = 2.0
     # Delete segment days older than this many calendar days (0 = keep forever).
     retention_days: int = 30
+    # Detection (P1): NanoDet-Plus over onnxruntime, one evaluated frame a second.
+    detect: bool = True
+    detect_model: Path = Path("data/models/nanodet.onnx")
+    detect_interval: float = 1.0
+    detect_confidence: float = 0.5
 
     def as_dict(self) -> dict:
         return {
@@ -36,4 +41,8 @@ class Config:
             "bind": self.bind,
             "port": self.port,
             "retention_days": self.retention_days,
+            "detect": self.detect,
+            "detect_model": str(self.detect_model),
+            "detect_interval": self.detect_interval,
+            "detect_confidence": self.detect_confidence,
         }

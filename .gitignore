@@ -11,6 +11,8 @@ data/kb/
 data/news/
 # Room camera segments and the daemon's index (machine-local, large).
 data/camera/
+# Detector weights (downloaded once, tens of MB).
+data/models/
 # Admin-managed AI providers; generated on first start and machine-local.
 data/ai.yaml
 data/.ai.yaml*
