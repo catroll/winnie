@@ -323,6 +323,14 @@ class WinnieApi(
 
     suspend fun cameraStatus(): CameraStatus = getJson("/api/v1/senses/status")
 
+    /** Turn monitoring off: the daemon releases the camera and records nothing. */
+    suspend fun cameraPause(): CameraStatus =
+        postJson("/api/v1/senses/pause", "{}")
+
+    /** Turn monitoring back on and take the camera again. */
+    suspend fun cameraResume(): CameraStatus =
+        postJson("/api/v1/senses/resume", "{}")
+
     suspend fun cameraDays(): CameraDayList = getJson("/api/v1/senses/days")
 
     suspend fun cameraSegments(date: String): CameraSegmentList = getJson(

@@ -47,6 +47,15 @@
     <string name="camera_play">播放</string>
     <string name="camera_static">静止</string>
     <string name="camera_partial">不完整</string>
+    <string name="camera_history">历史记录</string>
+    <string name="camera_select_clip">在下方选择一分钟播放</string>
+    <string name="camera_monitoring_off">监控已关闭</string>
+    <string name="camera_monitoring_off_hint">摄像头已释放，不再录像。</string>
+    <string name="camera_turn_off">关闭监控</string>
+    <string name="camera_turn_on">开启监控</string>
+    <string name="camera_turn_off_title">关闭监控？</string>
+    <string name="camera_turn_off_message">在重新开启之前不会录像。</string>
+    <string name="camera_not_available">摄像头当前不可用。</string>
 
     <!-- 登录 -->
     <string name="login_tagline">你的助手、你的会议、你的数据。</string>

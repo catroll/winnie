@@ -43,6 +43,8 @@ data class CameraSegment(
     val frames: Int = 0,
     val bytes: Long = 0,
     @SerialName("max_score") val maxScore: Double? = null,
+    /** Most people the detector saw in the minute; 0 on pre-detection entries. */
+    val people: Int = 0,
     val complete: Boolean = true,
     val static: Boolean = false,
 )

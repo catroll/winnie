@@ -1,8 +1,7 @@
 package dev.winnie.app.ui.camera
 
-import android.widget.MediaController
-import android.widget.VideoView
-import androidx.compose.animation.animateContentSize
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,18 +15,15 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Surface
@@ -38,38 +34,42 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.viewinterop.AndroidView
-import androidx.compose.ui.window.Dialog
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.winnie.app.AppContainer
 import dev.winnie.app.R
-import dev.winnie.app.data.CameraSegment
 import dev.winnie.app.data.CameraStatus
 import java.io.File
 import java.util.Locale
 
 /**
- * The camera tab: one live frame and the recorded minutes of a day.
+ * The camera tab, live only.
  *
- * There is no video element for "live": the source is 3 fps, so a frame every
- * half second is the same picture a player would show, with none of the buffer
- * management. A recorded minute is a local MP4 handed to a [VideoView] in a
- * dialog, because a minute is small enough to download and every ROM plays a
- * file.
+ * "Live" is a polled JPEG rather than a video: the source is 3 fps, so a frame
+ * every half second is the same picture a player would show, with none of the
+ * buffer management. The tab also owns the monitoring switch, because turning
+ * the camera off is a privacy action the owner takes while watching.
+ *
+ * Recorded minutes are a separate screen ([CameraHistoryScreen]) reached from
+ * the toolbar; the phone layout cannot put a player next to a long list the way
+ * the console does.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -85,6 +85,9 @@ fun CameraScreen(
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
 
+    var showHistory by rememberSaveable { mutableStateOf(false) }
+    var confirmOff by remember { mutableStateOf(false) }
+
     // The loop belongs to the screen, not the view model: leaving the tab must
     // stop decoding frames, and coming back must start again.
     DisposableEffect(Unit) {
@@ -94,105 +97,122 @@ fun CameraScreen(
 
     LaunchedEffect(Unit) { viewModel.refresh() }
 
-    state.playing?.let { file ->
-        ClipDialog(file = file, onDismiss = viewModel::stopPlayback)
-    }
+    BackHandler(enabled = showHistory) { showHistory = false }
 
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    Text(
-                        text = stringResource(R.string.camera_title),
-                        maxLines = 1,
-                        softWrap = false,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+    if (showHistory) {
+        CameraHistoryScreen(
+            state = state,
+            onBack = { showHistory = false },
+            onRefresh = viewModel::refresh,
+            onSelectDay = viewModel::selectDay,
+            onPlay = viewModel::play,
+        )
+    } else {
+        if (confirmOff) {
+            AlertDialog(
+                onDismissRequest = { confirmOff = false },
+                title = { Text(stringResource(R.string.camera_turn_off_title)) },
+                text = { Text(stringResource(R.string.camera_turn_off_message)) },
+                confirmButton = {
+                    TextButton(
+                        onClick = {
+                            confirmOff = false
+                            viewModel.toggleMonitoring()
+                        },
+                    ) {
+                        Text(stringResource(R.string.camera_turn_off))
+                    }
                 },
-                actions = {
-                    IconButton(onClick = viewModel::refresh) {
-                        Icon(
-                            painterResource(R.drawable.ic_refresh),
-                            contentDescription = stringResource(R.string.common_refresh),
-                        )
+                dismissButton = {
+                    TextButton(onClick = { confirmOff = false }) {
+                        Text(stringResource(R.string.common_cancel))
                     }
                 },
             )
-        },
-        bottomBar = bottomBar,
-    ) { padding ->
-        LazyColumn(
-            modifier = Modifier.fillMaxSize().padding(padding),
-            contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp),
-        ) {
-            item {
-                StatusCard(
-                    status = state.status,
-                    frameError = state.frameError,
+        }
+
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    title = {
+                        Text(
+                            text = stringResource(R.string.camera_title),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    },
+                    actions = {
+                        IconButton(onClick = { showHistory = true }) {
+                            Icon(
+                                painterResource(R.drawable.ic_history),
+                                contentDescription = stringResource(R.string.camera_history),
+                            )
+                        }
+                        IconButton(onClick = viewModel::refresh) {
+                            Icon(
+                                painterResource(R.drawable.ic_refresh),
+                                contentDescription = stringResource(R.string.common_refresh),
+                            )
+                        }
+                    },
                 )
-            }
-
-            item {
-                LiveFrame(state.frame)
-            }
-
-            if (state.error != null) {
+            },
+            bottomBar = bottomBar,
+        ) { padding ->
+            LazyColumn(
+                modifier = Modifier.fillMaxSize().padding(padding),
+                contentPadding = PaddingValues(start = 16.dp, top = 8.dp, end = 16.dp, bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
                 item {
-                    Text(
-                        text = state.error.orEmpty(),
-                        color = MaterialTheme.colorScheme.error,
-                        style = MaterialTheme.typography.bodyMedium,
+                    StatusCard(
+                        status = state.status,
+                        frameError = state.frameError,
+                        monitoringBusy = state.monitoringBusy,
+                        onToggleMonitoring = {
+                            if (state.status?.camera == "paused") {
+                                viewModel.toggleMonitoring()
+                            } else {
+                                confirmOff = true
+                            }
+                        },
                     )
                 }
-            }
 
-            if (state.clipBusy) {
-                item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
-            }
-
-            item {
-                DayPicker(
-                    days = state.days.map { it.date },
-                    selected = state.day,
-                    onSelect = viewModel::selectDay,
-                )
-            }
-
-            if (state.loadingSegments && state.segments.isEmpty()) {
                 item {
-                    Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator(modifier = Modifier.size(28.dp))
+                    LiveFrame(
+                        frame = state.frame,
+                        people = state.status?.people ?: 0,
+                        paused = state.status?.camera == "paused",
+                        unavailable = state.status?.camera == "error",
+                    )
+                }
+
+                if (state.error != null) {
+                    item {
+                        Text(
+                            text = state.error.orEmpty(),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
                     }
                 }
-            }
-
-            if (!state.loadingSegments && state.segments.isEmpty()) {
-                item {
-                    Text(
-                        text = if (state.days.isEmpty()) {
-                            stringResource(R.string.camera_no_days)
-                        } else {
-                            stringResource(R.string.camera_no_clips)
-                        },
-                        style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 24.dp),
-                    )
-                }
-            }
-
-            items(state.segments, key = { it.file }) { segment ->
-                SegmentRow(segment = segment, onPlay = { viewModel.play(segment) })
             }
         }
     }
 }
 
 @Composable
-private fun StatusCard(status: CameraStatus?, frameError: String?) {
-    Card(modifier = Modifier.fillMaxWidth().animateContentSize()) {
+private fun StatusCard(
+    status: CameraStatus?,
+    frameError: String?,
+    monitoringBusy: Boolean,
+    onToggleMonitoring: () -> Unit,
+) {
+    Card(modifier = Modifier.fillMaxWidth()) {
         Column(Modifier.padding(16.dp)) {
+            val paused = status?.camera == "paused"
             val activity = when (status?.activity) {
                 "still" -> stringResource(R.string.camera_activity_still)
                 "moving" -> stringResource(R.string.camera_activity_moving)
@@ -200,11 +220,15 @@ private fun StatusCard(status: CameraStatus?, frameError: String?) {
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = activity,
+                    text = if (paused) {
+                        stringResource(R.string.camera_monitoring_off)
+                    } else {
+                        activity
+                    },
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.weight(1f),
                 )
-                if (status != null && status.camera != "running") {
+                if (status != null && status.camera != "running" && !paused) {
                     Text(
                         text = status.camera,
                         style = MaterialTheme.typography.labelMedium,
@@ -214,11 +238,15 @@ private fun StatusCard(status: CameraStatus?, frameError: String?) {
             }
             Spacer(Modifier.height(4.dp))
             Text(
-                text = stringResource(R.string.camera_people, status?.people ?: 0),
+                text = if (paused) {
+                    stringResource(R.string.camera_monitoring_off_hint)
+                } else {
+                    stringResource(R.string.camera_people, status?.people ?: 0)
+                },
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            if (status?.diskFreeBytes != null) {
+            if (status?.diskFreeBytes != null && !paused) {
                 Text(
                     text = stringResource(
                         R.string.camera_disk_free,
@@ -228,7 +256,7 @@ private fun StatusCard(status: CameraStatus?, frameError: String?) {
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )
             }
-            if (frameError != null) {
+            if (frameError != null && !paused) {
                 Text(
                     text = frameError,
                     style = MaterialTheme.typography.bodySmall,
@@ -236,137 +264,79 @@ private fun StatusCard(status: CameraStatus?, frameError: String?) {
                     modifier = Modifier.padding(top = 4.dp),
                 )
             }
+            Spacer(Modifier.height(12.dp))
+            FilledTonalButton(
+                onClick = onToggleMonitoring,
+                enabled = !monitoringBusy && status != null,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                if (monitoringBusy) {
+                    CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
+                } else {
+                    Text(
+                        stringResource(
+                            if (paused) R.string.camera_turn_on else R.string.camera_turn_off,
+                        ),
+                    )
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun LiveFrame(frame: ImageBitmap?) {
+private fun LiveFrame(
+    frame: ImageBitmap?,
+    people: Int,
+    paused: Boolean,
+    unavailable: Boolean,
+) {
     val shape = RoundedCornerShape(12.dp)
-    if (frame != null) {
-        androidx.compose.foundation.Image(
-            bitmap = frame,
-            contentDescription = stringResource(R.string.camera_live),
-            contentScale = ContentScale.Fit,
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(4f / 3f)
-                .clip(shape)
-                .background(Color.Black),
-        )
-    } else {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .aspectRatio(4f / 3f)
-                .clip(shape)
-                .background(Color.Black),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = stringResource(R.string.camera_waiting),
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .aspectRatio(4f / 3f)
+            .clip(shape)
+            .background(Color.Black),
+        contentAlignment = Alignment.Center,
+    ) {
+        when {
+            paused -> Text(
+                text = stringResource(R.string.camera_monitoring_off),
+                color = Color.White.copy(alpha = 0.7f),
+                style = MaterialTheme.typography.bodyMedium,
+            )
+            frame != null -> {
+                Image(
+                    bitmap = frame,
+                    contentDescription = stringResource(R.string.camera_live),
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxSize(),
+                )
+                Surface(
+                    color = Color.Black.copy(alpha = 0.55f),
+                    contentColor = Color.White,
+                    shape = RoundedCornerShape(50),
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .padding(8.dp),
+                ) {
+                    Text(
+                        text = stringResource(R.string.camera_people, people),
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                    )
+                }
+            }
+            else -> Text(
+                text = stringResource(
+                    if (unavailable) R.string.camera_not_available else R.string.camera_waiting,
+                ),
                 color = Color.White.copy(alpha = 0.7f),
                 style = MaterialTheme.typography.bodyMedium,
             )
         }
     }
-}
-
-@Composable
-private fun DayPicker(
-    days: List<String>,
-    selected: String?,
-    onSelect: (String) -> Unit,
-) {
-    if (days.isEmpty()) return
-    LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        items(days, key = { it }) { day ->
-            FilterChip(
-                selected = day == selected,
-                onClick = { onSelect(day) },
-                label = { Text(day.substringAfter('-').replace('-', '/')) },
-            )
-        }
-    }
-}
-
-@Composable
-private fun SegmentRow(segment: CameraSegment, onPlay: () -> Unit) {
-    Card(onClick = onPlay, modifier = Modifier.fillMaxWidth()) {
-        Row(
-            modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text(
-                text = segmentTime(segment.start),
-                style = MaterialTheme.typography.titleMedium,
-                modifier = Modifier.width(64.dp),
-            )
-            Column(Modifier.weight(1f)) {
-                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (segment.static) {
-                        Badge(stringResource(R.string.camera_static))
-                    }
-                    if (!segment.complete) {
-                        Badge(stringResource(R.string.camera_partial))
-                    }
-                }
-                Text(
-                    text = formatBytes(segment.bytes),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            Icon(
-                painter = painterResource(R.drawable.ic_play),
-                contentDescription = stringResource(R.string.camera_play),
-                tint = MaterialTheme.colorScheme.primary,
-            )
-        }
-    }
-}
-
-@Composable
-private fun Badge(text: String) {
-    Surface(
-        color = MaterialTheme.colorScheme.secondaryContainer,
-        contentColor = MaterialTheme.colorScheme.onSecondaryContainer,
-        shape = RoundedCornerShape(50),
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
-        )
-    }
-}
-
-@Composable
-private fun ClipDialog(file: File, onDismiss: () -> Unit) {
-    Dialog(onDismissRequest = onDismiss) {
-        Surface(color = Color.Black, shape = RoundedCornerShape(12.dp)) {
-            AndroidView(
-                modifier = Modifier.fillMaxWidth().aspectRatio(4f / 3f),
-                factory = { context ->
-                    VideoView(context).apply {
-                        setMediaController(MediaController(context).also { it.setAnchorView(this) })
-                        setVideoPath(file.absolutePath)
-                        start()
-                    }
-                },
-                onRelease = { it.stopPlayback() },
-            )
-        }
-    }
-}
-
-private fun segmentTime(start: String): String =
-    if (start.length >= 16) start.substring(11, 16) else start
-
-private fun formatBytes(bytes: Long): String = when {
-    bytes < 1024 -> "$bytes B"
-    bytes < 1024 * 1024 -> String.format(Locale.getDefault(), "%.1f KB", bytes / 1024.0)
-    else -> String.format(Locale.getDefault(), "%.1f MB", bytes / (1024.0 * 1024))
 }
 
 private fun formatGigabytes(bytes: Long): String =

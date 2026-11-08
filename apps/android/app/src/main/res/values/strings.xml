@@ -47,6 +47,15 @@
     <string name="camera_play">Play</string>
     <string name="camera_static">Static</string>
     <string name="camera_partial">Partial</string>
+    <string name="camera_history">History</string>
+    <string name="camera_select_clip">Select a minute below</string>
+    <string name="camera_monitoring_off">Monitoring is off</string>
+    <string name="camera_monitoring_off_hint">The camera is released and nothing is recorded.</string>
+    <string name="camera_turn_off">Turn off monitoring</string>
+    <string name="camera_turn_on">Turn on monitoring</string>
+    <string name="camera_turn_off_title">Turn off monitoring?</string>
+    <string name="camera_turn_off_message">The camera stops recording until you turn it back on.</string>
+    <string name="camera_not_available">The camera is not available.</string>
 
     <!-- Login -->
     <string name="login_tagline">Your assistant, your meetings, your data.</string>

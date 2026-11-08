@@ -34,8 +34,10 @@ data class CameraUiState(
     val frame: ImageBitmap? = null,
     val frameError: String? = null,
     val clipBusy: Boolean = false,
-    /** A downloaded clip, ready for the player. */
+    /** A downloaded clip, ready for the player, and the minute it belongs to. */
     val playing: File? = null,
+    val playingSegment: CameraSegment? = null,
+    val monitoringBusy: Boolean = false,
     val error: String? = null,
 )
 
@@ -55,6 +57,7 @@ class CameraViewModel(
     val state: StateFlow<CameraUiState> = _state.asStateFlow()
 
     private var liveJob: Job? = null
+    private var statusJob: Job? = null
     private var segmentsJob: Job? = null
     private var clipJob: Job? = null
     private var daysJob: Job? = null
@@ -69,16 +72,58 @@ class CameraViewModel(
     }
 
     private fun loadStatus() {
+        viewModelScope.launch { fetchStatus() }
+    }
+
+    /** Read the daemon state once; the live loop repeats it on a timer. */
+    private suspend fun fetchStatus() {
+        try {
+            val status = sessions.requireApi().cameraStatus()
+            _state.update { it.copy(status = status, error = null) }
+        } catch (e: UnauthorizedException) {
+            sessions.onUnauthorized()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            _state.update { it.copy(error = e.friendlyMessage()) }
+        }
+    }
+
+    /**
+     * Turn monitoring off or on.
+     *
+     * Off means the daemon releases the camera: nothing is recorded and nobody
+     * can watch, which is what the owner expects from a privacy switch. The
+     * device takes a moment to settle, so the state is read again afterwards
+     * instead of trusting the transitional reply.
+     */
+    fun toggleMonitoring() {
+        val turningOff = _state.value.status?.camera != "paused"
         viewModelScope.launch {
+            _state.update { it.copy(monitoringBusy = true, error = null) }
             try {
-                val status = sessions.requireApi().cameraStatus()
-                _state.update { it.copy(status = status, error = null) }
+                val status = if (turningOff) {
+                    sessions.requireApi().cameraPause()
+                } else {
+                    sessions.requireApi().cameraResume()
+                }
+                _state.update {
+                    it.copy(
+                        status = status,
+                        monitoringBusy = false,
+                        frame = if (turningOff) null else it.frame,
+                        frameError = null,
+                    )
+                }
+                if (turningOff) stopLive() else startLive()
+                delay(1_500)
+                fetchStatus()
             } catch (e: UnauthorizedException) {
                 sessions.onUnauthorized()
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                _state.update { it.copy(error = e.friendlyMessage()) }
+                _state.update { it.copy(monitoringBusy = false, error = e.friendlyMessage()) }
             }
         }
     }
@@ -133,26 +178,39 @@ class CameraViewModel(
     }
 
     fun startLive() {
-        if (liveJob?.isActive == true) return
-        liveJob = viewModelScope.launch {
-            while (isActive) {
-                try {
-                    val bytes = sessions.requireApi().cameraSnapshot()
-                    val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-                    if (bitmap != null) {
-                        _state.update {
-                            it.copy(frame = bitmap.asImageBitmap(), frameError = null)
-                        }
+        if (liveJob?.isActive != true) {
+            liveJob = viewModelScope.launch {
+                while (isActive) {
+                    if (_state.value.status?.camera == "paused") {
+                        delay(500)
+                        continue
                     }
-                } catch (e: UnauthorizedException) {
-                    sessions.onUnauthorized()
-                    return@launch
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    _state.update { it.copy(frameError = e.friendlyMessage()) }
+                    try {
+                        val bytes = sessions.requireApi().cameraSnapshot()
+                        val bitmap = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                        if (bitmap != null) {
+                            _state.update {
+                                it.copy(frame = bitmap.asImageBitmap(), frameError = null)
+                            }
+                        }
+                    } catch (e: UnauthorizedException) {
+                        sessions.onUnauthorized()
+                        return@launch
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        _state.update { it.copy(frameError = e.friendlyMessage()) }
+                    }
+                    delay(500)
                 }
-                delay(500)
+            }
+        }
+        if (statusJob?.isActive != true) {
+            statusJob = viewModelScope.launch {
+                while (isActive) {
+                    fetchStatus()
+                    delay(2_000)
+                }
             }
         }
     }
@@ -160,6 +218,8 @@ class CameraViewModel(
     fun stopLive() {
         liveJob?.cancel()
         liveJob = null
+        statusJob?.cancel()
+        statusJob = null
     }
 
     /**
@@ -182,7 +242,9 @@ class CameraViewModel(
                     File(clipDir, "$day-${name.removeSuffix(".mkv")}.mp4")
                         .apply { writeBytes(bytes) }
                 }
-                _state.update { it.copy(clipBusy = false, playing = file) }
+                _state.update {
+                    it.copy(clipBusy = false, playing = file, playingSegment = segment)
+                }
             } catch (e: UnauthorizedException) {
                 sessions.onUnauthorized()
             } catch (e: CancellationException) {
@@ -194,7 +256,7 @@ class CameraViewModel(
     }
 
     fun stopPlayback() {
-        _state.update { it.copy(playing = null) }
+        _state.update { it.copy(playing = null, playingSegment = null) }
     }
 
     fun dismissError() {
