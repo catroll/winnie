@@ -19,7 +19,7 @@ from datetime import datetime
 from . import change
 from .config import Config
 from .detect import activity
-from .frames import FfmpegCapture
+from .frames import CaptureStalled, FfmpegCapture
 from .retention import prune
 from .segment import (
     Frame,
@@ -137,7 +137,7 @@ class RoomService:
         if self._detect_thread is not None:
             self._detect_thread.join(timeout=10)
             self._detect_thread = None
-        self._set(camera="stopped")
+        self._set_camera("stopped")
         log.info("stopped")
 
     # ---- control -------------------------------------------------------
@@ -166,7 +166,7 @@ class RoomService:
             self._paused_until = None
             self._state["paused_until"] = None
         self._release_requested = False
-        self._set(camera="starting")
+        self._set_camera("starting")
         log.info("camera resumed")
         return self.state()
 
@@ -204,7 +204,7 @@ class RoomService:
                 if remaining <= 0:
                     self.resume()
                     continue
-                self._set(camera="paused")
+                self._set_camera("paused")
                 self._stop.wait(min(0.2, remaining))
                 continue
             self._capture_once()
@@ -216,19 +216,30 @@ class RoomService:
             return self._paused_until - time.time()
 
     def _capture_once(self) -> None:
-        capture = FfmpegCapture(self.cfg.device, self.cfg.width, self.cfg.height)
+        capture = FfmpegCapture(
+            self.cfg.device,
+            self.cfg.width,
+            self.cfg.height,
+            frame_timeout=self.cfg.frame_timeout,
+        )
         try:
             capture.start()
         except OSError as exc:
-            self._set(camera="error", last_error=f"cannot start capture: {exc}")
+            self._set_camera("error", error=f"cannot start capture: {exc}")
             self._stop.wait(self.cfg.retry_seconds)
             return
-        self._set(camera="running", last_error=None)
+        self._set_camera("running")
+        stalled = False
         try:
             for ts, jpeg in capture.frames():
                 if self._stop.is_set() or self._release_requested:
                     break
                 self._on_frame(ts, jpeg)
+        except CaptureStalled as exc:
+            # The pipe is open but the device went quiet: stop ffmpeg and let
+            # the retry loop open the camera again.
+            stalled = True
+            self._set(last_error=str(exc))
         except Exception as exc:  # a broken pipe must not kill the daemon
             self._set(last_error=f"capture stream: {exc}")
         finally:
@@ -236,14 +247,20 @@ class RoomService:
 
         if self._release_requested:
             self._release_requested = False
-            self._set(camera="paused")
+            self._set_camera("paused")
             return
-        if not self._stop.is_set():
-            self._set(
-                camera="error",
-                last_error=capture.stderr_text() or "capture process exited",
+        if self._stop.is_set():
+            return
+        if stalled:
+            with self._lock:
+                detail = self._state.get("last_error")
+            self._set_camera("error", error=detail or "capture stalled")
+        else:
+            self._set_camera(
+                "error",
+                error=capture.stderr_text() or "capture process exited",
             )
-            self._stop.wait(self.cfg.retry_seconds)
+        self._stop.wait(self.cfg.retry_seconds)
 
     def _on_frame(self, ts: float, jpeg: bytes) -> None:
         self._latest_jpeg = jpeg
@@ -437,6 +454,30 @@ class RoomService:
     def _set(self, **values) -> None:
         with self._lock:
             self._state.update(values)
+
+    def _set_camera(self, camera: str, error: str | None = None) -> None:
+        """Set the camera state and log only when it changes.
+
+        The retry loop can fail once every couple of seconds for hours; one line
+        per transition keeps the log honest without flooding it, and makes an
+        outage visible after the fact.
+        """
+        with self._lock:
+            previous = self._state.get("camera")
+            self._state["camera"] = camera
+            if camera == "running":
+                self._state["last_error"] = None
+            elif error is not None:
+                self._state["last_error"] = error
+            current_error = self._state.get("last_error")
+        if camera == previous:
+            return
+        if camera == "running":
+            log.info("camera running")
+        elif camera == "error":
+            log.warning("camera error: %s", current_error or "unknown")
+        else:
+            log.info("camera %s", camera)
 
     def _inc(self, key: str, amount: int = 1) -> None:
         with self._lock:

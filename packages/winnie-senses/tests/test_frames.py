@@ -2,9 +2,16 @@
 
 from __future__ import annotations
 
+import threading
+import types
 import unittest
 
-from winnie_senses.roomd.frames import MjpegSplitter, capture_command
+from winnie_senses.roomd.frames import (
+    CaptureStalled,
+    FfmpegCapture,
+    MjpegSplitter,
+    capture_command,
+)
 
 from . import jpeg_bytes
 
@@ -53,3 +60,58 @@ class CaptureCommandTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class _BlockingStream:
+    """A pipe stand-in whose `read` waits until the test releases it."""
+
+    def __init__(self) -> None:
+        self.release = threading.Event()
+
+    def read(self, size: int) -> bytes:
+        self.release.wait(5)
+        return b""
+
+
+class _ChunkedStream:
+    def __init__(self, chunks: list[bytes]) -> None:
+        self._chunks = list(chunks)
+
+    def read(self, size: int) -> bytes:
+        return self._chunks.pop(0) if self._chunks else b""
+
+
+def _jpeg(payload: bytes = b"frame") -> bytes:
+    return b"\xff\xd8" + payload + b"\xff\xd9"
+
+
+class FfmpegCaptureTest(unittest.TestCase):
+    def _capture(
+        self, stream: object, timeout: float = 0.05
+    ) -> FfmpegCapture:
+        capture = FfmpegCapture("test", 640, 480, frame_timeout=timeout)
+        capture._proc = types.SimpleNamespace(stdout=stream)
+        return capture
+
+    def test_frames_are_yielded_until_the_stream_ends(self) -> None:
+        capture = self._capture(_ChunkedStream([_jpeg(), _jpeg(b"two")]))
+        frames = list(capture.frames())
+        self.assertEqual(len(frames), 2)
+        self.assertTrue(frames[0][1].startswith(b"\xff\xd8"))
+        self.assertIsInstance(frames[0][0], float)
+
+    def test_a_silent_device_raises_capture_stalled(self) -> None:
+        # The process is alive and the pipe never closes, which is what a UVC
+        # device that fell off the bus looks like from here.
+        stream = _BlockingStream()
+        capture = self._capture(stream)
+        with self.assertRaises(CaptureStalled):
+            list(capture.frames())
+        stream.release.set()
+
+    def test_the_watchdog_delay_comes_from_the_capture(self) -> None:
+        stream = _BlockingStream()
+        capture = self._capture(stream, timeout=0.01)
+        with self.assertRaisesRegex(CaptureStalled, "reopening the device"):
+            list(capture.frames())
+        stream.release.set()

@@ -8,14 +8,26 @@ only needed for the frames the change detector actually looks at.
 
 from __future__ import annotations
 
+import queue
 import subprocess
 import tempfile
+import threading
 import time
 from collections.abc import Iterator
 from typing import BinaryIO
 
 SOI = b"\xff\xd8"
 EOI = b"\xff\xd9"
+
+# A device that has produced no frame for this long is treated as gone, even
+# though its ffmpeg process may still be alive: UVC cameras can stall after a
+# bus error and never wake up, and a `read()` on the pipe would then block for
+# hours while the daemon reports `camera: running`.
+DEFAULT_FRAME_TIMEOUT = 10.0
+
+
+class CaptureStalled(RuntimeError):
+    """The process is alive but the device stopped delivering frames."""
 
 
 class MjpegSplitter:
@@ -51,6 +63,19 @@ class MjpegSplitter:
         return frames
 
 
+def _copy_chunks(stream: BinaryIO, sink: queue.Queue[bytes | None]) -> None:
+    """Drain a pipe into a queue so the consumer can wait with a timeout."""
+    while True:
+        try:
+            chunk = stream.read(65536)
+        except (OSError, ValueError):
+            break
+        if not chunk:
+            break
+        sink.put(chunk)
+    sink.put(None)
+
+
 def capture_command(device: str, width: int, height: int) -> list[str]:
     """ffmpeg command that copies MJPEG frames from the V4L2 device to stdout."""
     return [
@@ -80,10 +105,17 @@ def capture_command(device: str, width: int, height: int) -> list[str]:
 class FfmpegCapture:
     """One ffmpeg process that owns the camera and yields `(ts, jpeg)`."""
 
-    def __init__(self, device: str, width: int, height: int) -> None:
+    def __init__(
+        self,
+        device: str,
+        width: int,
+        height: int,
+        frame_timeout: float = DEFAULT_FRAME_TIMEOUT,
+    ) -> None:
         self.device = device
         self.width = width
         self.height = height
+        self.frame_timeout = frame_timeout
         self._proc: subprocess.Popen[bytes] | None = None
         self._stderr: BinaryIO | None = None
 
@@ -106,14 +138,31 @@ class FfmpegCapture:
         )
 
     def frames(self) -> Iterator[tuple[float, bytes]]:
-        """Yield `(wall-clock timestamp, jpeg bytes)` until the process exits."""
+        """Yield `(wall-clock timestamp, jpeg bytes)` until the process exits.
+
+        Raises [CaptureStalled] when the process stays alive but no frame
+        arrives for `frame_timeout` seconds; the caller is expected to stop the
+        process and open the device again.
+        """
         proc = self._proc
         if proc is None or proc.stdout is None:
             return
+        chunks: queue.Queue[bytes | None] = queue.Queue()
+        threading.Thread(
+            target=_copy_chunks,
+            args=(proc.stdout, chunks),
+            name="roomd-reader",
+            daemon=True,
+        ).start()
         splitter = MjpegSplitter()
         while True:
-            chunk = proc.stdout.read(65536)
-            if not chunk:
+            try:
+                chunk = chunks.get(timeout=self.frame_timeout)
+            except queue.Empty:
+                raise CaptureStalled(
+                    f"no frames for {self.frame_timeout:.0f} s; reopening the device"
+                ) from None
+            if chunk is None:
                 return
             for jpeg in splitter.feed(chunk):
                 yield time.time(), jpeg

@@ -22,6 +22,10 @@ class Config:
     bind: str = "127.0.0.1"
     port: int = 8077
     retry_seconds: float = 2.0
+    # Reopen the device when it stays silent this long.  A UVC camera can drop
+    # off the bus without closing ffmpeg's pipe; without a watchdog the daemon
+    # would claim `running` while recording nothing.
+    frame_timeout: float = 10.0
     # Delete segment days older than this many calendar days (0 = keep forever).
     retention_days: int = 30
     # Detection (P1): NanoDet-Plus over onnxruntime, one evaluated frame a second.
@@ -43,6 +47,7 @@ class Config:
             "out_dir": str(self.out_dir),
             "bind": self.bind,
             "port": self.port,
+            "frame_timeout": self.frame_timeout,
             "retention_days": self.retention_days,
             "detect": self.detect,
             "detect_model": str(self.detect_model),

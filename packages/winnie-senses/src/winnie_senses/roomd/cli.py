@@ -48,6 +48,12 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--bind", default=defaults.bind)
     parser.add_argument("--port", type=int, default=defaults.port)
     parser.add_argument(
+        "--frame-timeout",
+        type=float,
+        default=defaults.frame_timeout,
+        help="reopen the device after this many seconds without a frame",
+    )
+    parser.add_argument(
         "--retention-days",
         type=int,
         default=defaults.retention_days,
@@ -104,6 +110,7 @@ def main(argv: list[str] | None = None) -> int:
         out_dir=args.out_dir,
         bind=args.bind,
         port=args.port,
+        frame_timeout=args.frame_timeout,
         retention_days=args.retention_days,
         detect=args.detect,
         detect_model=args.detect_model,
