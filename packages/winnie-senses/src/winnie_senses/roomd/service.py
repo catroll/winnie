@@ -101,6 +101,7 @@ class RoomService:
 
     def start(self) -> None:
         self.cfg.out_dir.mkdir(parents=True, exist_ok=True)
+        self._adopt_paused_flag()
         self._capture_thread = threading.Thread(
             target=self._capture_loop, name="roomd-capture", daemon=True
         )
@@ -149,6 +150,25 @@ class RoomService:
 
     # ---- control -------------------------------------------------------
 
+    def _paused_flag(self) -> Path:
+        return self.cfg.out_dir / "paused"
+
+    def _adopt_paused_flag(self) -> bool:
+        """Resume "monitoring off" after a restart.
+
+        Off is a privacy decision, so it has to outlive the process: without
+        this, a crash or `systemctl restart` would silently start recording
+        again while the owner believes the camera is off.
+        """
+        flag = self._paused_flag()
+        if not flag.exists():
+            return False
+        with self._lock:
+            self._paused_until = float("inf")
+            self._state["paused_until"] = None
+        log.info("monitoring is off: paused flag present")
+        return True
+
     def release(self, seconds: float | None = None) -> dict:
         """Let go of the device so another application can use the camera."""
         with self._lock:
@@ -161,6 +181,14 @@ class RoomService:
                 else datetime.fromtimestamp(self._paused_until).isoformat()
             )
             self._state["paused_until"] = until
+        if seconds is None:
+            # No timeout means the owner switched monitoring off, not that
+            # another application borrowed the camera.
+            try:
+                self.cfg.out_dir.mkdir(parents=True, exist_ok=True)
+                self._paused_flag().touch()
+            except OSError as exc:
+                log.warning("cannot persist the paused flag: %s", exc)
         self._release_requested = True
         deadline = time.time() + 3.0
         while time.time() < deadline and self.state().get("camera") != "paused":
@@ -172,6 +200,10 @@ class RoomService:
         with self._lock:
             self._paused_until = None
             self._state["paused_until"] = None
+        try:
+            self._paused_flag().unlink(missing_ok=True)
+        except OSError as exc:
+            log.warning("cannot clear the paused flag: %s", exc)
         self._release_requested = False
         self._set_camera("starting")
         log.info("camera resumed")

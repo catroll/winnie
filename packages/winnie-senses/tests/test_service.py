@@ -113,6 +113,26 @@ class MinutePolicyTest(unittest.TestCase):
             self.service._set_camera("error", error="capture process exited")
         self.assertEqual(len(captured.records), 1)
 
+    def test_monitoring_off_survives_a_restart(self) -> None:
+        self.service._set_camera("paused")
+        self.service.release()
+        self.assertTrue((self.root / "paused").exists())
+
+        # A fresh service over the same directory adopts the flag, so a crash
+        # or a unit restart cannot silently start recording again.
+        restarted = RoomService(
+            Config(out_dir=self.root, target_fps=3.0, change_threshold=3.0)
+        )
+        self.assertTrue(restarted._adopt_paused_flag())
+        self.assertIsNotNone(restarted._paused_until)
+
+    def test_resume_clears_the_paused_flag(self) -> None:
+        self.service._set_camera("paused")
+        self.service.release()
+        self.assertTrue((self.root / "paused").exists())
+        self.service.resume()
+        self.assertFalse((self.root / "paused").exists())
+
     def test_first_frame_is_a_baseline_not_an_event(self) -> None:
         self.feed(0, 1, jpeg_bytes(128))
         self.assertIsNone(self.service._segment)

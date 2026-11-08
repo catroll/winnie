@@ -186,7 +186,10 @@ rebuilt only when the source is newer, and pruned after 7 days.
 `release` is the answer to the exclusivity problem: when you open a meeting, the
 daemon must let go, and it must come back by itself. The console and the phone
 use `POST /release` without `seconds` as their **monitoring switch**: the camera
-stays paused, and nothing is recorded, until `POST /resume`.
+stays paused, and nothing is recorded, until `POST /resume`. That choice is
+persisted as `data/camera/paused`, so a crash or a unit restart cannot silently
+start recording again; delete the file (or call `resume`) to turn monitoring
+back on.
 
 Every saved minute also records `people`, the highest count the detector saw
 while that minute was open, so a history row can say "2 people" without
