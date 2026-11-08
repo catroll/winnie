@@ -1478,6 +1478,8 @@ export interface CameraSegment {
   first_frame?: string;
   last_frame?: string;
   max_score?: number;
+  /** Most people the detector saw during the minute; absent on old entries. */
+  people?: number;
   complete?: boolean;
   static?: boolean;
 }

@@ -1149,5 +1149,21 @@
   "away": "无人",
   "still": "静止",
   "moving": "有动作",
-  "Changed minutes are kept as 640×480 clips for 30 days; quiet minutes keep one frame.": "有变化的分钟保存为 640×480 的片段，保留 30 天；静止的分钟只保留一帧。"
+  "Changed minutes are kept as 640×480 clips for 30 days; quiet minutes keep one frame.": "有变化的分钟保存为 640×480 的片段，保留 30 天；静止的分钟只保留一帧。",
+  "History": "历史记录",
+  "Playback": "回放",
+  "Monitoring": "监控",
+  "Monitoring is off": "监控已关闭",
+  "Turn on monitoring": "开启监控",
+  "Turn off monitoring": "关闭监控",
+  "Turn off monitoring? The camera stops recording until you turn it back on.": "关闭监控？在重新开启之前不会录像。",
+  "Recording and detection are on.": "正在录像并检测。",
+  "The camera is released and nothing is recorded.": "摄像头已释放，不再录像。",
+  "The camera is not available.": "摄像头当前不可用。",
+  "Select a minute from the list": "从右侧列表选择一分钟",
+  "Download": "下载",
+  "Detector": "检测器",
+  "Static": "静止",
+  "Partial": "不完整",
+  "{{count}} clips": "{{count}} 段"
 }

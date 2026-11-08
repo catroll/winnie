@@ -373,6 +373,16 @@ export const api = {
     return request<CameraStatus>('/api/v1/senses/status');
   },
 
+  /** Turn monitoring off: the daemon releases the camera and records nothing. */
+  cameraPause(): Promise<CameraStatus> {
+    return request<CameraStatus>('/api/v1/senses/pause', { method: 'POST' });
+  },
+
+  /** Turn monitoring back on and take the camera again. */
+  cameraResume(): Promise<CameraStatus> {
+    return request<CameraStatus>('/api/v1/senses/resume', { method: 'POST' });
+  },
+
   cameraDays(): Promise<CameraDayList> {
     return request<CameraDayList>('/api/v1/senses/days');
   },
