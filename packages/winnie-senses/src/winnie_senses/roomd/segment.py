@@ -45,6 +45,10 @@ class MinuteSegment:
     root: Path
     frame_period: float = 1.0 / 3.0
     frames: list[Frame] = field(default_factory=list)
+    # Most people the detector saw in this minute, 0 when it saw none.  Stored
+    # on the segment so a history row can say "2 people" without re-running
+    # detection over the file.
+    people: int = 0
 
     @property
     def empty(self) -> bool:
@@ -160,6 +164,7 @@ class MinuteSegment:
                 "first_frame": datetime.fromtimestamp(self.frames[0].ts).isoformat(),
                 "last_frame": datetime.fromtimestamp(self.frames[-1].ts).isoformat(),
                 "max_score": round(max(f.score for f in self.frames), 2),
+                "people": int(self.people),
                 "complete": complete,
                 "static": static,
             }
@@ -226,6 +231,7 @@ def read_index(root: Path, limit: int | None = 50) -> list[dict]:
         # Entries written before these fields existed are still motion files.
         entry.setdefault("static", False)
         entry.setdefault("complete", True)
+        entry.setdefault("people", 0)
         entries.append(entry)
     return entries
 

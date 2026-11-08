@@ -74,6 +74,45 @@ class MinutePolicyTest(unittest.TestCase):
         self.assertFalse(static)
         self.assertEqual(len(segment.frames), 2)
 
+    def test_static_minute_records_the_highest_people_count(self) -> None:
+        still = jpeg_bytes(128)
+        self.service._set(people=0)
+        self.feed(0, 60, still)  # ~20 s
+        self.service._set(people=2)
+        self.feed(60, 60, still)  # ~40 s
+        self.service._set(people=0)
+        self.feed(120, 70, still)  # crosses :60, closes the minute
+        segment, _, static = self.service._mux_queue.get_nowait()
+        self.assertTrue(static)
+        self.assertEqual(segment.people, 2)
+        # The next minute starts its own count.
+        self.assertEqual(self.service._minute_people, 0)
+
+    def test_changed_minute_records_people_too(self) -> None:
+        self.service._set(people=1)
+        self.feed(0, 30, jpeg_bytes(60))
+        self.service._set(people=3)
+        self.feed(30, 1, jpeg_bytes(230))
+        self.service._set(people=0)
+        self.feed(31, 180, jpeg_bytes(60))
+        segment, _, static = self.service._mux_queue.get_nowait()
+        self.assertFalse(static)
+        self.assertEqual(segment.people, 3)
+
+    def test_running_requires_a_delivered_frame(self) -> None:
+        self.service._set_camera("error", error="capture process exited")
+        self.service._on_frame(self.t0, jpeg_bytes(128))
+        state = self.service.state()
+        self.assertEqual(state["camera"], "running")
+        self.assertIsNone(state["last_error"])
+
+    def test_repeated_identical_errors_are_logged_once(self) -> None:
+        with self.assertLogs("winnie_senses.roomd", level="WARNING") as captured:
+            self.service._set_camera("error", error="capture process exited")
+            self.service._set_camera("error", error="capture process exited")
+            self.service._set_camera("error", error="capture process exited")
+        self.assertEqual(len(captured.records), 1)
+
     def test_first_frame_is_a_baseline_not_an_event(self) -> None:
         self.feed(0, 1, jpeg_bytes(128))
         self.assertIsNone(self.service._segment)

@@ -82,12 +82,57 @@ async def _get_json(
         raise HTTPException(status_code=502, detail="room camera returned invalid JSON") from exc
 
 
+async def _post_json(request: Request, path: str) -> Any:
+    try:
+        response = await _client(request).post(
+            _base(request) + path, timeout=_timeout(request)
+        )
+    except httpx.HTTPError as exc:
+        raise HTTPException(
+            status_code=503,
+            detail=f"the room camera is not reachable at {_base(request)}: {exc}",
+        ) from exc
+
+    if response.status_code >= 400:
+        detail = "room camera request failed"
+        try:
+            body = response.json()
+        except ValueError:
+            body = None
+        if isinstance(body, dict):
+            detail = str(body.get("error") or body.get("detail") or detail)
+        raise HTTPException(status_code=response.status_code, detail=detail)
+    try:
+        return response.json()
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="room camera returned invalid JSON") from exc
+
+
 @router.get("/status")
 async def senses_status(request: Request) -> dict[str, Any]:
     """The daemon's state, plus the one flag a client needs to show a palette."""
     state = await _get_json(request, "/state")
     camera = state.get("camera")
     return {"ok": camera in {"running", "paused"}, **state}
+
+
+@router.post("/pause")
+async def senses_pause(request: Request) -> dict[str, Any]:
+    """Turn monitoring off: release the camera and record nothing until resume.
+
+    This is the privacy switch, so it is deliberately a plain on/off: the
+    daemon keeps its own short release window for ad-hoc viewers, while this
+    route has no timeout and never resumes on its own.
+    """
+    state = await _post_json(request, "/release")
+    return {"ok": state.get("camera") in {"running", "paused"}, **state}
+
+
+@router.post("/resume")
+async def senses_resume(request: Request) -> dict[str, Any]:
+    """Turn monitoring back on and take the camera again."""
+    state = await _post_json(request, "/resume")
+    return {"ok": True, **state}
 
 
 @router.get("/days")

@@ -53,6 +53,13 @@ class RoomService:
         # First evaluated frame of the current minute: written as the segment's
         # anchor so a file starts at :00 even when the first change is later.
         self._minute_anchor: tuple[datetime, float, bytes] | None = None
+        # Highest people count the detector reported during the open minute.
+        self._minute_people = 0
+        # "running" means frames are actually arriving, not just that a child
+        # process was spawned: a dead camera exits ffmpeg immediately and must
+        # not flap running/error on every retry.
+        self._saw_frames = False
+        self._logged_state: tuple[str | None, str | None] = (None, None)
         self._last_signature = None
         self._last_eval = 0.0
         self._started_at = time.time()
@@ -228,7 +235,7 @@ class RoomService:
             self._set_camera("error", error=f"cannot start capture: {exc}")
             self._stop.wait(self.cfg.retry_seconds)
             return
-        self._set_camera("running")
+        self._saw_frames = False
         stalled = False
         try:
             for ts, jpeg in capture.frames():
@@ -264,6 +271,9 @@ class RoomService:
 
     def _on_frame(self, ts: float, jpeg: bytes) -> None:
         self._latest_jpeg = jpeg
+        if not self._saw_frames:
+            self._saw_frames = True
+            self._set_camera("running")
         self._inc("frames_seen")
         self._set(last_frame_at=datetime.fromtimestamp(ts).isoformat())
 
@@ -281,7 +291,15 @@ class RoomService:
         if self._minute is not None and minute != self._minute:
             self._close_minute()
             self._minute_anchor = None
+            self._minute_people = 0
         self._minute = minute
+        # Detection lags capture, so sample its latest count at frame rate and
+        # keep the maximum: a history row reports the busiest moment, not
+        # whoever happened to be in the last frame before the minute closed.
+        with self._lock:
+            people_now = self._state.get("people") or 0
+        if people_now > self._minute_people:
+            self._minute_people = people_now
         if self._minute_anchor is None:
             # Label the anchor with the exact minute mark when we were already
             # watching, so a complete file is exactly 60.0 s.  A daemon that
@@ -331,7 +349,10 @@ class RoomService:
             )
             if complete and covered:
                 placeholder = MinuteSegment(
-                    self._minute, self.cfg.out_dir, 1.0 / self.cfg.target_fps
+                    self._minute,
+                    self.cfg.out_dir,
+                    1.0 / self.cfg.target_fps,
+                    people=self._minute_people,
                 )
                 placeholder.add(Frame(anchor[1], anchor[2], 0.0))
                 self._mux_queue.put((placeholder, True, True))
@@ -341,6 +362,7 @@ class RoomService:
         # A daemon that started mid-minute never saw the beginning, so that
         # first file must not claim to cover the whole minute.
         covered = segment.frames[0].ts - segment.start.timestamp() < 1.0
+        segment.people = self._minute_people
         self._mux_queue.put((segment, complete and covered, False))
 
     # ---- detection -----------------------------------------------------
@@ -463,14 +485,17 @@ class RoomService:
         outage visible after the fact.
         """
         with self._lock:
-            previous = self._state.get("camera")
             self._state["camera"] = camera
             if camera == "running":
                 self._state["last_error"] = None
             elif error is not None:
                 self._state["last_error"] = error
             current_error = self._state.get("last_error")
-        if camera == previous:
+            # A camera that stays unplugged retries forever with the same
+            # message; log the pair once, not once per retry.
+            changed = (camera, current_error) != self._logged_state
+            self._logged_state = (camera, current_error)
+        if not changed:
             return
         if camera == "running":
             log.info("camera running")

@@ -177,14 +177,21 @@ rebuilt only when the source is newer, and pruned after 7 days.
 | `GET /health` | `{ok, camera}` |
 | `GET /state` | counters: frames seen/scored/kept, saved/static/dropped minutes, last score, disk free |
 | `GET /snapshot` | latest JPEG as seen, `image/jpeg` |
-| `GET /segments?limit=50[&date=YYYY-MM-DD]` | tail of `index.jsonl`, or the minutes of one day (entries carry `complete` and `static`) |
+| `GET /segments?limit=50[&date=YYYY-MM-DD]` | tail of `index.jsonl`, or the minutes of one day (entries carry `complete`, `static` and `people`) |
 | `GET /days` | one summary per recorded day: date, segment count, bytes, static count |
 | `GET /clip?date=YYYY-MM-DD&name=HHMM.mkv` | that minute as MP4 (`video/mp4`, `Range` supported, `HEAD` allowed) |
 | `POST /release?seconds=1800` | close the device so a video call can use it; auto-resume after N seconds (omit `seconds` to stay paused) |
 | `POST /resume` | take the device back now |
 
 `release` is the answer to the exclusivity problem: when you open a meeting, the
-daemon must let go, and it must come back by itself.
+daemon must let go, and it must come back by itself. The console and the phone
+use `POST /release` without `seconds` as their **monitoring switch**: the camera
+stays paused, and nothing is recorded, until `POST /resume`.
+
+Every saved minute also records `people`, the highest count the detector saw
+while that minute was open, so a history row can say "2 people" without
+re-running detection over the file. Entries written before detection have no
+such field and read as `0`.
 
 ## Tuning
 

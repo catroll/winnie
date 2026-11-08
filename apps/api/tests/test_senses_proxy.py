@@ -45,6 +45,10 @@ class FakeRoomd:
                     "date": request.url.params.get("date"),
                 },
             )
+        if path == "/release":
+            return httpx.Response(200, json={"camera": "paused", "people": None})
+        if path == "/resume":
+            return httpx.Response(200, json={"camera": "starting", "people": None})
         if path == "/snapshot":
             return httpx.Response(200, content=JPEG, headers={"content-type": "image/jpeg"})
         if path == "/clip":
@@ -145,6 +149,28 @@ async def test_range_is_forwarded_and_relayed(
     assert response.content == b"fake-mp4"
     clip_request = [r for r in fake_roomd.requests if r.url.path == "/clip"][-1]
     assert clip_request.headers["range"] == "bytes=0-7"
+
+
+async def test_pause_releases_the_camera(
+    senses_client: httpx.AsyncClient, fake_roomd: FakeRoomd
+) -> None:
+    response = await senses_client.post("/api/v1/senses/pause")
+    assert response.status_code == 200
+    payload = response.json()
+    assert payload["ok"] is True
+    assert payload["camera"] == "paused"
+    release = [r for r in fake_roomd.requests if r.url.path == "/release"]
+    assert len(release) == 1
+    assert release[0].method == "POST"
+    # No timeout: turning monitoring off must not resume on its own.
+    assert release[0].url.params.get("seconds") is None
+
+
+async def test_resume_takes_the_camera_back(senses_client: httpx.AsyncClient) -> None:
+    response = await senses_client.post("/api/v1/senses/resume")
+    assert response.status_code == 200
+    assert response.json()["ok"] is True
+    assert response.json()["camera"] == "starting"
 
 
 async def test_daemon_down_becomes_503(

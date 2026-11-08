@@ -159,6 +159,28 @@ class SegmentMuxTest(unittest.TestCase):
         self.assertTrue((self.root / first_entry["file"]).exists())
         self.assertTrue((self.root / second_entry["file"]).exists())
 
+    def test_people_count_is_recorded_with_the_minute(self) -> None:
+        import datetime as dt
+
+        start = dt.datetime(2026, 11, 7, 18, 0)
+        segment = MinuteSegment(start, self.root, people=2)
+        segment.add(Frame(start.timestamp(), jpeg_bytes(10), 0.0))
+        segment.add(Frame(start.timestamp() + 5, jpeg_bytes(200), 9.0))
+        entry = segment.finalize(complete=True)
+        assert entry is not None
+        self.assertEqual(entry["people"], 2)
+        [stored] = read_index(self.root, None)
+        self.assertEqual(stored["people"], 2)
+
+    def test_old_index_entries_report_zero_people(self) -> None:
+        index = self.root / "index.jsonl"
+        index.write_text(
+            '{"file": "segments/2026-11-07/1800.mkv", "start": "2026-11-07T18:00:00"}\n',
+            encoding="utf-8",
+        )
+        [entry] = read_index(self.root, None)
+        self.assertEqual(entry["people"], 0)
+
     def test_index_keeps_only_the_tail(self) -> None:
         import datetime as dt
 
