@@ -91,6 +91,21 @@ config, never the wording of the prompt.
 It is plain JSON on disk (outside git). No tokens, no auth headers, no mailbox
 credentials.
 
+## Anything installed outside the checkout is installed by a script in it
+
+The project directory is the source of truth. A systemd unit, a user-level
+config, or any other artifact that lives outside the checkout must keep a
+tracked copy here and be applied by a script here — never edited in place
+outside. Update the tracked copy first, then sync outward, and check for drift
+before touching it again.
+
+Today that applies to the room camera daemon:
+
+```sh
+make senses-service         # render deploy/systemd/winnie-roomd.service.in and install/enable it
+make senses-service-check   # diff the installed unit against git; non-zero exit means drift
+```
+
 ## Other sessions edit this checkout at the same time
 
 The owner often runs several DSH sessions against this directory, and they do

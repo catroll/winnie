@@ -57,7 +57,7 @@ ANDROID_USER_HOME ?= $(ROOT)/.android-user
 JAVA_HOME ?= $(shell readlink -f "$$(command -v java)" 2>/dev/null | sed 's:/bin/java$$::')
 
 .DEFAULT_GOAL := help
-.PHONY: help audio-check api android android-kws admin admin-build start stop restart status watchdog watchdog-once news-fetch index-init index-dry index-build index-serve index-status index-search index-skill index-test schedule schedule-test schedule-skill
+.PHONY: help audio-check api android android-kws admin admin-build start stop restart status watchdog watchdog-once news-fetch index-init index-dry index-build index-serve index-status index-search index-skill index-test schedule schedule-test schedule-skill senses senses-test senses-service senses-service-check
 
 help: ## Show this help
 	@printf 'Winnie developer commands\n\n'
@@ -238,3 +238,9 @@ senses: ## Run the room capture daemon in the foreground
 
 senses-test: ## Run the room capture daemon test suite
 	@cd '$(SENSES_DIR)' && PYTHONPATH='src' python3 -m unittest discover -s tests -t . -q
+
+senses-service: ## Install/refresh the roomd systemd user unit (autostart on login)
+	@bash '$(ROOT)/scripts/roomd-service.sh' install
+
+senses-service-check: ## Report drift between the roomd unit in git and the installed one
+	@bash '$(ROOT)/scripts/roomd-service.sh' diff

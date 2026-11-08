@@ -54,7 +54,25 @@ PYTHONPATH=packages/winnie-senses/src python3 -m winnie_senses.roomd
 
 # or
 make senses
+
+# production: a systemd user unit that survives a reboot and a stalled device
+make senses-service            # install/refresh + enable --now
+make senses-service-check      # the installed unit still matches git
+bash scripts/roomd-service.sh status
 ```
+
+The unit template is `deploy/systemd/winnie-roomd.service.in`; the install
+script renders this checkout's path into
+`~/.config/systemd/user/winnie-roomd.service`. Edit the tracked template, never
+the installed copy — `make senses-service-check` reports drift. A user unit
+starts at login; `sudo loginctl enable-linger catroll` makes it start at boot.
+The daemon appends to `data/camera/roomd.log` and logs one line per camera-state
+change.
+
+A **silent camera is reopened automatically**: if no frame arrives for
+`--frame-timeout` seconds (default 10), ffmpeg is stopped and the device opened
+again. A UVC camera can drop off the bus while its process stays alive, and
+without this the daemon would report `camera: running` while recording nothing.
 
 Output lands in `data/camera/` (gitignored):
 
@@ -177,6 +195,7 @@ daemon must let go, and it must come back by itself.
 | `--out-dir` | `data/camera` | where segments and the index go |
 | `--port` | `8077` | loopback HTTP |
 | `--retention-days` | `30` | delete segment days older than this (0 = keep forever) |
+| `--frame-timeout` | `10` | seconds without a frame before the device is reopened |
 | `--detect` / `--no-detect` | on | run person/object detection |
 | `--detect-confidence` | `0.5` | minimum confidence for a detection |
 | `--detect-interval` | `1.0` | seconds between detector runs |

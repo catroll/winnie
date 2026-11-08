@@ -1,0 +1,32 @@
+# winnie-roomd: the room camera daemon (one process owns /dev/video0).
+#
+# This file is a template tracked in git. `scripts/roomd-service.sh install`
+# replaces @ROOT@ with this checkout's absolute path and installs the result as
+# ~/.config/systemd/user/winnie-roomd.service. Edit it here, then install
+# again; never edit the installed copy by hand.
+[Unit]
+Description=Winnie room camera daemon (winnie-roomd)
+Documentation=file://@ROOT@/packages/winnie-senses/README.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@ROOT@
+# Detection needs onnxruntime, which only the package venv has.
+Environment=PYTHONPATH=@ROOT@/packages/winnie-senses/src
+Environment=PYTHONUNBUFFERED=1
+# Create the log directory before the stdout redirect, so a fresh checkout can
+# start without a first manual run.
+ExecStartPre=/usr/bin/mkdir -p @ROOT@/data/camera
+ExecStart=@ROOT@/packages/winnie-senses/.venv/bin/python -m winnie_senses.roomd --out-dir data/camera --mask 0,0.28,0.55,1
+Restart=always
+RestartSec=2
+# The log lives next to the segments it describes, so the daemon's own history
+# does not depend on journald retention. The watchdog inside the daemon reopens
+# a stalled camera; this restart only covers a process exit.
+StandardOutput=append:@ROOT@/data/camera/roomd.log
+StandardError=append:@ROOT@/data/camera/roomd.log
+
+[Install]
+WantedBy=default.target

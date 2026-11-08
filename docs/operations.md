@@ -12,6 +12,7 @@ the admin/operator route inventory are in [admin-api.md](./admin-api.md).
 | **API** | `[::]:8000` | Model gateway, accounts, meetings, assistant, index proxy, admin API | Always |
 | **Document index** | `127.0.0.1:8790` | `winnie-index` HTTP API and MCP: search, read, status, admin endpoints | Knowledge recall, console Knowledge page |
 | **Admin console** | `127.0.0.1:5173` | Vite dev server for the AdminLTE console; proxies API prefixes to the API | Browser management UI |
+| **Room camera** | `127.0.0.1:8077` | `winnie-roomd`: the only process that opens `/dev/video0` — capture, retention, detection and MP4 replay; the API proxies it under `/api/v1/senses` | Console Camera page, Android Camera tab |
 | **arq worker** | no listening port | Background meeting jobs and retention cleanup | Only when `jobs.backend: arq` |
 | **Redis** | `127.0.0.1:6379` | arq queue and job state | Only with the arq worker |
 | **PostgreSQL** | `127.0.0.1:5432` | Production database | Optional; SQLite is the local default |
@@ -50,6 +51,10 @@ Notes:
   TCP level (see [mail.md](./mail.md#sync-one-login-for-the-whole-mailbox)).
 - The index daemon is loopback-only by design; the browser reaches it through
   the API, and `/admin/*` is not exposed to remote clients.
+- The **room camera is not part of `make start`**. It owns an exclusive USB
+  device, has to survive a stalled stream and a reboot, and must not compete
+  with a video call, so it runs as a systemd user unit instead of a detached
+  PID. The unit is tracked in git; see [Room camera daemon](#room-camera-daemon).
 - In production the admin console is built once (`make admin-build`) and served
   as static files by the reverse proxy; the Vite server on 5173 is development
   only.
@@ -82,6 +87,44 @@ The API reloader watches `apps/api` **and** every `packages/*/src`, so an edit i
 a capability package is live without a restart. An edit to `apps/api/.env` is
 not: the Make recipe sources that file into the shell that execs `uvicorn`, so
 use `make restart SERVICES=api` after changing it.
+
+## Room camera daemon
+
+`winnie-roomd` is managed by systemd, not by `scripts/services.sh`, because a
+detached PID cannot restart itself and the camera device is exclusive:
+
+```bash
+make senses                         # foreground, useful while developing
+make senses-service                 # install/refresh the unit, enable --now
+make senses-service-check           # does the installed unit still match git?
+bash scripts/roomd-service.sh status
+bash scripts/roomd-service.sh restart
+```
+
+The unit is `deploy/systemd/winnie-roomd.service.in`, rendered with this
+checkout's absolute path by `scripts/roomd-service.sh install` into
+`~/.config/systemd/user/winnie-roomd.service`. Edit the tracked template, then
+run `make senses-service`; the script is the only writer of the installed copy,
+and `senses-service-check` reports drift (`diff` of the rendered unit).
+
+Operational notes:
+
+- A user unit starts at **login**, not at boot. For capture before anyone logs
+  in (a headless or auto-login box), run `sudo loginctl enable-linger catroll`
+  once; a `linger=no` system stops the unit when the last session ends.
+- The daemon logs to `data/camera/roomd.log` (`StandardOutput=append:` in the
+  unit), so the history survives journald rotation. It logs **one line per
+  camera-state change** — `camera running`, `camera error: …` — rather than one
+  per retry, so an outage is visible after the fact.
+- A silent device is handled inside the daemon: if no frame arrives for
+  `--frame-timeout` seconds (default 10), it closes ffmpeg and reopens the
+  camera. `systemd` restarts the process only when the process itself exits.
+- Current deployment uses the bed mask `--mask 0,0.28,0.55,1` in the unit's
+  `ExecStart`. Change it there and re-install; `make senses ARGS=...` does not
+  affect the service.
+- Verify with `curl -s http://127.0.0.1:8077/health` (`{"ok": true, "camera":
+  "running"}`) and `curl -s http://127.0.0.1:8000/api/v1/senses/status` (401
+  without a token — the API is the only public door).
 
 Useful overrides:
 
