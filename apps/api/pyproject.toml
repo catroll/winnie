@@ -31,6 +31,7 @@ dependencies = [
     "winnie-push",
     "winnie-llm",
     "winnie-mail",
+    "winnie-projects",
 ]
 
 [tool.uv.sources]
@@ -48,6 +49,7 @@ winnie-schedule = { path = "../../packages/winnie-schedule", editable = true }
 winnie-push = { path = "../../packages/winnie-push", editable = true }
 winnie-llm = { path = "../../packages/winnie-llm", editable = true }
 winnie-mail = { path = "../../packages/winnie-mail", editable = true }
+winnie-projects = { path = "../../packages/winnie-projects", editable = true }
 
 [build-system]
 requires = ["hatchling"]

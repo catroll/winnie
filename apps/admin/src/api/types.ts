@@ -1487,3 +1487,85 @@ export interface CameraSegment {
 export interface CameraSegmentList {
   segments: CameraSegment[];
 }
+
+export type ProjectKind = 'general' | 'software';
+export type ProjectStatus = 'active' | 'paused' | 'done' | 'archived';
+export type ProjectGroupStatus = 'open' | 'shipped' | 'dropped';
+export type ProjectTaskStatus = 'todo' | 'doing' | 'done' | 'dropped';
+export type ProjectTaskPriority = 'low' | 'normal' | 'high';
+
+export interface Project {
+  id: string;
+  name: string;
+  summary: string;
+  kind: ProjectKind;
+  status: ProjectStatus;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectListItem extends Project {
+  open_tasks: number;
+  doing_tasks: number;
+  done_tasks: number;
+  open_groups: number;
+}
+
+export interface ProjectList {
+  projects: ProjectListItem[];
+}
+
+export interface ProjectTask {
+  id: string;
+  project_id: string;
+  group_id: string | null;
+  title: string;
+  notes: string;
+  status: ProjectTaskStatus;
+  priority: ProjectTaskPriority;
+  due_on: string;
+  position: number;
+  created_at: string;
+  updated_at: string;
+  completed_at: string;
+}
+
+export interface ProjectGroup {
+  id: string;
+  project_id: string;
+  name: string;
+  goal: string;
+  status: ProjectGroupStatus;
+  target_on: string;
+  shipped_at: string;
+  position: number;
+  created_at: string;
+  updated_at: string;
+  tasks: ProjectTask[];
+}
+
+export interface ProjectBoard {
+  project: Project;
+  groups: ProjectGroup[];
+  backlog: ProjectTask[];
+}
+
+export interface ProjectInput {
+  name: string;
+  summary?: string;
+  kind?: ProjectKind;
+}
+
+export interface ProjectGroupInput {
+  name: string;
+  goal?: string;
+  target_on?: string | null;
+}
+
+export interface ProjectTaskInput {
+  title: string;
+  notes?: string;
+  group_id?: string | null;
+  priority?: ProjectTaskPriority;
+  due_on?: string | null;
+}

@@ -34,6 +34,8 @@ from winnie_news.capability import capability as news_capability
 from winnie_news.service import NewsService
 from winnie_phone.capability import capability as phone_capability
 from winnie_proactive.capability import capability as proactive_capability
+from winnie_projects.capability import capability as projects_capability
+from winnie_projects.service import ProjectService
 from winnie_push.capability import capability as push_capability
 from winnie_proactive.service import ProactiveService
 from winnie_llm import ApiKeys, ProviderRegistry
@@ -262,6 +264,7 @@ def create_app(
         app.state.proactive_service = None
         app.state.proactive_error = ""
         app.state.mail_service = None
+        app.state.project_service = None
         app.state.devloop_service = devloop.service if devloop is not None else None
         app.state.devloop_config = resolved.devloop
         app.state.devloop_sources = devloop.sources if devloop is not None else None
@@ -306,6 +309,8 @@ def create_app(
             app.state.admin_user_service = AdminUserService(
                 session_factory=runtime.session_factory
             )
+            if resolved.projects.enabled:
+                app.state.project_service = ProjectService(runtime.session_factory)
         else:
             app.state.phone_service = None
             app.state.push_service = None
@@ -481,6 +486,8 @@ def create_app(
         framework.register(mail_capability())
     if resolved.proactive.enabled:
         framework.register(proactive_capability())
+    if resolved.projects.enabled:
+        framework.register(projects_capability())
     # The document index is not a capability: it is a separate daemon, and this
     # router only proxies to it, so the host owns the mount.
     if resolved.index.enabled:

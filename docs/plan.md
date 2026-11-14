@@ -1,11 +1,12 @@
 # Winnie project plan and status
 
-Last updated: 2026-11-03.
+Last updated: 2026-11-14.
 
 This is the single high-level view of what Winnie is trying to become, how the
 work is sequenced, and what is actually finished. Deeper material stays in the
 linked documents: [meeting-notes design](./meetings.md),
-[backlog](./todo.md) and [decisions](./decisions.md).
+[backlog](./todo.md), [decisions](./decisions.md) and
+[projects](./projects.md).
 
 Status values used below:
 
@@ -84,12 +85,13 @@ Success for the current phase:
 | Mail | One mailbox per account: send, receive, an incremental local cache the console and the assistant read, configured in the console; the proactive email rung reads it | `winnie-mail` + console Settings and Mail pages | Core done |
 | Proactive | Detection, policy, composition and tracked delivery of interventions the owner did not ask for | `winnie-proactive` + console inbox | Core done — Android action, alarm path and device run open |
 | Client | Android sign-in, record, live captions, transcript, minutes | `apps/android` | MVP done |
-| Console | Browser console: assistant chat — typed, streamed, or a voice conversation with spoken replies — conversation history, chat skills, meetings, transcripts/minutes, phone data, the weekly schedule, scheduled tasks, news, mail and settings, AI providers, LLM usage, gateway routes, collected errors with a read-only diagnosis, account | `apps/admin` | MVP done |
+| Console | Browser console: assistant chat — typed, streamed, or a voice conversation with spoken replies — conversation history, chat skills, meetings, transcripts/minutes, phone data, projects, the weekly schedule, scheduled tasks, news, mail and settings, AI providers, LLM usage, gateway routes, collected errors with a read-only diagnosis, account | `apps/admin` | MVP done |
 | Accounts | Local users, Argon2id, bearer sessions, throttling, reset | `winnie-core/auth` | Done |
 | Gateway | Byte-level OpenAI/Anthropic proxy, Winnie gateway keys, server-held vendor credentials, SSE, logs | `winnie-gateway` | Done |
 | Gateway | Run new-api as the data plane, managed entirely from the Winnie console (deferred) | new-api + `apps/api` bridge | Planned — low priority ([plan](./newapi-gateway.md)) |
 | Observability | Per-call LLM usage ledger, price-based cost estimates and provider balances | `winnie-core/usage` + `apps/api/usage` | Done |
 | Schedule | Read and edit the owner's weekly Markdown schedule: days, events, times, tags, week-level items | `winnie-schedule` + `apps/api/schedule` + console Schedule page | Done |
+| Projects | Several projects, each with tasks and groups. A software project uses a group as a version; deleting a group returns its tasks to the backlog | `winnie-projects` + console Projects page | Core done — the assistant cannot read them yet |
 | State | Owner state (`place`/`body`/`focus`/`availability`): signal ingest, TTL projections, the every-turn digest and a `state` skill | `winnie-state` | Planned |
 | Senses | Room cameras and microphones: ambient detection plus `look`/`listen`/`speak` | Frigate + senses tools | Planned |
 | Operations | Health/readiness, migrations, retention, inline/arq jobs | `apps/api` | Partial |
@@ -115,6 +117,7 @@ Success for the current phase:
 | M14 | Mail | One mailbox per account, send and receive, configured in the console; the proactive email rung reads it | **Core done** — send/receive, settings API, console page, the incremental message cache, the Mail page and the assistant's read-only `search_mail`/`read_mail` verified against 126 |
 | M15 | Self-repair | A failure is detected and recovered, collected as an incident, diagnosed from evidence and — for a named narrow class — repaired as a verified diff the owner approves | **P0/P1 done** — the watchdog, the incident store, the Errors page and read-only diagnosis work; P2 manual repair and P3 patrol are planned in [self-repair.md](./self-repair.md) |
 | M16 | Gateway on new-api | Clients call `/v1` on new-api with Winnie-issued tokens; channels and models are managed from the console; the old gateway is off | Planned — low priority, after phase 2 ([plan](./newapi-gateway.md)) |
+| M17 | Projects | The owner keeps several projects, files tasks, and groups them — a software project uses a group as a version. Deleting a group keeps the tasks | **Core done** — console and API; the assistant skill is open ([projects](./projects.md)) |
 | M7 | Production readiness | TLS, PostgreSQL, Redis worker, reverse proxy, backups with a restore rehearsal, deployment guide | Partial |
 
 Rows are grouped by delivery phase, which is why M12/M13 (planned) and M14

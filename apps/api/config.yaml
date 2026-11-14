@@ -385,6 +385,13 @@ schedule:
   enabled: true
   root: ~/Projects/Mine/WLB
 
+# Personal projects (packages/winnie-projects). Several projects, each with
+# tasks and groups. A software project uses a group as a version; deleting a
+# group returns its tasks to the backlog. The rows live in the application
+# database. Set enabled: false to hide the console page and /api/v1/projects.
+projects:
+  enabled: true
+
 # The owner's mailbox (packages/winnie-mail). One account per user, stored in a
 # mode-0600 YAML file under `root` and edited from the console's Settings page.
 # The same account sends the proactive email rung and can be read over IMAP or

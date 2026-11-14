@@ -3,6 +3,32 @@
 Architecture and dependency choices that are not obvious from the code. Each
 entry records the alternative that was rejected and why.
 
+## A group is a version when the project is software (2026-11-14)
+
+**Decision.** Projects, tasks and groups live in `winnie-projects`. A task
+belongs to one project and optionally to one group; a null group is the
+backlog. `kind` is `general` or `software` and changes only the console's
+words (a software group is a version). Deleting a group appends its tasks to
+the backlog in their previous order. Marking a group `shipped` records
+`shipped_at` and does not change any task. The design is in
+[projects.md](./projects.md).
+
+**Why.** The owner asked for several projects, tasks inside them, and a way to
+put tasks in a group so a development effort can plan a version. A second
+"version" table would duplicate the group and then drift from it. The work and
+the plan are different objects: throwing tasks away with a dropped version, or
+marking them done because the version shipped, hides what did not make it.
+
+**Rejected: assignees, comments and subtasks in the first cut.** This is one
+owner's list. The weekly schedule already holds time, and a nested task would
+be a second hierarchy next to the group. Those can be added when a real project
+needs them.
+
+**Rejected: an assistant skill in the same change.** The rows have to exist
+before a skill can read them. A write from chat has to go through the
+confirmation gate in code, which is a separate change
+([todo](./todo.md)).
+
 ## A check asks the supplier, and says what it did not prove (2026-11-02)
 
 **Decision.** `POST /api/v1/ai/vendors/{id}/check` asks the supplier for its own

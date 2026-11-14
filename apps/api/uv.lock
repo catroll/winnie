@@ -1555,6 +1555,7 @@ dependencies = [
     { name = "winnie-news" },
     { name = "winnie-phone" },
     { name = "winnie-proactive" },
+    { name = "winnie-projects" },
     { name = "winnie-push" },
     { name = "winnie-schedule" },
 ]
@@ -1591,6 +1592,7 @@ requires-dist = [
     { name = "winnie-news", editable = "../../packages/winnie-news" },
     { name = "winnie-phone", editable = "../../packages/winnie-phone" },
     { name = "winnie-proactive", editable = "../../packages/winnie-proactive" },
+    { name = "winnie-projects", editable = "../../packages/winnie-projects" },
     { name = "winnie-push", editable = "../../packages/winnie-push" },
     { name = "winnie-schedule", editable = "../../packages/winnie-schedule" },
 ]
@@ -1857,6 +1859,21 @@ requires-dist = [
 dev = [
     { name = "pytest", specifier = ">=9.2.0" },
     { name = "pytest-asyncio", specifier = ">=1.4.1" },
+]
+
+[[package]]
+name = "winnie-projects"
+version = "0.1.0"
+source = { editable = "../../packages/winnie-projects" }
+dependencies = [
+    { name = "pydantic" },
+    { name = "winnie-core" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "pydantic", specifier = ">=2.13.0" },
+    { name = "winnie-core", editable = "../../packages/winnie-core" },
 ]
 
 [[package]]

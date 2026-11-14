@@ -75,6 +75,12 @@ import type {
   MailFolderList,
   MailSyncResult,
   ModelRuntime,
+  Project,
+  ProjectBoard,
+  ProjectGroupInput,
+  ProjectInput,
+  ProjectList,
+  ProjectTaskInput,
   Readiness,
   RouteList,
   TemporaryPassword,
@@ -1392,6 +1398,100 @@ export const api = {
   restorePhoneDevice(deviceId: string): Promise<PhoneDevice> {
     return request<PhoneDevice>(`/api/v1/phone/devices/${deviceId}/restore`, {
       method: 'POST',
+    });
+  },
+
+  // -- projects ---------------------------------------------------------
+
+  projects(params: { status?: string; include_archived?: boolean } = {}): Promise<ProjectList> {
+    return request<ProjectList>(`/api/v1/projects${queryString(params)}`);
+  },
+
+  project(projectId: string): Promise<ProjectBoard> {
+    return request<ProjectBoard>(`/api/v1/projects/${projectId}`);
+  },
+
+  createProject(payload: ProjectInput): Promise<Project> {
+    return request<Project>('/api/v1/projects', { method: 'POST', body: payload });
+  },
+
+  updateProject(
+    projectId: string,
+    payload: Partial<ProjectInput> & { status?: string },
+  ): Promise<Project> {
+    return request<Project>(`/api/v1/projects/${projectId}`, {
+      method: 'PATCH',
+      body: payload,
+    });
+  },
+
+  deleteProject(projectId: string): Promise<void> {
+    return request<void>(`/api/v1/projects/${projectId}`, { method: 'DELETE' });
+  },
+
+  createProjectGroup(projectId: string, payload: ProjectGroupInput): Promise<ProjectBoard> {
+    return request<ProjectBoard>(`/api/v1/projects/${projectId}/groups`, {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  updateProjectGroup(
+    projectId: string,
+    groupId: string,
+    payload: Partial<ProjectGroupInput> & { status?: string },
+  ): Promise<ProjectBoard> {
+    return request<ProjectBoard>(`/api/v1/projects/${projectId}/groups/${groupId}`, {
+      method: 'PATCH',
+      body: payload,
+    });
+  },
+
+  deleteProjectGroup(projectId: string, groupId: string): Promise<ProjectBoard> {
+    return request<ProjectBoard>(`/api/v1/projects/${projectId}/groups/${groupId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  reorderProjectGroups(projectId: string, ids: string[]): Promise<ProjectBoard> {
+    return request<ProjectBoard>(`/api/v1/projects/${projectId}/groups/reorder`, {
+      method: 'POST',
+      body: { ids },
+    });
+  },
+
+  createProjectTask(projectId: string, payload: ProjectTaskInput): Promise<ProjectBoard> {
+    return request<ProjectBoard>(`/api/v1/projects/${projectId}/tasks`, {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  updateProjectTask(
+    projectId: string,
+    taskId: string,
+    payload: Partial<ProjectTaskInput> & { status?: string },
+  ): Promise<ProjectBoard> {
+    return request<ProjectBoard>(`/api/v1/projects/${projectId}/tasks/${taskId}`, {
+      method: 'PATCH',
+      body: payload,
+    });
+  },
+
+  deleteProjectTask(projectId: string, taskId: string): Promise<ProjectBoard> {
+    return request<ProjectBoard>(`/api/v1/projects/${projectId}/tasks/${taskId}`, {
+      method: 'DELETE',
+    });
+  },
+
+  reorderProjectTasks(
+    projectId: string,
+    groupId: string | null,
+    ids: string[],
+  ): Promise<ProjectBoard> {
+    return request<ProjectBoard>(`/api/v1/projects/${projectId}/tasks/reorder`, {
+      method: 'POST',
+      body: { group_id: groupId, ids },
     });
   },
 

@@ -1,0 +1,295 @@
+"""Projects: several efforts, tasks, and groups that a software project uses as versions."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import httpx
+import pytest_asyncio
+
+from winnie_api.main import create_app
+from winnie_api.settings import DatabaseConfig, Settings
+from winnie_core.config import AuthConfig, JobsConfig
+from winnie_mail.config import MailConfig
+from winnie_meetings.config import MeetingsConfig
+from winnie_projects.config import ProjectsConfig
+
+PASSWORD = "correct horse battery"
+
+
+def _settings(tmp_path: Path, *, auth: bool) -> Settings:
+    return Settings(
+        log_root=str(tmp_path / "logs"),
+        routes={},
+        mail=MailConfig(enabled=False),
+        projects=ProjectsConfig(enabled=True),
+        meetings=MeetingsConfig(
+            enabled=True,
+            local_root=str(tmp_path / "meetings"),
+            notes_root=str(tmp_path / "notes"),
+            max_upload_mb=1,
+        ),
+        auth=AuthConfig(enabled=auth, allow_registration=True),
+        database=DatabaseConfig(
+            url=f"sqlite+aiosqlite:///{tmp_path / 'projects.db'}",
+            auto_create_tables=True,
+        ),
+        jobs=JobsConfig(backend="inline"),
+    )
+
+
+@pytest_asyncio.fixture
+async def client(tmp_path: Path):
+    app = create_app(settings=_settings(tmp_path, auth=False))
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as test_client:
+            yield test_client
+
+
+@pytest_asyncio.fixture
+async def accounts(tmp_path: Path):
+    app = create_app(settings=_settings(tmp_path, auth=True))
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as test_client:
+            yield test_client
+
+
+def _bearer(token: str) -> dict[str, str]:
+    return {"Authorization": f"Bearer {token}"}
+
+
+async def _register(client: httpx.AsyncClient, username: str) -> dict[str, str]:
+    response = await client.post(
+        "/api/v1/auth/register",
+        json={"username": username, "password": PASSWORD},
+    )
+    assert response.status_code == 201, response.text
+    return _bearer(response.json()["access_token"])
+
+
+async def test_a_project_holds_a_version_and_a_backlog(client: httpx.AsyncClient) -> None:
+    created = await client.post(
+        "/api/v1/projects",
+        json={"name": "  Winnie  ", "summary": "the assistant", "kind": "software"},
+    )
+    assert created.status_code == 201, created.text
+    project = created.json()
+    assert project["name"] == "Winnie"
+    assert project["kind"] == "software"
+    assert project["status"] == "active"
+    project_id = project["id"]
+
+    version = await client.post(
+        f"/api/v1/projects/{project_id}/groups",
+        json={"name": "0.4", "goal": "projects", "target_on": "2026-11-20"},
+    )
+    assert version.status_code == 201, version.text
+    board = version.json()
+    assert board["groups"][0]["name"] == "0.4"
+    assert board["groups"][0]["target_on"] == "2026-11-20"
+    group_id = board["groups"][0]["id"]
+
+    filed = await client.post(
+        f"/api/v1/projects/{project_id}/tasks",
+        json={"title": "Ship the page", "group_id": group_id, "priority": "high"},
+    )
+    assert filed.status_code == 201, filed.text
+    loose = await client.post(
+        f"/api/v1/projects/{project_id}/tasks",
+        json={"title": "Decide the name"},
+    )
+    assert loose.status_code == 201, loose.text
+    board = loose.json()
+    assert [task["title"] for task in board["groups"][0]["tasks"]] == ["Ship the page"]
+    assert [task["title"] for task in board["backlog"]] == ["Decide the name"]
+
+    listed = await client.get("/api/v1/projects")
+    assert listed.status_code == 200
+    row = listed.json()["projects"][0]
+    assert row["open_tasks"] == 2
+    assert row["open_groups"] == 1
+    assert row["doing_tasks"] == 0
+
+
+async def test_shipping_a_version_leaves_unfinished_tasks(
+    client: httpx.AsyncClient,
+) -> None:
+    project_id = (
+        await client.post("/api/v1/projects", json={"name": "App", "kind": "software"})
+    ).json()["id"]
+    board = (
+        await client.post(
+            f"/api/v1/projects/{project_id}/groups", json={"name": "1.0"}
+        )
+    ).json()
+    group_id = board["groups"][0]["id"]
+    board = (
+        await client.post(
+            f"/api/v1/projects/{project_id}/tasks",
+            json={"title": "Still open", "group_id": group_id},
+        )
+    ).json()
+    task_id = board["groups"][0]["tasks"][0]["id"]
+
+    shipped = await client.patch(
+        f"/api/v1/projects/{project_id}/groups/{group_id}",
+        json={"status": "shipped"},
+    )
+    assert shipped.status_code == 200, shipped.text
+    group = shipped.json()["groups"][0]
+    assert group["status"] == "shipped"
+    assert group["shipped_at"]
+    assert group["tasks"][0]["status"] == "todo"
+    assert group["tasks"][0]["completed_at"] == ""
+
+    done = await client.patch(
+        f"/api/v1/projects/{project_id}/tasks/{task_id}",
+        json={"status": "done"},
+    )
+    task = done.json()["groups"][0]["tasks"][0]
+    assert task["status"] == "done"
+    assert task["completed_at"]
+
+    reopened = await client.patch(
+        f"/api/v1/projects/{project_id}/tasks/{task_id}",
+        json={"status": "doing"},
+    )
+    task = reopened.json()["groups"][0]["tasks"][0]
+    assert task["status"] == "doing"
+    assert task["completed_at"] == ""
+
+
+async def test_deleting_a_group_returns_its_tasks_to_the_backlog(
+    client: httpx.AsyncClient,
+) -> None:
+    project_id = (
+        await client.post("/api/v1/projects", json={"name": "Notes"})
+    ).json()["id"]
+    board = (
+        await client.post(
+            f"/api/v1/projects/{project_id}/groups", json={"name": "Phase 1"}
+        )
+    ).json()
+    group_id = board["groups"][0]["id"]
+    await client.post(
+        f"/api/v1/projects/{project_id}/tasks",
+        json={"title": "First", "group_id": group_id},
+    )
+    await client.post(
+        f"/api/v1/projects/{project_id}/tasks",
+        json={"title": "Second", "group_id": group_id},
+    )
+    await client.post(
+        f"/api/v1/projects/{project_id}/tasks",
+        json={"title": "Already loose"},
+    )
+
+    removed = await client.delete(f"/api/v1/projects/{project_id}/groups/{group_id}")
+    assert removed.status_code == 200, removed.text
+    body = removed.json()
+    assert body["groups"] == []
+    assert [task["title"] for task in body["backlog"]] == [
+        "Already loose",
+        "First",
+        "Second",
+    ]
+    assert all(task["group_id"] is None for task in body["backlog"])
+
+
+async def test_a_task_moves_between_groups_and_reorder_is_exact(
+    client: httpx.AsyncClient,
+) -> None:
+    project_id = (
+        await client.post("/api/v1/projects", json={"name": "Move"})
+    ).json()["id"]
+    first = (
+        await client.post(
+            f"/api/v1/projects/{project_id}/groups", json={"name": "A"}
+        )
+    ).json()
+    second = (
+        await client.post(
+            f"/api/v1/projects/{project_id}/groups", json={"name": "B"}
+        )
+    ).json()
+    group_a = second["groups"][0]["id"]
+    group_b = second["groups"][1]["id"]
+    assert [group["name"] for group in second["groups"]] == ["A", "B"]
+
+    filed = await client.post(
+        f"/api/v1/projects/{project_id}/tasks",
+        json={"title": "Item", "group_id": group_a},
+    )
+    task_id = filed.json()["groups"][0]["tasks"][0]["id"]
+    moved = await client.patch(
+        f"/api/v1/projects/{project_id}/tasks/{task_id}",
+        json={"group_id": group_b},
+    )
+    board = moved.json()
+    assert board["groups"][0]["tasks"] == []
+    assert [task["title"] for task in board["groups"][1]["tasks"]] == ["Item"]
+
+    swapped = await client.post(
+        f"/api/v1/projects/{project_id}/groups/reorder",
+        json={"ids": [group_b, group_a]},
+    )
+    assert [group["name"] for group in swapped.json()["groups"]] == ["B", "A"]
+
+    partial = await client.post(
+        f"/api/v1/projects/{project_id}/groups/reorder",
+        json={"ids": [group_a]},
+    )
+    assert partial.status_code == 400
+
+    # The first response is unused beyond building the second group; keep the
+    # name so a failure here points at creation rather than the move.
+    assert first["groups"][0]["name"] == "A"
+
+
+async def test_archived_projects_leave_the_default_list(
+    client: httpx.AsyncClient,
+) -> None:
+    project_id = (
+        await client.post("/api/v1/projects", json={"name": "Old"})
+    ).json()["id"]
+    updated = await client.patch(
+        f"/api/v1/projects/{project_id}", json={"status": "archived"}
+    )
+    assert updated.status_code == 200
+    assert updated.json()["status"] == "archived"
+
+    hidden = await client.get("/api/v1/projects")
+    assert hidden.json()["projects"] == []
+    shown = await client.get("/api/v1/projects", params={"include_archived": True})
+    assert [row["name"] for row in shown.json()["projects"]] == ["Old"]
+
+    deleted = await client.delete(f"/api/v1/projects/{project_id}")
+    assert deleted.status_code == 204
+    missing = await client.get(f"/api/v1/projects/{project_id}")
+    assert missing.status_code == 404
+
+
+async def test_another_account_cannot_see_the_project(accounts: httpx.AsyncClient) -> None:
+    alice = await _register(accounts, "alice")
+    bob = await _register(accounts, "bob")
+    created = await accounts.post(
+        "/api/v1/projects", headers=alice, json={"name": "Alice only"}
+    )
+    assert created.status_code == 201, created.text
+    project_id = created.json()["id"]
+
+    denied = await accounts.get(f"/api/v1/projects/{project_id}", headers=bob)
+    assert denied.status_code == 404
+    own = await accounts.get("/api/v1/projects", headers=alice)
+    assert [row["name"] for row in own.json()["projects"]] == ["Alice only"]
+    theirs = await accounts.get("/api/v1/projects", headers=bob)
+    assert theirs.json()["projects"] == []
+
+
+async def test_a_blank_name_is_rejected(client: httpx.AsyncClient) -> None:
+    response = await client.post("/api/v1/projects", json={"name": "   "})
+    assert response.status_code == 422

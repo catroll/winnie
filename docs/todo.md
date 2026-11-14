@@ -234,6 +234,16 @@ testable alone.
 - [ ] Send the 126 authorization code (`WINNIE_SMTP_PASSWORD`) to make the email
       rung real; ntfy is configured through `WINNIE_NTFY_TOPIC`.
 
+## P2 — projects the assistant can read
+
+The console and `/api/v1/projects` are in place ([projects.md](./projects.md)).
+The assistant still cannot see them.
+
+- [ ] A read-only `projects` skill: list the owner's open projects and the open
+      tasks in one of them, including which group (version) a task sits in.
+- [ ] A write that files or completes a task only after the confirmation gate.
+      The gate is the executor policy, not a sentence in the prompt.
+
 ## P2 — accounts and security
 
 - [x] Add login rate limiting: failures are counted per username, the account

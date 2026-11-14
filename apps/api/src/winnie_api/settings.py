@@ -15,6 +15,7 @@ from winnie_core.config import AuthConfig, JobsConfig
 from winnie_core.usage.config import UsageConfig
 from winnie_gateway.config import GatewayConfig, RouteConfig
 from winnie_mail.config import MailConfig
+from winnie_projects.config import ProjectsConfig
 from winnie_meetings.config import MeetingsConfig
 from winnie_news.config import NewsConfig
 from winnie_phone.config import PhoneConfig
@@ -109,6 +110,7 @@ class Settings(BaseModel):
     ai: AIConfig = Field(default_factory=AIConfig)
     usage: UsageConfig = Field(default_factory=UsageConfig)
     mail: MailConfig = Field(default_factory=MailConfig)
+    projects: ProjectsConfig = Field(default_factory=ProjectsConfig)
     devloop: DevloopConfig = Field(default_factory=DevloopConfig)
 
     def gateway_config(self) -> GatewayConfig:
