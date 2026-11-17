@@ -176,12 +176,12 @@ make news-fetch # collect news material to /tmp/winnie-news-material.json
 make help       # targets and overridable variables
 ```
 
-The full local stack is three services: the API on `[::]:8000`, the document
-index on `127.0.0.1:8790` (loopback, no token), and the admin console on
-`0.0.0.0:5173` (the API and console each listen on one dual-stack socket, so
-LAN IPv4 and IPv6 clients reach the same port). Ports,
-logs, optional worker/Redis/PostgreSQL and production shape are documented in
-[docs/operations.md](./docs/operations.md).
+The full local stack is three services, all bound to loopback: the API on
+`127.0.0.1:8000`, the document index on `127.0.0.1:8790` (no token), and the
+console dev server on `127.0.0.1:5173`. Public access is one TLS front, Caddy on
+`:443` (`https://eqr.hosts.d3v.cn/`), which serves the built console and proxies
+`/api` to the API. Ports, logs, optional worker/Redis/PostgreSQL and the TLS
+setup are documented in [docs/operations.md](./docs/operations.md).
 
 `make api`, `make index-serve` and `make admin` run one service in the
 foreground for development. `make api` uses `uv` and falls back to

@@ -27,6 +27,8 @@ import uvicorn
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", default="winnie_api.main:app")
+    parser.add_argument("--host", default="127.0.0.1",
+                        help="bind address; 0.0.0.0/:: means one dual-stack wildcard socket")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--backlog", type=int, default=2048)
     parser.add_argument("--log-level", default="info")
@@ -39,18 +41,24 @@ def main() -> int:
     # Config path does not, and the unit relies on WorkingDirectory=apps/api.
     sys.path.insert(0, os.getcwd())
 
-    sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
-    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-    try:
-        sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
-    except OSError as exc:  # a kernel without the option: fall back to IPv6 only
-        print(f"warning: cannot clear IPV6_V6ONLY: {exc}", file=sys.stderr)
-    sock.bind(("::", args.port))
+    wildcard = args.host in ("0.0.0.0", "::", "")
+    if wildcard:
+        sock = socket.socket(socket.AF_INET6, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        try:
+            sock.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        except OSError as exc:  # a kernel without the option: fall back to IPv6 only
+            print(f"warning: cannot clear IPV6_V6ONLY: {exc}", file=sys.stderr)
+        sock.bind(("::", args.port))
+    else:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind((args.host, args.port))
     sock.listen(args.backlog)
 
     config = uvicorn.Config(
         args.app,
-        host="::",
+        host=args.host,
         port=args.port,
         log_level=args.log_level,
         lifespan="on",

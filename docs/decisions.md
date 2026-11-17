@@ -2883,3 +2883,43 @@ Verified with `make index-test` (100 passed) and against the live catalog: a
 sweep sealed 11 documents, `purge 'Sync/*'` removed the 63 rows under the old
 sync root, the stored-text scan found 0 real tokens, `/doc` answers 404 and
 `/search` 0 hits for the removed path, and catalog/dir modes are 600/700.
+
+## Public access is one TLS front over loopback services (2026-11-18)
+
+The API and console were bound to the wildcard with no TLS: session tokens and
+passwords crossed the internet in cleartext, and the console was the Vite dev
+server, which serves source and carries dev-server attack surface. The host
+already ran Caddy on :443 with a `*.hosts.d3v.cn` certificate for the WLB
+homepage, but Caddy's own route matched only `/home`.
+
+The chosen shape: Caddy terminates TLS for `eqr.hosts.d3v.cn`, serves the built
+console from `/usr/share/caddy/winnie`, and proxies `/api/*` plus the health
+routes to `127.0.0.1:8000`; the API, index, console dev server and camera all
+bind loopback. Public traffic is TLS only, and the dev server is no longer a
+public listener. The exact-host block is more specific than the existing
+`*.hosts.d3v.cn` site, so it repeats the `/home` routes the homepage needs;
+that duplication is the price of not editing the homepage block in place.
+
+Rejected alternatives: exposing `0.0.0.0` (IPv4-only, and the phone's cleartext
+URL would stay), a second user-space TLS proxy on an unprivileged port (no
+public port forward; the host's 443 already has a certificate), and changing
+the Caddy admin API at runtime (it is lost on restart). The Caddyfile is
+root-owned, so the change is an installer script with a backup, `caddy
+validate`, reload and rollback; the block is tracked in git.
+
+Security review. TLS removes on-path credential theft; only 443 is public; the
+API keeps its login lockout (5 failures / 5 min / 15 min lockout) and closed
+registration; the console is static files, and the dev server keeps Vite's
+host check. Residual: the certificate copy under `/etc/caddy/certs` is not
+refreshed by an acme.sh hook yet (expires 2027-02-15), there is no WAF or per-IP
+limit at the edge, and the phone must switch its server URL to the HTTPS one.
+
+Cost review. No paid resource: the certificate already exists, Caddy is already
+running, serving files and proxying adds no vendor call, and the only new work
+is a build plus a reload.
+
+Verified: `https://eqr.hosts.d3v.cn/` returns the built console (200, title),
+`/assets/*` 200, `/healthz` 200, `/api/v1/assistant/skills` 401 (auth required),
+`/home` still redirects to the homepage (200), the phone page
+`/api/v1/assistant/ui` 200; LAN and public `:8000`/`:5173` answer 000 while
+loopback still works; the units' drift checks pass.

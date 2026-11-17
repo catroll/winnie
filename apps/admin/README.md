@@ -248,6 +248,9 @@ Vite rejects a request whose `Host` header it does not recognise (DNS rebinding
 protection); localhost and bare IPs are allowed. The configured hostname
 `eqr.hosts.d3v.cn` is in `server.allowedHosts`, and `VITE_ALLOWED_HOSTS`
 (comma-separated) replaces it when the console is reached by another name.
+This dev server binds loopback only; the public console is the built
+`dist/` served by Caddy at `https://eqr.hosts.d3v.cn/` (see
+[docs/operations.md](../../docs/operations.md#public-tls-front-caddy)).
 
 The dev server proxies `/api`, `/healthz`, `/readyz` and `/routes` to
 `http://127.0.0.1:8000`. Override the target when the API runs elsewhere:

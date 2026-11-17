@@ -19,7 +19,7 @@ ENV_FILE ?= $(API_DIR)/.env
 INDEX_PYTHON ?= $(API_DIR)/.venv/bin/python
 INDEX_CONFIG ?= $(HOME)/.config/winnie-index/config.yaml
 
-API_HOST ?= ::
+API_HOST ?= 127.0.0.1
 API_PORT ?= 8000
 API_RELOAD ?= 1
 # uvicorn's default reload target is the directory it was started in, and the API
@@ -32,7 +32,7 @@ API_RELOAD_DIRS := $(API_DIR) $(wildcard $(ROOT)/packages/*/src)
 API_RELOAD_FLAG := $(if $(filter 1 true yes on,$(API_RELOAD)),--reload $(foreach dir,$(API_RELOAD_DIRS),--reload-dir '$(dir)'),)
 # Managed local services, in start order. Stop runs in reverse order.
 SERVICES ?= api index admin
-ADMIN_HOST ?= 0.0.0.0
+ADMIN_HOST ?= 127.0.0.1
 ADMIN_PORT ?= 5173
 INDEX_HOST ?= 127.0.0.1
 INDEX_PORT ?= 8790
@@ -261,3 +261,11 @@ stack-service-check: ## Report drift between the stack units in git and the inst
 
 stack-service-status: ## Show the stack units' state, port and health
 	@bash '$(ROOT)/scripts/stack-service.sh' status
+
+# Public TLS front: Caddy on :443 serves the built console and proxies /api to
+# the loopback API. /etc/caddy is root-owned, so installing needs sudo.
+web-service: ## Install/refresh the Caddy TLS site (console + API); run with sudo
+	@bash '$(ROOT)/scripts/install-caddy-winnie.sh' install
+
+web-service-check: ## Report drift between the installed Caddy block and git
+	@bash '$(ROOT)/scripts/install-caddy-winnie.sh' --check

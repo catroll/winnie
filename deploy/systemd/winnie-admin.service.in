@@ -21,9 +21,9 @@ WorkingDirectory=@ROOT@/apps/admin
 Environment=VITE_API_PROXY_TARGET=http://[::1]:8000
 # The user manager's PATH may not include node; the vite shim needs it.
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
-# Node listens on "::" with ipv6Only=false, so this one socket is dual-stack;
-# "--host 0.0.0.0" would be IPv4-only.
-ExecStart=@ROOT@/apps/admin/node_modules/.bin/vite --host :: --port 5173 --strictPort
+# Development only, loopback: the public console is the built dist served by
+# Caddy on :443 (scripts/install-caddy-winnie.sh), not this dev server.
+ExecStart=@ROOT@/apps/admin/node_modules/.bin/vite --host 127.0.0.1 --port 5173 --strictPort
 Restart=always
 RestartSec=2
 TimeoutStopSec=20

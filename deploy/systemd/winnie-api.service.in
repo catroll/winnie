@@ -23,10 +23,10 @@ WorkingDirectory=@ROOT@/apps/api
 EnvironmentFile=-@ROOT@/apps/api/.env
 Environment=PYTHONUNBUFFERED=1
 Environment=UV_CACHE_DIR=@ROOT@/.cache/uv
-# The wrapper owns the listening socket: one [::] listener with IPV6_V6ONLY=0,
-# so IPv4 (0.0.0.0) and IPv6 ([::]) clients reach the same port. uvicorn's own
-# `--host ::` is IPv6-only and `--host 0.0.0.0` is IPv4-only.
-ExecStart=@ROOT@/apps/api/.venv/bin/python @ROOT@/scripts/serve-api.py --port 8000 --app winnie_api.main:app
+# Loopback only: Caddy terminates TLS on :443 and proxies /api to this port.
+# (The wrapper can still bind a dual-stack wildcard with --host 0.0.0.0 when a
+# deployment has no reverse proxy.)
+ExecStart=@ROOT@/apps/api/.venv/bin/python @ROOT@/scripts/serve-api.py --host 127.0.0.1 --port 8000 --app winnie_api.main:app
 # A crash loops until systemd's start limit trips, so a broken config shows up
 # as a failed unit rather than a silent retry loop.
 Restart=always

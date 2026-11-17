@@ -1,0 +1,43 @@
+# >>> winnie-console
+# Managed by scripts/install-caddy-winnie.sh; edit deploy/caddy/winnie-console.caddy
+# in the checkout, then re-run the installer. The exact host is more specific
+# than the existing *.hosts.d3v.cn block, so its routes must stay here too.
+eqr.hosts.d3v.cn {
+	tls /etc/caddy/certs/hosts.d3v.cn/fullchain.pem /etc/caddy/certs/hosts.d3v.cn/private.key
+
+	# WLB homepage keeps its existing routes.
+	handle /home/* {
+		reverse_proxy 127.0.0.1:8080
+	}
+	handle /home {
+		redir * /home/ 301
+	}
+
+	# Winnie API, same origin as the console (API binds loopback only).
+	handle /api/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+	handle /api {
+		reverse_proxy 127.0.0.1:8000
+	}
+	handle /healthz {
+		reverse_proxy 127.0.0.1:8000
+	}
+	handle /readyz {
+		reverse_proxy 127.0.0.1:8000
+	}
+	handle /routes {
+		reverse_proxy 127.0.0.1:8000
+	}
+	handle /routes/* {
+		reverse_proxy 127.0.0.1:8000
+	}
+
+	# Built console (SPA) at the root; API calls are same-origin.
+	handle {
+		root * /usr/share/caddy/winnie
+		try_files {path} /index.html
+		file_server
+	}
+}
+# <<< winnie-console

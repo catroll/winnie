@@ -9,14 +9,14 @@ the admin/operator route inventory are in [admin-api.md](./admin-api.md).
 
 | Service | Default bind | Role | Needed for |
 |---|---|---|---|
-| **API** | `[::]:8000` (dual-stack) | Model gateway, accounts, meetings, assistant, index proxy, admin API | Always |
+| **API** | `127.0.0.1:8000` (behind Caddy) | Model gateway, accounts, meetings, assistant, index proxy, admin API | Always |
 | **Document index** | `127.0.0.1:8790` | `winnie-index` HTTP API and MCP: search, read, status, admin endpoints | Knowledge recall, console Knowledge page |
-| **Admin console** | `0.0.0.0:5173` (dual-stack) | Vite dev server for the AdminLTE console; proxies API prefixes to the API | Browser management UI |
+| **Admin console** | `127.0.0.1:5173` | Vite dev server for local development; the public console is the built `apps/admin/dist` served by Caddy | Browser management UI |
 | **Room camera** | `127.0.0.1:8077` | `winnie-roomd`: the only process that opens `/dev/video0` — capture, retention, detection and MP4 replay; the API proxies it under `/api/v1/senses` | Console Camera page, Android Camera tab |
 | **arq worker** | no listening port | Background meeting jobs and retention cleanup | Only when `jobs.backend: arq` |
 | **Redis** | `127.0.0.1:6379` | arq queue and job state | Only with the arq worker |
 | **PostgreSQL** | `127.0.0.1:5432` | Production database | Optional; SQLite is the local default |
-| **Reverse proxy** | `:443` | TLS, static admin files, API/index same-origin routing | Production |
+| **Caddy** | `:443` (public) | TLS for `eqr.hosts.d3v.cn`: built console at `/`, API at `/api`, WLB homepage at `/home` | Public access |
 
 Notes:
 
@@ -49,13 +49,12 @@ Notes:
   browsing mail needs the database and answers `503` without it. One sweep logs
   in once and visits every folder: 126 refused rapid per-folder logins at the
   TCP level (see [mail.md](./mail.md#sync-one-login-for-the-whole-mailbox)).
-- Index and room camera stay on loopback: the index has no bearer token
-  (`serve.token_env` unset) and the camera owns a device, so neither is exposed.
-  The API and the console are reachable on all interfaces (one dual-stack socket
-  each). The console is a Vite development server; Vite's DNS-rebinding check
-  rejects unknown `Host` headers, so a hostname used to reach it must be listed
-  in `apps/admin/vite.config.ts` (`VITE_ALLOWED_HOSTS` overrides the default).
-  It is not a hardened public service.
+- **Only Caddy on :443 is public.** API, index, console dev server and room
+  camera all bind `127.0.0.1`. Caddy terminates TLS with the existing
+  `*.hosts.d3v.cn` certificate, serves the built console, and proxies `/api/*`
+  plus `/healthz`, `/readyz` and `/routes` to the loopback API. The public
+  console is static files, not the Vite dev server; `5173` stays for local
+  development and its `allowedHosts` list still rejects unknown `Host` headers.
 - **API, index and admin have two supervisors.** `scripts/services.sh` detaches
   them as PIDs (`make start`); the tracked systemd user units run them with
   restart-on-failure and autostart at login (`make stack-service`). Only one may
@@ -119,9 +118,9 @@ bash scripts/stack-service.sh start|stop|status [api|index|admin]
 
 | Unit | Service | Port | Installed copy |
 |---|---|---|---|
-| `winnie-api.service` | API | `[::]:8000` (dual-stack) | `~/.config/systemd/user/winnie-api.service` |
+| `winnie-api.service` | API | `127.0.0.1:8000` | `~/.config/systemd/user/winnie-api.service` |
 | `winnie-index.service` | document index | `127.0.0.1:8790` | `~/.config/systemd/user/winnie-index.service` |
-| `winnie-admin.service` | console (Vite) | `0.0.0.0:5173` (dual-stack) | `~/.config/systemd/user/winnie-admin.service` |
+| `winnie-admin.service` | console dev server | `127.0.0.1:5173` | `~/.config/systemd/user/winnie-admin.service` |
 
 The templates are `deploy/systemd/winnie-{api,index,admin}.service.in`. Edit the
 template, run `make stack-service`, and `make stack-service-check` reports any
@@ -306,23 +305,56 @@ configuration that actually uses arq, and starting it against an inline setup
 would add a second consumer without a queue to consume. Use a supervisor or a
 systemd unit for it in production.
 
-## Production shape
+## Public TLS front (Caddy)
 
-A single host with TLS typically runs:
+`eqr.hosts.d3v.cn` is terminated by the host Caddy on `:443`; everything else
+stays on loopback:
 
 ```text
-:443 reverse proxy (TLS, static admin, /api and /v1 to the API)
+:443 Caddy (TLS, *.hosts.d3v.cn certificate)
+  -> /            built console (apps/admin/dist copied to /usr/share/caddy/winnie)
+  -> /api/*      127.0.0.1:8000 API   (also /healthz, /readyz, /routes)
+  -> /home/*     127.0.0.1:8080 WLB homepage (existing site, untouched)
+```
+
+The block is tracked in `deploy/caddy/winnie-console.caddy`; `scripts/install-caddy-winnie.sh`
+copies the build, backs up `/etc/caddy/Caddyfile`, validates, reloads, and
+restores the backup if validation or the reload fails. `/etc/caddy` is
+root-owned, so installing needs sudo:
+
+```bash
+make admin-build                 # rebuild apps/admin/dist first
+sudo bash scripts/install-caddy-winnie.sh      # or: sudo make web-service
+make web-service-check           # drift check; no root needed
+```
+
+The console is then `https://eqr.hosts.d3v.cn/` and the phone page
+`https://eqr.hosts.d3v.cn/api/v1/assistant/ui`. Android builds should use
+`WINNIE_PUBLIC_URL=https://eqr.hosts.d3v.cn` (the login screen also accepts the
+URL by hand); the old `http://eqr.hosts.d3v.cn:8000` no longer listens.
+
+Residual risks and limits: the Caddyfile is root-owned (the installer is the
+only writer), the certificate is a copy under `/etc/caddy/certs` that acme.sh
+does not currently refresh or reload automatically, and the edge has no WAF or
+per-IP rate limit — the API's own login lockout (`login_max_attempts`) is the
+brute-force control. Caddy's admin API listens on localhost only.
+
+## Production shape
+
+A single host with TLS runs:
+
+```text
+:443 Caddy (TLS, built console, /api to the API)
   -> 127.0.0.1:8000 API
   -> 127.0.0.1:8790 index (loopback only)
+  -> 127.0.0.1:8077 room camera (loopback only)
   -> arq worker (no port) -> 127.0.0.1:6379 Redis
   -> 127.0.0.1:5432 PostgreSQL
 ```
 
-The API binds `[::]` locally so IPv6 clients and the Android app can reach it;
-the reverse proxy is the only public listener. See
-[README](../README.md) for the current security caveat: the development path is
-still cleartext HTTP/WS, and the Android network-security config must be
-narrowed after TLS is in place.
+Only the reverse proxy listens publicly; the API and console no longer bind a
+wildcard. See [README](../README.md) for the remaining security caveat: HTTP on
+the loopback and the development path are still cleartext.
 
 ## Diagnostics: the local microphone
 

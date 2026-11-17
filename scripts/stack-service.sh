@@ -49,7 +49,7 @@ unit_port() {
 
 health_url() {
     case "$1" in
-        api) printf 'http://[::1]:8000/healthz' ;;
+        api) printf 'http://127.0.0.1:8000/healthz' ;;
         index) printf 'http://127.0.0.1:8790/healthz' ;;
         admin) printf 'http://127.0.0.1:5173/' ;;
         *) return 1 ;;
