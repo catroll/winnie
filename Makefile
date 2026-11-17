@@ -32,9 +32,9 @@ API_RELOAD_DIRS := $(API_DIR) $(wildcard $(ROOT)/packages/*/src)
 API_RELOAD_FLAG := $(if $(filter 1 true yes on,$(API_RELOAD)),--reload $(foreach dir,$(API_RELOAD_DIRS),--reload-dir '$(dir)'),)
 # Managed local services, in start order. Stop runs in reverse order.
 SERVICES ?= api index admin
-ADMIN_HOST ?= 127.0.0.1
+ADMIN_HOST ?= 0.0.0.0
 ADMIN_PORT ?= 5173
-INDEX_HOST ?= 127.0.0.1
+INDEX_HOST ?= 0.0.0.0
 INDEX_PORT ?= 8790
 # The admin dev server proxies its API prefixes to this address. The API binds
 # `::`, and that listener is IPv6-only, so the proxy must use the IPv6 loopback;

@@ -135,6 +135,14 @@ OpenAI / Anthropic 透明代理落地时的踩坑与约定。
    `0.0.0.0` for the local admin or set `VITE_API_PROXY_TARGET` to
    `http://[::1]:8000` when the API stays on `::`. A listener on one family does
    not prove the proxy's family.
+   **Both families on one port (2026-11-17).** `0.0.0.0` answers IPv4 only, and
+   asyncio's `create_server(host="::")` sets `IPV6_V6ONLY`, so uvicorn's
+   `--host ::` answers IPv6 only. One `[::]` socket with `IPV6_V6ONLY=0` serves
+   both (IPv4 arrives as `::ffff:…`): `scripts/serve-api.py` does that for the
+   API, `httpapi._WildcardServer` for the index (`--host 0.0.0.0` means a
+   dual-stack wildcard there), and Node's `listen("::")` is already dual-stack
+   for Vite. Prove it with `ss -ltn` (`*:port`) plus `curl 127.0.0.1`,
+   `curl [::1]`, and the LAN address.
 6. **Follow-up.** The live recovery process was started without `--reload`.
    Restore the normal `make api` reload path only after `uv sync` and a clean
    `/healthz` check; a reload child that crashes on import leaves a listening

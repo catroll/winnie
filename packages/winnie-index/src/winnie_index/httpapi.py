@@ -12,6 +12,7 @@ import hmac
 import json
 import logging
 import os
+import socket
 import sqlite3
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -337,16 +338,35 @@ class Server(ThreadingHTTPServer):
         self.service = service
 
 
+class _WildcardServer(Server):
+    """One dual-stack listener for IPv4 and IPv6.
+
+    Binding ``0.0.0.0`` answers IPv4 only, and ``::`` with ``IPV6_V6ONLY`` set
+    answers IPv6 only. A single ``[::]`` socket with ``IPV6_V6ONLY=0`` serves
+    both: IPv4 clients arrive as ``::ffff:…`` mapped addresses.
+    """
+
+    address_family = socket.AF_INET6
+
+    def server_bind(self) -> None:
+        try:
+            self.socket.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+        except OSError:
+            pass
+        super().server_bind()
+
+
 def create_server(
     service: Service | Config, *, host: str | None = None, port: int | None = None
 ) -> Server:
     if isinstance(service, Config):
         service = Service.from_config(service)
     config = service.config
-    return Server(
-        (host or config.http_host, port if port is not None else config.http_port),
-        service,
-    )
+    host_value = host or config.http_host
+    wildcard = host_value in ("0.0.0.0", "::", "")
+    server_class = _WildcardServer if wildcard else Server
+    address = ("::" if wildcard else host_value, port if port is not None else config.http_port)
+    return server_class(address, service)
 
 
 def _sweep_loop(service: Service, stop: threading.Event) -> None:

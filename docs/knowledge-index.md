@@ -200,7 +200,7 @@ retrieval:
   min_score: 0.25              # below this, return nothing
 
 serve:
-  http: 127.0.0.1:8790         # /search /doc /status /healthz and /mcp
+  http: 127.0.0.1:8790         # 0.0.0.0/:: bind one dual-stack wildcard socket
                               # (8787 is held by another local service on this host)
   mcp: http                    # http | stdio
   token_env: WINNIE_INDEX_TOKEN  # optional; empty means loopback trust
@@ -535,9 +535,11 @@ winnie-index init | scan | build [--dry-run] | embed | search | get
 - Local only; no network egress in the default configuration.
 - Catalog mode `0600`, directory `0700`, enforced on every open (`db.connect`),
   not assumed from the umask. The `-wal`/`-shm` sidecars inherit the file mode.
-- HTTP/MCP bind `127.0.0.1`. A bearer token is optional (`serve.token_env`); with
-  the variable unset the surface is loopback-trust, so the boundary that matters
-  is the data policy below, not the token.
+- HTTP/MCP bind `127.0.0.1` by default. A wildcard bind (`0.0.0.0` or `::`)
+  creates one dual-stack socket, so every host on the LAN can reach it; with
+  `serve.token_env` unset that surface is unauthenticated, and the data policy
+  below is the only boundary. Set the token (and give it to the clients) before
+  exposing the port beyond the loopback.
 - **Credentials are sealed before their text is stored.** A document whose path
   looks like a credential store (a dotfile naming token/secret/passwd/auth,
   `.env*`, `*.pem`, `*.key`, `id_rsa*`, `*/.ssh/*`, `*/.aws/*`, `*.kdbx`,
@@ -742,7 +744,7 @@ make index-dry      # what would be ingested, writes nothing
 make index-build    # sweep and index
 make index-search Q="部署"
 make index-status
-make index-serve    # daemon: sweep loop, HTTP and MCP on 127.0.0.1:8790
+make index-serve    # daemon: sweep loop, HTTP and MCP on the configured address
 make index-skill    # write ~/.agents/skills/local-knowledge/SKILL.md
 make index-test
 ```

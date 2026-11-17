@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+import socket
 import threading
 import urllib.error
 import urllib.request
@@ -46,6 +47,23 @@ def _post(url: str, payload: dict) -> dict:
 
 def test_healthz(server: str):
     assert _get(server + "/healthz")["status"] == "ok"
+
+
+def test_wildcard_bind_answers_ipv4_and_ipv6(config: Config):
+    try:
+        httpd = httpapi.create_server(config, host="0.0.0.0", port=0)
+    except OSError as exc:
+        pytest.skip(f"cannot bind a dual-stack wildcard here: {exc}")
+    thread = threading.Thread(target=httpd.serve_forever, daemon=True)
+    thread.start()
+    try:
+        port = httpd.server_address[1]
+        assert _get(f"http://127.0.0.1:{port}/healthz")["status"] == "ok"
+        if socket.has_ipv6:
+            assert _get(f"http://[::1]:{port}/healthz")["status"] == "ok"
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
 
 
 def test_search_endpoint(server: str):
