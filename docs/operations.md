@@ -51,6 +51,11 @@ Notes:
   TCP level (see [mail.md](./mail.md#sync-one-login-for-the-whole-mailbox)).
 - The index daemon is loopback-only by design; the browser reaches it through
   the API, and `/admin/*` is not exposed to remote clients.
+- **API, index and admin have two supervisors.** `scripts/services.sh` detaches
+  them as PIDs (`make start`); the tracked systemd user units run them with
+  restart-on-failure and autostart at login (`make stack-service`). Only one may
+  be active per service: each manager refuses to start or stop a service the
+  other owns. See [systemd units for the stack](#systemd-units-for-the-api-index-and-admin).
 - The **room camera is not part of `make start`**. It owns an exclusive USB
   device, has to survive a stalled stream and a reboot, and must not compete
   with a video call, so it runs as a systemd user unit instead of a detached
@@ -75,6 +80,11 @@ files under `.cache/run/`, and waits for a health check before reporting
 success. If a port is already owned by the matching service it is left alone;
 if it is owned by another program, start refuses and stop refuses to kill it.
 
+The same three services can run under systemd user units instead; see
+[systemd units for the stack](#systemd-units-for-the-api-index-and-admin). The
+two managers are mutually exclusive, and `scripts/services.sh` enforces that:
+start defers to an active unit, stop refuses to kill a unit-owned process.
+
 Individual services remain available in the foreground for development:
 
 ```bash
@@ -87,6 +97,55 @@ The API reloader watches `apps/api` **and** every `packages/*/src`, so an edit i
 a capability package is live without a restart. An edit to `apps/api/.env` is
 not: the Make recipe sources that file into the shell that execs `uvicorn`, so
 use `make restart SERVICES=api` after changing it.
+
+## systemd units for the API, index and admin
+
+API, index and admin can be supervised by systemd user units instead of
+detached PIDs. The units are tracked in git; the checkout remains the source of
+truth, and the install script is the only writer of the installed copies:
+
+```bash
+make stack-service          # render, install, enable --now all three
+make stack-service-check    # diff installed units against git; non-zero on drift
+make stack-service-status   # state, port and health
+bash scripts/stack-service.sh restart api     # one unit, by name
+bash scripts/stack-service.sh start|stop|status [api|index|admin]
+```
+
+| Unit | Service | Port | Installed copy |
+|---|---|---|---|
+| `winnie-api.service` | API | `[::]:8000` | `~/.config/systemd/user/winnie-api.service` |
+| `winnie-index.service` | document index | `127.0.0.1:8790` | `~/.config/systemd/user/winnie-index.service` |
+| `winnie-admin.service` | console (Vite) | `127.0.0.1:5173` | `~/.config/systemd/user/winnie-admin.service` |
+
+The templates are `deploy/systemd/winnie-{api,index,admin}.service.in`. Edit the
+template, run `make stack-service`, and `make stack-service-check` reports any
+drift between the rendered unit and the installed one. Never edit the installed
+copy by hand.
+
+Operational notes:
+
+- The API unit runs the production shape: **no `--reload`**, one worker. A code
+  change needs `systemctl --user restart winnie-api` (use `make api` while
+  developing); an `apps/api/.env` change needs the same restart. The index
+  daemon still reloads its config file without a restart.
+- Ports in the templates are the documented defaults. Changing one means editing
+  the tracked template and reinstalling. The admin unit sets
+  `VITE_API_PROXY_TARGET=http://[::1]:8000` because the API's `::` listener is
+  IPv6-only (see [LESSONS-api.md](./LESSONS-api.md), host family mismatch); the
+  Makefile and `scripts/services.sh` use the same loopback for the detached
+  console.
+- Logs go to the journal: `journalctl --user -u winnie-api -f` (same for
+  `winnie-index`, `winnie-admin`).
+- `Restart=always` replaces `scripts/watchdog.py` for these three: systemd
+  restarts a crashed process with a 2-second delay, and the start limit turns a
+  crash loop into a failed unit instead of an endless retry. The watchdog now
+  refuses a service a unit owns.
+- A **user** unit starts at login, not at boot. On a headless or auto-login box,
+  run `sudo loginctl enable-linger catroll` once; `linger=no` stops the units
+  when the last session ends.
+- To go back to detached-PID management, `bash scripts/stack-service.sh stop`
+  (or `uninstall` to also remove the units), then `make start`.
 
 ## Room camera daemon
 
@@ -214,7 +273,10 @@ is off by default — a 4xx is usually the caller's mistake and would bury a rea
 
 **Run the watchdog deliberately.** It treats "not answering" as "should be
 running", so `make stop` while it is running will be undone. Stop the watchdog
-first (Ctrl-C, or the systemd unit), then the stack.
+first (Ctrl-C, or the systemd unit), then the stack. With the stack under
+systemd units, supervision is `Restart=always` and the watchdog is unnecessary:
+its `restart` goes through `scripts/services.sh`, which refuses a service a unit
+owns, so a watchdog pass reports the refusal instead of fighting systemd.
 
 The console shows all of it under **Administration → Errors**: open / last 24h /
 total counts, a status and service filter, the detail panel with traceback and

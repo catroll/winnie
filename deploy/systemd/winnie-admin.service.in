@@ -1,0 +1,31 @@
+# winnie-admin: the Vite development server for the management console.
+#
+# This file is a template tracked in git. `scripts/stack-service.sh install`
+# replaces @ROOT@ with this checkout's absolute path and installs the result as
+# ~/.config/systemd/user/winnie-admin.service. Edit it here, then install
+# again; never edit the installed copy by hand.
+#
+# In production the console is built once (`make admin-build`) and served as
+# static files by the reverse proxy; this unit is the local equivalent, not a
+# production service.
+[Unit]
+Description=Winnie management console (Vite dev server)
+Documentation=file://@ROOT@/docs/operations.md
+After=network-online.target winnie-api.service
+Wants=network-online.target winnie-api.service
+
+[Service]
+Type=simple
+WorkingDirectory=@ROOT@/apps/admin
+# Vite proxies /api and /healthz here; keep it in step with the API port.
+Environment=VITE_API_PROXY_TARGET=http://[::1]:8000
+# The user manager's PATH may not include node; the vite shim needs it.
+Environment=PATH=/usr/local/bin:/usr/bin:/bin
+ExecStart=@ROOT@/apps/admin/node_modules/.bin/vite --host 127.0.0.1 --port 5173 --strictPort
+Restart=always
+RestartSec=2
+TimeoutStopSec=20
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

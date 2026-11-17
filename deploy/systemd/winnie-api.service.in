@@ -1,0 +1,36 @@
+# winnie-api: the Winnie backend (model gateway, accounts, meetings, assistant
+# and the proxy to the index daemon).
+#
+# This file is a template tracked in git. `scripts/stack-service.sh install`
+# replaces @ROOT@ with this checkout's absolute path and installs the result as
+# ~/.config/systemd/user/winnie-api.service. Edit it here, then install again;
+# never edit the installed copy by hand.
+#
+# This unit runs the production shape: no `--reload`, one worker. Editing code
+# is not live; restart the unit after a change (or use `make api` for a
+# reloading foreground process while developing).
+[Unit]
+Description=Winnie API (gateway, assistant, meetings, console API)
+Documentation=file://@ROOT@/docs/operations.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@ROOT@/apps/api
+# Non-secret local settings (public URL, SMS and ntfy credentials) live here.
+# The leading dash makes a missing file non-fatal, matching `make api`.
+EnvironmentFile=-@ROOT@/apps/api/.env
+Environment=PYTHONUNBUFFERED=1
+Environment=UV_CACHE_DIR=@ROOT@/.cache/uv
+ExecStart=@ROOT@/apps/api/.venv/bin/uvicorn winnie_api.main:app --host :: --port 8000
+# A crash loops until systemd's start limit trips, so a broken config shows up
+# as a failed unit rather than a silent retry loop.
+Restart=always
+RestartSec=2
+# Do not let a wedged request handler block a restart forever.
+TimeoutStopSec=20
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

@@ -16,7 +16,7 @@ API_RELOAD="${API_RELOAD:-1}"
 ENV_FILE="${ENV_FILE:-$ROOT/apps/api/.env}"
 ADMIN_HOST="${ADMIN_HOST:-127.0.0.1}"
 ADMIN_PORT="${ADMIN_PORT:-5173}"
-ADMIN_API_TARGET="${ADMIN_API_TARGET:-http://127.0.0.1:$API_PORT}"
+ADMIN_API_TARGET="${ADMIN_API_TARGET:-http://[::1]:$API_PORT}"
 INDEX_HOST="${INDEX_HOST:-127.0.0.1}"
 INDEX_PORT="${INDEX_PORT:-8790}"
 INDEX_CONFIG="${INDEX_CONFIG:-$HOME/.config/winnie-index/config.yaml}"
@@ -117,6 +117,25 @@ owning_pids() {
     done | sort -u
 }
 
+# The same three services can be supervised by systemd instead
+# (scripts/stack-service.sh, units tracked in deploy/systemd/). Killing a
+# process that systemd owns only makes it come back after RestartSec, so the
+# two managers must not be mixed: this script refuses a service a unit owns.
+systemd_unit_for() {
+    case "$1" in
+        api) printf 'winnie-api.service' ;;
+        index) printf 'winnie-index.service' ;;
+        admin) printf 'winnie-admin.service' ;;
+        *) return 1 ;;
+    esac
+}
+
+systemd_owns() {
+    local unit
+    unit="$(systemd_unit_for "$1")" || return 1
+    systemctl --user is-active --quiet "$unit" 2>/dev/null
+}
+
 preflight() {
     local name="$1"
     case "$name" in
@@ -185,11 +204,22 @@ wait_ready() {
 }
 
 start_one() {
-    local name="$1" port target log pidfile owners
+    local name="$1" port target log pidfile owners unit
     port="$(service_port "$name")"
     target="$(service_target "$name")"
     log="$LOG_DIR/$name.log"
     pidfile="$RUN_DIR/$name.pid"
+
+    if systemd_owns "$name"; then
+        unit="$(systemd_unit_for "$name")"
+        if health_check "$name" "$port"; then
+            printf '%s is managed by %s and healthy.\n' "$(service_label "$name")" "$unit"
+            return 0
+        fi
+        printf '%s is managed by %s but not healthy; use: systemctl --user restart %s\n' \
+            "$(service_label "$name")" "$unit" "$unit" >&2
+        return 1
+    fi
 
     if port_is_open "$port"; then
         owners="$(owning_pids "$name" "$port" || true)"
@@ -229,8 +259,14 @@ cleanup_pidfile() {
 }
 
 stop_one() {
-    local name="$1" port targets attempt
+    local name="$1" port targets attempt unit
     port="$(service_port "$name")"
+    if systemd_owns "$name"; then
+        unit="$(systemd_unit_for "$name")"
+        printf 'Refusing to stop %s: it is managed by %s. Use: systemctl --user stop %s\n' \
+            "$(service_label "$name")" "$unit" "$unit" >&2
+        return 1
+    fi
     if ! port_is_open "$port"; then
         cleanup_pidfile "$name"
         printf '%s is not running.\n' "$(service_label "$name")"
@@ -264,6 +300,7 @@ stop_one() {
 start_all() {
     local name
     for name in $SERVICES; do
+        systemd_owns "$name" && continue
         preflight "$name"
     done
     for name in $SERVICES; do
@@ -301,12 +338,21 @@ status_all() {
             continue
         fi
         owners="$(owning_pids "$name" "$port" || true)"
+        pid="$(printf '%s' "$owners" | paste -sd ',' -)"
+        if systemd_owns "$name"; then
+            if health_check "$name" "$port"; then
+                state='systemd'
+            else
+                state='systemd?'
+            fi
+            printf '%-8s %-7s %-12s %s\n' "$(service_label "$name")" "$port" "$state" "$pid"
+            continue
+        fi
         if [ -z "$owners" ]; then
             printf '%-8s %-7s %-12s %s\n' \
                 "$(service_label "$name")" "$port" 'foreign' "$(listener_pids "$port" | paste -sd ',' -)"
             continue
         fi
-        pid="$(printf '%s' "$owners" | paste -sd ',' -)"
         if health_check "$name" "$port"; then
             state='healthy'
         else

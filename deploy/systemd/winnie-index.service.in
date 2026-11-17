@@ -1,0 +1,28 @@
+# winnie-index: the local document index (HTTP + MCP) on loopback.
+#
+# This file is a template tracked in git. `scripts/stack-service.sh install`
+# replaces @ROOT@ and @INDEX_CONFIG@ with this checkout's absolute path and the
+# index configuration path, then installs the result as
+# ~/.config/systemd/user/winnie-index.service. Edit it here, then install
+# again; never edit the installed copy by hand.
+[Unit]
+Description=Winnie document index (HTTP and MCP, loopback)
+Documentation=file://@ROOT@/docs/knowledge-index.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+WorkingDirectory=@ROOT@/packages/winnie-index
+# The package is installed editable from src, but PYTHONPATH keeps the unit
+# independent of how the venv was provisioned.
+Environment=PYTHONPATH=@ROOT@/packages/winnie-index/src
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@ROOT@/apps/api/.venv/bin/python -m winnie_index.cli --config @INDEX_CONFIG@ serve --host 127.0.0.1 --port 8790
+Restart=always
+RestartSec=2
+TimeoutStopSec=20
+KillMode=mixed
+
+[Install]
+WantedBy=default.target

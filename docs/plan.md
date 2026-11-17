@@ -456,7 +456,10 @@ Working:
 - Audio retention, session cleanup and standalone CLI jobs.
 - `make start`, `make status`, `make stop`, `make restart` manage the API,
   index and admin console as one stack; `make api`, `make index-serve` and
-  `make admin` remain foreground development commands.
+  `make admin` remain foreground development commands. The same three run as
+  tracked systemd user units with restart-on-failure and autostart at login
+  (`make stack-service`, drift check `make stack-service-check`); the two
+  managers refuse a service the other owns.
 - Vendor keys are stored per supplier in the AI registry (`data/ai.yaml`) and
   mirrored into `packages/winnie-llm/.env` as a backup; `winnie-llm` is the only
   reader. `make api` loads the gitignored `apps/api/.env` for non-secret local

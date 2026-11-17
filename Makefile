@@ -36,8 +36,10 @@ ADMIN_HOST ?= 127.0.0.1
 ADMIN_PORT ?= 5173
 INDEX_HOST ?= 127.0.0.1
 INDEX_PORT ?= 8790
-# The admin dev server proxies its API prefixes to this address.
-ADMIN_API_TARGET ?= http://127.0.0.1:$(API_PORT)
+# The admin dev server proxies its API prefixes to this address. The API binds
+# `::`, and that listener is IPv6-only, so the proxy must use the IPv6 loopback;
+# 127.0.0.1 answers ECONNREFUSED (docs/LESSONS-api.md, host family mismatch).
+ADMIN_API_TARGET ?= http://[::1]:$(API_PORT)
 # $HOME/.cache is read-only here, so keep the uv cache in the checkout.
 UV_CACHE_DIR ?= $(ROOT)/.cache/uv
 
@@ -57,7 +59,7 @@ ANDROID_USER_HOME ?= $(ROOT)/.android-user
 JAVA_HOME ?= $(shell readlink -f "$$(command -v java)" 2>/dev/null | sed 's:/bin/java$$::')
 
 .DEFAULT_GOAL := help
-.PHONY: help audio-check api android android-kws admin admin-build start stop restart status watchdog watchdog-once news-fetch index-init index-dry index-build index-serve index-status index-search index-skill index-test schedule schedule-test schedule-skill senses senses-test senses-service senses-service-check
+.PHONY: help audio-check api android android-kws admin admin-build start stop restart status watchdog watchdog-once news-fetch index-init index-dry index-build index-serve index-status index-search index-skill index-test schedule schedule-test schedule-skill senses senses-test senses-service senses-service-check stack-service stack-service-check stack-service-status
 
 help: ## Show this help
 	@printf 'Winnie developer commands\n\n'
@@ -244,3 +246,15 @@ senses-service: ## Install/refresh the roomd systemd user unit (autostart on log
 
 senses-service-check: ## Report drift between the roomd unit in git and the installed one
 	@bash '$(ROOT)/scripts/roomd-service.sh' diff
+
+# API, index and admin as systemd user units. Do not run `make start`/`stop`
+# while these units are active: scripts/services.sh refuses to manage a
+# service systemd owns.
+stack-service: ## Install/refresh the API, index and admin systemd user units (autostart on login)
+	@bash '$(ROOT)/scripts/stack-service.sh' install
+
+stack-service-check: ## Report drift between the stack units in git and the installed ones
+	@bash '$(ROOT)/scripts/stack-service.sh' diff
+
+stack-service-status: ## Show the stack units' state, port and health
+	@bash '$(ROOT)/scripts/stack-service.sh' status
