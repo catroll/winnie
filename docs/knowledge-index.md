@@ -4,8 +4,8 @@
 the watcher and the reranker are still design. See §17 for what exists today.
 
 **Scope, v1 (2026-11-01):** `.txt` and `.md` only. Roots are configured later.
-No sensitive-root handling in v1 — exclusions are a config concern. Code, PDF,
-Office, OCR and e-mail are deferred. The server is always on and runs as a
+Credential material is sealed at scan time (§10), not treated as a sensitive
+root. Code, PDF, Office, OCR and e-mail are deferred. The server is always on and runs as a
 `systemctl --user` service. Clients reach it through MCP (loopback HTTP, plus a
 stdio shim) and HTTP; the Agent Skill only declares those two surfaces.
 
@@ -184,6 +184,10 @@ index:
     model: BAAI/bge-m3
     dims: 1024
     batch: 16
+
+sensitive:
+  enabled: true               # seal credential-shaped documents at scan time
+  allow: []                   # root-relative globs exempt from the policy
 
 retrieval:
   bm25_k: 50
@@ -520,19 +524,38 @@ Rules that make writing safe:
 
 ```
 winnie-index init | scan | build [--dry-run] | embed | search | get
-             status | doctor | skill install --check | mcp [--http|--stdio] | gc
+             status | purge --match GLOB | doctor
+             skill install --check | mcp [--http|--stdio] | gc
 ```
 
 ## 10. Security and privacy
 
 - Local only; no network egress in the default configuration.
-- Catalog mode `0600`, directory `0700`.
-- HTTP/MCP bind `127.0.0.1`; non-loopback requires a token.
-- v1 has no sensitive-root concept; exclusions are ordinary `exclude` globs, and
-  a `sensitive` flag is added only when there is a root that needs it.
+- Catalog mode `0600`, directory `0700`, enforced on every open (`db.connect`),
+  not assumed from the umask. The `-wal`/`-shm` sidecars inherit the file mode.
+- HTTP/MCP bind `127.0.0.1`. A bearer token is optional (`serve.token_env`); with
+  the variable unset the surface is loopback-trust, so the boundary that matters
+  is the data policy below, not the token.
+- **Credentials are sealed before their text is stored.** A document whose path
+  looks like a credential store (a dotfile naming token/secret/passwd/auth,
+  `.env*`, `*.pem`, `*.key`, `id_rsa*`, `*/.ssh/*`, `*/.aws/*`, `*.kdbx`,
+  `.bash_history`, `.netrc`, …) or whose text matches a live-key shape (`ghp_`,
+  `github_pat_`, `sk-…`, `AKIA…`, `xox…`, `AIza…`, `glpat-…`,
+  `-----BEGIN … PRIVATE KEY-----`) becomes `state='sealed'`: its chunks and its
+  row in `contents` are deleted, so `search` and `get_document` cannot reach it.
+  The check runs in the sweep (before the bytes are read for a secret name),
+  in `reindex_path`, and again on the read path.
+- `sensitive.allow` is the explicit escape hatch for documents that *quote* a
+  key (chat exports, security notes): root-relative globs, default empty.
+- Catalogs built before the policy shipped are re-checked once per policy
+  version (`meta.sensitive_policy_version`), so an unchanged file is not
+  trusted just because its `(size, mtime, inode)` matches.
+- `winnie-index purge --match GLOB` deletes already-indexed rows together with
+  their chunks and stored text; `doctor` fails when an indexed document still
+  matches the policy.
 - Logs record paths, sizes, hashes and errors — never document text.
 - `get_document` refuses paths outside configured roots, so a crafted path cannot
-  read `~/.ssh`.
+  read `~/.ssh` outside a root.
 
 ## 11. Evaluation
 

@@ -18,9 +18,10 @@ from datetime import datetime, timezone
 from pathlib import Path
 from typing import Callable, Iterator
 
+from winnie_index import sensitive
 from winnie_index.chunker import chunk_markdown
 from winnie_index.config import Config, Root
-from winnie_index.db import set_meta
+from winnie_index.db import get_meta, set_meta
 from winnie_index.decode import BinaryFile, DecodeError, decode_bytes
 from winnie_index.tokenize import tokenize
 
@@ -181,25 +182,90 @@ def _drop_chunks(conn: sqlite3.Connection, doc_id: int) -> None:
         conn.execute("DELETE FROM chunks WHERE doc_id = ?", (doc_id,))
 
 
-def _store_text(conn: sqlite3.Connection, data: bytes) -> tuple[str, str]:
+def _drop_contents_if_unused(
+    conn: sqlite3.Connection, bytes_hash: str, doc_id: int
+) -> None:
+    """Delete the stored text once no live document references it.
+
+    ``contents`` is keyed by bytes hash, and two documents with the same bytes
+    share one row, so sealing one must not remove text the other still needs.
+    Without this, a sealed document would keep its plaintext in the catalog.
+    """
+    used = conn.execute(
+        "SELECT COUNT(*) FROM docs WHERE bytes_hash = ? AND state != 'deleted' AND id != ?",
+        (bytes_hash, doc_id),
+    ).fetchone()[0]
+    if used == 0:
+        conn.execute("DELETE FROM contents WHERE bytes_hash = ?", (bytes_hash,))
+
+
+def _seal_document(
+    conn: sqlite3.Connection, doc_id: int, reason: str, entry: FileEntry | None = None
+) -> None:
+    """Seal a document and drop everything that could leak its text.
+
+    Sealing is not a flag on a row that keeps its chunks: the point is that the
+    text no longer exists in the catalog, so search, ``get_document`` and a
+    later backup of the database all see nothing.
+
+    ``entry`` records the stat that caused the decision, so the next sweep
+    recognises the file as unchanged instead of re-sealing it on every pass.
+    """
+    row = conn.execute("SELECT bytes_hash FROM docs WHERE id = ?", (doc_id,)).fetchone()
+    _drop_chunks(conn, doc_id)
+    if row is not None and row["bytes_hash"]:
+        _drop_contents_if_unused(conn, row["bytes_hash"], doc_id)
+    if entry is None:
+        conn.execute(
+            "UPDATE docs SET state='sealed', attempts=0, last_error=? WHERE id=?",
+            (reason, doc_id),
+        )
+        return
+    conn.execute(
+        "UPDATE docs SET state='sealed', attempts=0, last_error=?, size=?, mtime_ns=?, "
+        "ino=?, dev=? WHERE id=?",
+        (reason, entry.size, entry.mtime_ns, entry.ino, entry.dev, doc_id),
+    )
+
+
+def _load_text(conn: sqlite3.Connection, data: bytes) -> tuple[str, str, str]:
+    """Return ``(bytes_hash, text, encoding)`` without storing anything yet.
+
+    Decoding happens before the credential check on purpose: the policy must
+    see the text before it can decide, and nothing may be written until the
+    decision is made.
+    """
     bytes_hash = _digest(data)
     row = conn.execute(
-        "SELECT text FROM contents WHERE bytes_hash = ?", (bytes_hash,)
+        "SELECT text, encoding FROM contents WHERE bytes_hash = ?", (bytes_hash,)
     ).fetchone()
     if row is not None:
-        return bytes_hash, row["text"]
+        return bytes_hash, row["text"], row["encoding"]
     text, encoding = decode_bytes(data)
-    conn.execute(
-        "INSERT OR IGNORE INTO contents(bytes_hash, text, encoding) VALUES(?, ?, ?)",
-        (bytes_hash, text, encoding),
-    )
-    return bytes_hash, text
+    return bytes_hash, text, encoding
 
 
 def _index_document(
     conn: sqlite3.Connection, config: Config, doc_id: int, data: bytes, entry: FileEntry
 ) -> int:
-    bytes_hash, text = _store_text(conn, data)
+    if config.sensitive_enabled:
+        reason = sensitive.path_reason(entry.rel_path, config.sensitive_allow)
+        if reason:
+            _seal_document(conn, doc_id, f"sensitive path ({reason})", entry)
+            return 0
+    bytes_hash, text, encoding = _load_text(conn, data)
+    if config.sensitive_enabled and not sensitive.is_allowed(
+        entry.rel_path, config.sensitive_allow
+    ):
+        hit = sensitive.text_reason(text)
+        if hit:
+            _seal_document(conn, doc_id, f"sensitive content ({hit[0]})", entry)
+            return 0
+    # Only now, after the policy has seen the text, may it be stored.
+    conn.execute(
+        "INSERT OR IGNORE INTO contents(bytes_hash, text, encoding) VALUES(?, ?, ?)",
+        (bytes_hash, text, encoding),
+    )
     text_hash = _digest(text.encode("utf-8"))
     row = conn.execute(
         "SELECT bytes_hash, text_hash, state FROM docs WHERE id = ?", (doc_id,)
@@ -294,6 +360,39 @@ def _resurrect_doc(conn: sqlite3.Connection, doc_id: int) -> None:
     )
 
 
+# Bump when the credential policy changes shape: the stored version decides
+# whether an existing catalog is re-checked against the new rules.
+SENSITIVE_POLICY_VERSION = "1"
+
+
+def rescan_sensitive(conn: sqlite3.Connection, config: Config) -> dict[str, int]:
+    """Apply the credential policy to documents indexed before it existed.
+
+    The sweep's unchanged shortcut trusts ``(size, mtime, inode)``, so a file
+    that was indexed before the policy shipped would never be looked at again.
+    This walks the catalog once per policy version instead of re-reading every
+    file: names come from ``docs``, text from ``contents``.
+    """
+    sealed_paths = 0
+    sealed_content = 0
+    if not config.sensitive_enabled:
+        return {"sealed_paths": 0, "sealed_content": 0}
+    for row in conn.execute("SELECT id, rel_path FROM docs WHERE state = 'indexed'"):
+        reason = sensitive.path_reason(row["rel_path"], config.sensitive_allow)
+        if reason:
+            _seal_document(conn, int(row["id"]), f"sensitive path ({reason})")
+            sealed_paths += 1
+    by_hash = sensitive.secret_document_hashes(conn)
+    for bytes_hash, label in by_hash.items():
+        for row in conn.execute(
+            "SELECT id FROM docs WHERE bytes_hash = ? AND state = 'indexed'", (bytes_hash,)
+        ):
+            _seal_document(conn, int(row["id"]), f"sensitive content ({label})")
+            sealed_content += 1
+    conn.commit()
+    return {"sealed_paths": sealed_paths, "sealed_content": sealed_content}
+
+
 def scan(
     conn: sqlite3.Connection,
     config: Config,
@@ -304,6 +403,13 @@ def scan(
     """Bring the catalog in line with the roots, processing changed documents."""
     stats = Stats()
     commit_every = 200
+
+    if not dry_run:
+        version = SENSITIVE_POLICY_VERSION if config.sensitive_enabled else "off"
+        if get_meta(conn, "sensitive_policy_version") != version:
+            rescan_sensitive(conn, config)
+            set_meta(conn, "sensitive_policy_version", version)
+            conn.commit()
 
     for root in config.roots:
         if not root.path.is_dir():
@@ -388,6 +494,12 @@ def scan(
                 doc_id = int(row["id"])
                 stats.changed += 1
 
+            if config.sensitive_enabled:
+                reason = sensitive.path_reason(entry.rel_path, config.sensitive_allow)
+                if reason:
+                    _seal_document(conn, doc_id, f"sensitive path ({reason})", entry)
+                    stats.sealed += 1
+                    continue
             if entry.size > config.max_file_bytes:
                 conn.execute(
                     "UPDATE docs SET state='sealed', last_error=? WHERE id=?",
@@ -425,6 +537,8 @@ def scan(
                 stats.deleted += 1
                 continue
             _drop_chunks(conn, int(row["id"]))
+            if row["bytes_hash"]:
+                _drop_contents_if_unused(conn, row["bytes_hash"], int(row["id"]))
             conn.execute(
                 "UPDATE docs SET state='deleted', deleted_at=? WHERE id=?",
                 (_now(), row["id"]),
@@ -434,6 +548,15 @@ def scan(
         conn.commit()
 
     if not dry_run:
+        # Sealing, deletion and the new name policy all drop a document's text,
+        # but an older catalog can still hold rows nothing references — text
+        # that is invisible to the API yet present in the file and every backup
+        # of it. One sweep is the cheapest place to collect that garbage.
+        conn.execute(
+            "DELETE FROM contents WHERE NOT EXISTS ("
+            "SELECT 1 FROM docs d WHERE d.bytes_hash = contents.bytes_hash "
+            "AND d.state != 'deleted')"
+        )
         set_meta(conn, "last_sweep_at", _now())
         conn.commit()
     return stats
@@ -482,6 +605,10 @@ def reindex_path(conn: sqlite3.Connection, config: Config, path: str) -> dict[st
         raise LookupError(f"not a file: {resolved}")
     if not _wanted(rel_path, resolved.name, root, config.prose_ext):
         raise LookupError(f"not an indexed file type: {rel_path}")
+    if config.sensitive_enabled:
+        reason = sensitive.path_reason(rel_path, config.sensitive_allow)
+        if reason:
+            raise LookupError(f"sensitive path, not indexed: {rel_path} ({reason})")
     stat = resolved.stat()
     if stat.st_size > config.max_file_bytes:
         raise LookupError(f"larger than the index limit: {rel_path}")
@@ -514,6 +641,10 @@ def reindex_path(conn: sqlite3.Connection, config: Config, path: str) -> dict[st
         )
         conn.commit()
         raise LookupError(f"cannot index {rel_path}: {exc}") from exc
+    state = conn.execute("SELECT state FROM docs WHERE id = ?", (doc_id,)).fetchone()[0]
+    if state != "indexed":
+        conn.commit()
+        raise LookupError(f"not indexed: {rel_path} ({state})")
     conn.commit()
     return {
         "root": root.name,

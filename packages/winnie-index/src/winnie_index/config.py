@@ -31,16 +31,18 @@ DEFAULTS: dict[str, Any] = {
     },
     "retrieval": {"limit": 8, "bm25_k": 50, "max_per_doc": 2},
     "serve": {"http": "127.0.0.1:8790", "mcp": "http", "token_env": "WINNIE_INDEX_TOKEN"},
+    "sensitive": {"enabled": True, "allow": []},
     "skill": {"enabled": True, "target": str(DEFAULT_SKILL_TARGET)},
 }
 
 _ALLOWED: dict[str, set[str]] = {
-    "": {"data_dir", "roots", "formats", "scan", "index", "retrieval", "serve", "skill"},
+    "": {"data_dir", "roots", "formats", "scan", "index", "retrieval", "serve", "sensitive", "skill"},
     "formats": {"prose"},
     "scan": {"interval_seconds", "watch", "debounce_ms"},
     "index": {"max_file_mb", "max_chunks_per_doc", "chunk_tokens", "overlap_tokens"},
     "retrieval": {"limit", "bm25_k", "max_per_doc"},
     "serve": {"http", "mcp", "token_env"},
+    "sensitive": {"enabled", "allow"},
     "skill": {"enabled", "target"},
 }
 _ROOT_ALLOWED = {"name", "path", "include", "exclude", "watch", "tier"}
@@ -78,6 +80,8 @@ class Config:
     http_port: int
     mcp: str
     token_env: str
+    sensitive_enabled: bool
+    sensitive_allow: tuple[str, ...]
     skill_enabled: bool
     skill_target: Path
     source: Path | None = None
@@ -172,7 +176,7 @@ def load_config(
 def validate_layer(layer: dict[str, Any]) -> None:
     """Reject unknown keys at every level of a raw config mapping."""
     _reject_unknown("", layer)
-    for section in ("formats", "scan", "index", "retrieval", "serve", "skill"):
+    for section in ("formats", "scan", "index", "retrieval", "serve", "sensitive", "skill"):
         if section in layer:
             _reject_unknown(section, layer[section])
     for index, item in enumerate(layer.get("roots") or []):
@@ -227,6 +231,12 @@ def _from_merged(merged: dict[str, Any], *, source: Path | None) -> Config:
     prose_ext = frozenset(str(value).lower().lstrip(".") for value in prose)
 
     host, port = _parse_http(str(merged["serve"]["http"]))
+    sensitive = merged["sensitive"]
+    allow = sensitive.get("allow") or []
+    if not isinstance(allow, list):
+        raise ConfigError("sensitive.allow must be a list of root-relative globs")
+    if not isinstance(sensitive.get("enabled", True), bool):
+        raise ConfigError("sensitive.enabled must be a boolean")
     scan = merged["scan"]
     index = merged["index"]
     retrieval = merged["retrieval"]
@@ -259,6 +269,8 @@ def _from_merged(merged: dict[str, Any], *, source: Path | None) -> Config:
         http_port=port,
         mcp=str(merged["serve"]["mcp"]),
         token_env=str(merged["serve"]["token_env"]),
+        sensitive_enabled=bool(sensitive.get("enabled", True)),
+        sensitive_allow=tuple(str(value) for value in allow),
         skill_enabled=bool(skill["enabled"]),
         skill_target=Path(str(skill["target"])).expanduser(),
         source=source,
@@ -315,6 +327,10 @@ serve:
   http: 127.0.0.1:8790   # /search /doc /status /healthz and /mcp
   mcp: http              # http | stdio
   token_env: WINNIE_INDEX_TOKEN  # optional bearer token, empty means loopback trust
+
+sensitive:
+  enabled: true          # seal documents whose path or text looks like a credential
+  allow: []              # root-relative globs exempt from the policy (chat exports, security notes)
 
 skill:
   enabled: true

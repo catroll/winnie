@@ -18,6 +18,8 @@ WorkingDirectory=@ROOT@/packages/winnie-index
 # independent of how the venv was provisioned.
 Environment=PYTHONPATH=@ROOT@/packages/winnie-index/src
 Environment=PYTHONUNBUFFERED=1
+# The catalog holds document text; created files must not be group-readable.
+UMask=0077
 ExecStart=@ROOT@/apps/api/.venv/bin/python -m winnie_index.cli --config @INDEX_CONFIG@ serve --host 127.0.0.1 --port 8790
 Restart=always
 RestartSec=2

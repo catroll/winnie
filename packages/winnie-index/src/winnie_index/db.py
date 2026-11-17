@@ -7,6 +7,7 @@ never see a chunk whose document was already removed.
 
 from __future__ import annotations
 
+import os
 import sqlite3
 from pathlib import Path
 
@@ -79,10 +80,28 @@ class SchemaError(RuntimeError):
     """The catalog was created by a newer or incompatible version."""
 
 
+def _restrict(path: Path) -> None:
+    """Keep the catalog private: design says file 0600, directory 0700.
+
+    SQLite creates the file with ``0666 & ~umask`` and keeps an existing mode,
+    so the policy has to be applied here rather than assumed. The catalog holds
+    document text — including anything indexed before the credential policy
+    existed — and the -wal/-shm sidecars inherit the file's mode.
+    """
+    try:
+        os.chmod(path, 0o600)
+        os.chmod(path.parent, 0o700)
+    except OSError:
+        # A read-only or foreign-owned data dir is the caller's problem to
+        # report; opening the catalog must not fail because chmod did.
+        pass
+
+
 def connect(path: Path) -> sqlite3.Connection:
     """Open (and if needed create) the catalog."""
     path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(path, timeout=30.0)
+    _restrict(path)
     conn.row_factory = sqlite3.Row
     conn.execute("PRAGMA journal_mode=WAL")
     conn.execute("PRAGMA synchronous=NORMAL")

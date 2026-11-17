@@ -13,8 +13,9 @@ import time
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from winnie_index import sensitive
 from winnie_index.config import Config
-from winnie_index.scan import FileEntry, _index_document
+from winnie_index.scan import FileEntry, _index_document, _seal_document
 from winnie_index.tokenize import fts_query, fts_query_loose, raw_terms
 
 _SINCE = re.compile(r"^(\d+)([dhw])$")
@@ -326,7 +327,8 @@ def resolve_document(
         best = None
         for row in conn.execute(
             "SELECT docs.id AS id, docs.root_id AS root_id, docs.rel_path AS rel_path, "
-            "roots.path AS path FROM docs JOIN roots ON roots.id = docs.root_id"
+            "roots.path AS path FROM docs JOIN roots ON roots.id = docs.root_id "
+            "WHERE docs.state = 'indexed'"
         ):
             root_path = Path(row["path"])
             try:
@@ -348,7 +350,7 @@ def resolve_document(
             if row:
                 return int(row[0]), row[1], int(row[2])
     row = conn.execute(
-        "SELECT id, rel_path, root_id FROM docs WHERE rel_path = ? AND state != 'deleted'",
+        "SELECT id, rel_path, root_id FROM docs WHERE rel_path = ? AND state = 'indexed'",
         (path.lstrip("./"),),
     ).fetchone()
     if row is None:
@@ -367,6 +369,10 @@ def get_document(
 ) -> dict[str, object]:
     """Return document text, revalidated against the file before it is emitted."""
     doc_id, rel_path, root_id = resolve_document(conn, roots, path)
+    if config.sensitive_enabled:
+        reason = sensitive.path_reason(rel_path, config.sensitive_allow)
+        if reason:
+            raise LookupError(f"sensitive path: {rel_path} ({reason})")
     root = conn.execute("SELECT name, path FROM roots WHERE id = ?", (root_id,)).fetchone()
     assert root is not None
     absolute = Path(root["path"]) / rel_path
@@ -398,13 +404,25 @@ def get_document(
     except OSError as exc:
         raise LookupError(f"cannot read {absolute}: {exc}") from exc
 
-    doc = conn.execute("SELECT bytes_hash FROM docs WHERE id = ?", (doc_id,)).fetchone()
+    doc = conn.execute(
+        "SELECT state, bytes_hash FROM docs WHERE id = ?", (doc_id,)
+    ).fetchone()
+    if doc["state"] != "indexed":
+        raise LookupError(f"document is {doc['state']}: {rel_path}")
     text = ""
     if doc["bytes_hash"]:
         content = conn.execute(
             "SELECT text FROM contents WHERE bytes_hash = ?", (doc["bytes_hash"],)
         ).fetchone()
         text = content["text"] if content else ""
+    if config.sensitive_enabled and not sensitive.is_allowed(
+        rel_path, config.sensitive_allow
+    ):
+        hit = sensitive.text_reason(text)
+        if hit:
+            _seal_document(conn, doc_id, f"sensitive content ({hit[0]})")
+            conn.commit()
+            raise LookupError(f"document matches the sensitive policy: {rel_path}")
     total_lines = text.count("\n") + (1 if text else 0)
     start = max(1, from_line)
     slice_lines = text.split("\n")

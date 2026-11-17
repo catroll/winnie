@@ -3,18 +3,9 @@ from __future__ import annotations
 from pathlib import Path
 
 import pytest
-from winnie_index import db
 from winnie_index.config import Config
 from winnie_index.scan import scan
 from winnie_index.search import get_document, search, search_debug, status
-
-
-@pytest.fixture()
-def conn(config: Config):
-    connection = db.connect(config.db_path)
-    db.ensure_schema(connection)
-    yield connection
-    connection.close()
 
 
 def test_scan_indexes_text_and_seals_binary(conn, config: Config):

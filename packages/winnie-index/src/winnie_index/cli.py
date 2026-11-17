@@ -4,15 +4,16 @@ from __future__ import annotations
 
 import argparse
 import errno
+import fnmatch
 import json
 import logging
 import sys
 from pathlib import Path
 from typing import Any
 
-from winnie_index import db, httpapi, skill
+from winnie_index import db, httpapi, sensitive, skill
 from winnie_index.config import Config, ConfigError, config_template, load_config
-from winnie_index.scan import scan
+from winnie_index.scan import _drop_chunks, _drop_contents_if_unused, scan
 from winnie_index.search import get_document, search, status
 
 
@@ -117,6 +118,51 @@ def cmd_get(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_purge(args: argparse.Namespace) -> int:
+    """Remove documents matching a glob from the catalog, text included.
+
+    Exclusion globs stop future sweeps but do not touch rows that were indexed
+    before the exclusion was added; this is the one-shot cleanup for those.
+    """
+    config = _config_from(args)
+    conn = _open(config)
+    try:
+        matched = [
+            row
+            for row in conn.execute(
+                "SELECT d.id, d.rel_path, d.bytes_hash, r.name AS root "
+                "FROM docs d JOIN roots r ON r.id = d.root_id ORDER BY d.rel_path"
+            )
+            if (not args.root or row["root"] == args.root)
+            and fnmatch.fnmatch(row["rel_path"], args.match)
+        ]
+        if args.dry_run:
+            print(
+                json.dumps(
+                    {"dry_run": True, "count": len(matched), "paths": [r["rel_path"] for r in matched]},
+                    ensure_ascii=False,
+                    indent=2,
+                )
+            )
+            return 0
+        for row in matched:
+            _drop_chunks(conn, int(row["id"]))
+            if row["bytes_hash"]:
+                _drop_contents_if_unused(conn, row["bytes_hash"], int(row["id"]))
+            conn.execute("DELETE FROM docs WHERE id = ?", (row["id"],))
+        conn.commit()
+    finally:
+        conn.close()
+    print(
+        json.dumps(
+            {"purged": len(matched), "paths": [r["rel_path"] for r in matched]},
+            ensure_ascii=False,
+            indent=2,
+        )
+    )
+    return 0
+
+
 def cmd_status(args: argparse.Namespace) -> int:
     config = _config_from(args)
     conn = _open(config)
@@ -214,6 +260,28 @@ def cmd_doctor(args: argparse.Namespace) -> int:
     ok, path = skill.check(config)
     if not ok:
         problems.append(f"skill missing or drifted: {path}")
+    conn = _open(config)
+    try:
+        leftovers: list[str] = []
+        if config.sensitive_enabled:
+            for bytes_hash, label in sensitive.secret_document_hashes(conn).items():
+                for row in conn.execute(
+                    "SELECT rel_path FROM docs WHERE bytes_hash = ? AND state = 'indexed'",
+                    (bytes_hash,),
+                ):
+                    leftovers.append(f"{row['rel_path']} ({label})")
+        sealed = conn.execute(
+            "SELECT COUNT(*) FROM docs WHERE state = 'sealed' AND last_error LIKE 'sensitive%'"
+        ).fetchone()[0]
+    finally:
+        conn.close()
+    if leftovers:
+        problems.append(
+            f"{len(leftovers)} indexed document(s) match the credential policy; run `winnie-index scan`: "
+            + ", ".join(leftovers[:3])
+        )
+    if sealed and not problems:
+        print(f"note: {sealed} document(s) sealed by the credential policy")
     if problems:
         for problem in problems:
             print(f"FAIL {problem}")
@@ -252,6 +320,12 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--lines", type=int)
     p.add_argument("--json", action="store_true")
     p.set_defaults(func=cmd_get)
+
+    p = sub.add_parser("purge", help="delete documents whose path matches a glob")
+    p.add_argument("--match", required=True, help="glob on the root-relative path, e.g. 'Sync/*'")
+    p.add_argument("--root", help="restrict to one root name")
+    p.add_argument("--dry-run", action="store_true")
+    p.set_defaults(func=cmd_purge)
 
     p = sub.add_parser("status", help="show coverage and failures")
     p.add_argument("--json", action="store_true")

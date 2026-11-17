@@ -2848,3 +2848,38 @@ the real ledger file. Against the live `data/ai.yaml` (copied, not edited) the
 three news features resolve to `deepseek/deepseek-flash` with `thinking=False`
 while `assistant.chat` stays `None`; the running dev server reloaded the change
 (worker started 08:49:07, after the edits).
+
+## Credential-shaped documents are sealed before their text is stored (2026-11-17)
+
+The index stored every `.txt`/`.md` under its roots verbatim, and one root was a
+2022 home-directory sync. That put a GitHub PAT and several DKIM private keys in
+`contents`, where `/search` returned them in snippets and `/doc` (no token
+configured) returned them to any local process.
+
+A token and a sensitive-root concept were considered and rejected as the primary
+control. A token does not help against the consumer that already has it — the
+same MCP client that reads the file also carries the credential — and enabling
+one would have broken the Skill's HTTP fallback until every consumer config
+learned the secret. What actually removes the exposure is not having the text in
+the catalog.
+
+So the policy is fail-closed and mechanical: a path or text that matches a known
+credential shape is sealed before the bytes are read (name) or before the
+decoded text is written (`contents`); chunks and stored text are deleted, and
+`get_document` refuses anything not `indexed`. `sensitive.allow` is the explicit
+exception for documents that quote a key. History is handled by a policy version
+in `meta`, so a file indexed before the policy is re-checked once even when its
+`(size, mtime, inode)` is unchanged; `purge --match` removes rows an exclusion no
+longer covers, and `doctor` fails if an indexed document still matches.
+
+The trade-off is false positives: a chat transcript that discusses a key is
+sealed too, and the allow list is per path. That is visible in `doctor` and
+reversible by removing a row, which is the right direction for a local corpus.
+Cost is bounded: the content check is a regex over text that was already decoded
+for chunking, the historical re-check runs once per policy version over
+`contents`, and no vendor is called.
+
+Verified with `make index-test` (100 passed) and against the live catalog: a
+sweep sealed 11 documents, `purge 'Sync/*'` removed the 63 rows under the old
+sync root, the stored-text scan found 0 real tokens, `/doc` answers 404 and
+`/search` 0 hits for the removed path, and catalog/dir modes are 600/700.

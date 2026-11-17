@@ -4,6 +4,7 @@ import textwrap
 from pathlib import Path
 
 import pytest
+from winnie_index import db
 from winnie_index.config import Config, load_config
 
 
@@ -61,3 +62,11 @@ def config_path(tmp_path: Path, tree: Path) -> Path:
 @pytest.fixture()
 def config(config_path: Path) -> Config:
     return load_config(config_path, environ={})
+
+
+@pytest.fixture()
+def conn(config: Config):
+    connection = db.connect(config.db_path)
+    db.ensure_schema(connection)
+    yield connection
+    connection.close()
