@@ -152,7 +152,7 @@ def test_admin_status_reports_coverage_and_endpoints(server: str):
 
 def test_admin_config_is_editable_subset(server: str):
     payload = _get(server + "/admin/config")
-    assert set(payload["config"]) <= {"roots", "formats", "scan", "index", "retrieval", "skill"}
+    assert set(payload["config"]) <= {"roots", "formats", "scan", "index", "retrieval", "sensitive", "skill"}
     assert payload["config"]["roots"]
 
 

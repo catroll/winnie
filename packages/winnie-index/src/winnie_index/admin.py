@@ -28,7 +28,7 @@ from winnie_index.config import (
 )
 from winnie_index.scan import _drop_chunks, scan
 
-EDITABLE = ("roots", "formats", "scan", "index", "retrieval", "skill")
+EDITABLE = ("roots", "formats", "scan", "index", "retrieval", "sensitive", "skill")
 
 HEADER = """\
 # Winnie local index configuration.

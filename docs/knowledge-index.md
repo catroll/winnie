@@ -148,7 +148,9 @@ see chunks the catalog has already deleted.
 One YAML file; the values below are the built-in defaults, not required keys.
 Precedence is `defaults < YAML < WINNIE_INDEX_* environment < flags`, unknown
 keys are rejected at startup, and a missing file at the default path is fine
-while a missing file passed with `--config` is an error.
+while a missing file passed with `--config` is an error. A hand edit takes
+effect on the next restart (`systemctl --user restart winnie-index`); only the
+console's save path reloads the running daemon in place.
 
 ```yaml
 # ~/.config/winnie-index/config.yaml
@@ -488,10 +490,10 @@ Rules that make writing safe:
 - **The file stays the source of truth.** The daemon validates the merged YAML,
   writes it atomically (`0600`, temp file + rename), then reloads the same way a
   restart would. A rejected save touches neither the file nor the running config.
-- **Only editable keys.** Roots, formats, scan, index, retrieval and skill can be
-  changed; `data_dir` and `serve.http` cannot, because moving the catalog or the
-  listen address from a web form is a foot-gun. A payload that changes either is
-  rejected before the write.
+- **Only editable keys.** Roots, formats, scan, index, retrieval, `sensitive`
+  and skill can be changed; `data_dir` and `serve.http` cannot, because moving
+  the catalog or the listen address from a web form is a foot-gun. A payload
+  that changes either is rejected before the write.
 - **Removing a root retires its documents.** The rows and chunks go; the files on
   disk are untouched, so re-adding the root rebuilds them.
 - **Bounds are enforced server-side,** not just in the form: sweep interval
