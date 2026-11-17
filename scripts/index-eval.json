@@ -1,0 +1,22 @@
+[
+  {"query": "向量数据库 是必须的吗", "expect": "202611171547-yuanbao-RAG与向量数据库关系解析", "note": "chat export this plan summarises"},
+  {"query": "墓碑 删除 对账", "expect": "20261117-rag-local-kb-plan", "note": "the plan itself"},
+  {"query": "DeepSeek 用量 费用", "expect": "20261116-deepseek-usage", "note": "usage reconciliation"},
+  {"query": "auth.d3v.cn 登录页 慢", "expect": "20261116-auth-d3v-cn-slow-recheck", "note": "vhost/redirect incident"},
+  {"query": "gpt-5.5 503", "expect": "20261116-hub-gpt-5-5-503", "note": "upstream 503 attribution"},
+  {"query": "gopay 支付宝", "expect": "20261117-tinyapi-gopay-payments", "note": "payment integration"},
+  {"query": "keyops 卖家 PAT", "expect": "20261117-newapi-keyops-design", "note": "design note"},
+  {"query": "Token 站 80", "expect": "20261117-token-shanedit-com-http-80", "note": "cloud firewall blocking port 80"},
+  {"query": "家庭 学习成绩", "expect": "家庭如何影响孩子的学习成绩", "note": "personal corpus, Documents/Mine"},
+  {"query": "知识库 需求 043", "expect": "projects/043-kb/requirements", "note": "product idea requirements"},
+  {"query": "nginx-errors", "expect": "skills/nginx-errors", "note": "project skill"},
+  {"query": "周程标签 纠偏", "expect": "202611-16-22", "note": "weekly file convention"},
+  {"query": "黄金 现货 收盘", "expect": "gold-price-trend", "note": "price series folder"},
+  {"query": "会议 转写", "expect": "projects/044-meeting", "note": "meeting idea"},
+  {"query": "AccessKey 泄露", "expect": "20261105-aliyun-accesskey-handling", "note": "credential handling note"},
+  {"query": "Gogs Gitea 二进制", "expect": "20261105-gogs-vs-gitea-binary-size", "note": "binary-size comparison"},
+  {"query": "projects2 对比", "expect": "20261111-projects2-compare", "note": "project comparison"},
+  {"query": "Letv 开机广告", "expect": "20261111-letv-x50pro-boot-ad", "note": "device note"},
+  {"query": "家庭网络 设备", "expect": "20261111-home-network-devices", "note": "home network inventory"},
+  {"query": "saltadmin SMTP 超时", "expect": "20261104-saltadmin-com-smtp-data-timeout", "note": "SMTP timeout incident"}
+]

@@ -37,6 +37,9 @@ class IndexHit:
     # phrasing matched nothing, so the snippet is related wording, not the
     # wording asked for.
     loose: bool = False
+    # False means the file changed after the sweep: the snippet may already be
+    # out of date, so read the cited range before quoting it.
+    fresh: bool = True
 
 
 class IndexClient:
@@ -103,6 +106,7 @@ class IndexClient:
                     mtime=str(item.get("mtime") or ""),
                     also_at=tuple(str(path) for path in item.get("also_at") or []),
                     loose=bool(item.get("loose")),
+                    fresh=bool(item.get("fresh", True)),
                 )
             )
         return hits

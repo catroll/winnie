@@ -102,3 +102,20 @@ def test_status_tool_reports_json(conn, config):
     response = _call(conn, config, "tools/call", {"name": "index_status", "arguments": {}})
     payload = json.loads(response["result"]["content"][0]["text"])
     assert payload["chunks"] > 0
+
+
+def test_get_document_defaults_to_a_window(conn, config: Config):
+    root = next(root for root in config.roots if root.name == "notes")
+    long_file = root.path / "long.md"
+    long_file.write_text("\n".join(f"line {i}" for i in range(1, 401)), encoding="utf-8")
+    scan(conn, config)
+
+    response = _call(
+        conn,
+        config,
+        "tools/call",
+        {"name": "get_document", "arguments": {"path": "long.md"}},
+    )
+    text = response["result"]["content"][0]["text"]
+    assert text.splitlines()[0].startswith("notes:long.md lines 1-200 of 400")
+    assert len(text.splitlines()) - 2 == 200

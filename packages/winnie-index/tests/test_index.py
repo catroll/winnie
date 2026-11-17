@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
@@ -313,3 +314,17 @@ def test_reindex_path_refuses_a_relative_path(conn, config: Config):
 
     with pytest.raises(ValueError, match="absolute"):
         reindex_path(conn, config, "notes/project.md")
+
+
+def test_search_reports_freshness_against_the_file(conn, config: Config):
+    scan(conn, config)
+    hit = search(conn, config, "部署")[0]
+    assert hit["fresh"] is True
+
+    root = next(root for root in config.roots if root.name == hit["root"])
+    target = root.path / "project.md"
+    stat = target.stat()
+    os.utime(target, ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+
+    again = search(conn, config, "部署")[0]
+    assert again["fresh"] is False

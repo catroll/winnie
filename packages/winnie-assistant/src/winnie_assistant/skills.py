@@ -92,14 +92,21 @@ DOCUMENTS = SkillManifest(
     title="Document index",
     description="Search and read the owner's documents through the local index.",
     instructions="""\
-Use search_documents when the user refers to themselves, to earlier
-conversations, or to anything they wrote or decided before — and before you say
-something was never recorded, because the memory notes above are a subset of what
-the index holds. Cite path:line. A zero-result search is not proof the fact is
-absent: retry with one or two keywords the owner would have used (a name, a
-place, a verb), then say you could not find it rather than that it does not
-exist. Use read_document when the snippet is not enough; the index revalidates
-the file before returning it, so the text is current.""",
+Start every task with one search_documents call. The owner's notes cover family
+and personal life, technical research and project history, not just work, so a
+request that looks unrelated may still have a note behind it. Search with the
+request's own nouns (a name, a product, a host, a date), not a sentence.
+
+Read the snippet first. Open a document with read_document only when the snippet
+is not enough, and then pass from_line/lines around the cited range; never read
+a whole long file, and do not paste a document into the reply when a quote will
+do.
+
+Cite path:line for every claim taken from a document, and quote the sentence
+instead of paraphrasing it. If two notes disagree, show both with their dates
+rather than picking one. A zero-result search is not proof the fact is absent:
+retry with one or two different keywords, then say you could not find it rather
+than that it does not exist.""",
     tools=("search_documents", "read_document"),
     permissions=("index:read",),
     scheduled_safe=True,

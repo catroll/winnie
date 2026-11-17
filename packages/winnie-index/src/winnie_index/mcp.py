@@ -102,9 +102,10 @@ def call_tool(conn: sqlite3.Connection, config: Config, name: str, arguments: di
         lines = []
         for index, hit in enumerate(rows, start=1):
             heading = f" — {hit['heading']}" if hit["heading"] else ""
+            stale = "" if hit.get("fresh", True) else " (changed since indexing)"
             lines.append(
                 f"{index}. {hit['root']}:{hit['path']}:{hit['start_line']}-{hit['end_line']}"
-                f"{heading} (modified {hit['mtime']})"
+                f"{heading} (modified {hit['mtime']}){stale}"
             )
             lines.append(f"   {hit['snippet']}")
         return _text("\n".join(lines))
@@ -115,12 +116,15 @@ def call_tool(conn: sqlite3.Connection, config: Config, name: str, arguments: di
             raise ToolError("path is required")
         from_line = int(arguments.get("from_line") or 1)
         lines = arguments.get("lines")
+        # A whole long file is the one unbounded read in the surface. The header
+        # always prints "lines X-Y of N", so a default window is visible rather
+        # than silent, and the caller can ask for the next range.
         document = get_document(
             conn,
             config,
             path,
             from_line=from_line,
-            lines=int(lines) if lines else None,
+            lines=int(lines) if lines else 200,
         )
         header = (
             f"{document['root']}:{document['path']} "

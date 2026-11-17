@@ -90,7 +90,8 @@ def _candidates(
     sql = [
         "SELECT c.id AS chunk_id, c.doc_id, c.heading, c.start_line, c.end_line, c.text,",
         "       c.tokens AS tokens, bm25(chunks_fts) AS bm25_score, d.rel_path,",
-        "       d.text_hash, d.mtime_ns, r.name AS root",
+        "       d.text_hash, d.mtime_ns, d.size, d.ino, r.name AS root,",
+        "       r.path AS root_path",
         "FROM chunks_fts",
         "JOIN chunks c ON c.id = chunks_fts.rowid",
         "JOIN docs d ON d.id = c.doc_id",
@@ -175,7 +176,12 @@ def search(
             ).isoformat(timespec="seconds"),
             "text_hash": text_hash,
             "loose": matched_loosely,
+            "fresh": True,
             "_doc_id": doc_id,
+            "_size": row["size"],
+            "_mtime_ns": row["mtime_ns"],
+            "_ino": row["ino"],
+            "_root_path": row["root_path"],
         }
         owners[text_hash] = hit
         results.append(hit)
@@ -184,8 +190,32 @@ def search(
 
     for hit in results:
         hit.setdefault("also_at", [])
-        hit.pop("_doc_id", None)
+        hit["fresh"] = _is_fresh(hit)
+        for key in ("_doc_id", "_size", "_mtime_ns", "_ino", "_root_path"):
+            hit.pop(key, None)
     return results
+
+
+def _is_fresh(hit: dict[str, object]) -> bool:
+    """Report whether the file still matches the indexed size, mtime and inode.
+
+    A hit is a claim about a file, so the caller deserves to know when the file
+    moved on since the sweep. Search stats each returned path (at most ``limit``
+    of them); ``get`` re-reads instead, because it returns the text itself.
+    """
+    root_path = str(hit.get("_root_path") or "")
+    rel_path = str(hit.get("path") or "")
+    if not root_path or not rel_path:
+        return True
+    try:
+        stat = (Path(root_path) / rel_path).stat()
+    except OSError:
+        return False
+    return (
+        stat.st_size == hit.get("_size")
+        and stat.st_mtime_ns == hit.get("_mtime_ns")
+        and stat.st_ino == hit.get("_ino")
+    )
 
 
 def _debug_hint(

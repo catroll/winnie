@@ -59,7 +59,7 @@ ANDROID_USER_HOME ?= $(ROOT)/.android-user
 JAVA_HOME ?= $(shell readlink -f "$$(command -v java)" 2>/dev/null | sed 's:/bin/java$$::')
 
 .DEFAULT_GOAL := help
-.PHONY: help audio-check api android android-kws admin admin-build start stop restart status watchdog watchdog-once news-fetch index-init index-dry index-build index-serve index-status index-search index-skill index-test schedule schedule-test schedule-skill senses senses-test senses-service senses-service-check stack-service stack-service-check stack-service-status
+.PHONY: help audio-check api android android-kws admin admin-build start stop restart status watchdog watchdog-once news-fetch index-init index-dry index-build index-serve index-status index-search index-skill index-test index-eval schedule schedule-test schedule-skill senses senses-test senses-service senses-service-check stack-service stack-service-check stack-service-status
 
 help: ## Show this help
 	@printf 'Winnie developer commands\n\n'
@@ -219,6 +219,9 @@ index-skill: ## Install the Agent Skill into ~/.agents/skills/local-knowledge
 
 index-test: ## Run the index test suite
 	@PYTHONPATH='$(INDEX_DIR)/src' '$(INDEX_PYTHON)' -m pytest '$(INDEX_DIR)/tests' -q
+
+index-eval: ## Measure retrieval recall: make index-eval INDEX_EVAL_ARGS="--min 0.75"
+	@'$(INDEX_PYTHON)' scripts/index-eval.py $(INDEX_EVAL_ARGS)
 
 # The schedule tool is standard-library only, so it runs on the system python
 # and never needs a virtualenv.

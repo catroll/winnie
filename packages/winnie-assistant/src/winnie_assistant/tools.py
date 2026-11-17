@@ -900,9 +900,10 @@ class ToolBox(PhoneToolMixin, MailToolMixin):
             )
         for index, hit in enumerate(hits, start=1):
             heading = f" — {hit.heading}" if hit.heading else ""
+            stale = "" if hit.fresh else " (changed since indexing; read it before quoting)"
             lines.append(
                 f"{index}. {hit.path}:{hit.start_line}-{hit.end_line}{heading}"
-                f" (modified {hit.mtime})"
+                f" (modified {hit.mtime}){stale}"
             )
             lines.append(f"   {hit.snippet}")
             if hit.also_at:
@@ -923,7 +924,10 @@ class ToolBox(PhoneToolMixin, MailToolMixin):
             document = await self.index.read(
                 path,
                 from_line=from_line,
-                lines=_as_int(lines, default=0, minimum=1, maximum=200) if lines else None,
+                # Always a window: an omitted ``lines`` used to read to the end
+                # of the file, which is the one way a single tool call could
+                # flood the context. The header says when the window is partial.
+                lines=_as_int(lines, default=200, minimum=1, maximum=200),
             )
         except IndexUnavailable as exc:
             raise ToolError(str(exc)) from exc
@@ -932,7 +936,10 @@ class ToolBox(PhoneToolMixin, MailToolMixin):
             return f"{path}: no readable text"
         start = int(document.get("from_line") or from_line)
         total = int(document.get("total_lines") or 0)
-        header = f"{path} lines {start}-{start + text.count(chr(10))} of {total}"
+        end = start + text.count(chr(10))
+        header = f"{path} lines {start}-{end} of {total}"
+        if end < total:
+            header += " (partial: pass from_line to continue, do not assume the rest)"
         if document.get("fresh") is False:
             header += " (reindexed just now)"
         return f"{header}\n\n{text}"
