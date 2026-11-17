@@ -10,7 +10,7 @@ the admin/operator route inventory are in [admin-api.md](./admin-api.md).
 | Service | Default bind | Role | Needed for |
 |---|---|---|---|
 | **API** | `[::]:8000` (dual-stack) | Model gateway, accounts, meetings, assistant, index proxy, admin API | Always |
-| **Document index** | `0.0.0.0:8790` (dual-stack) | `winnie-index` HTTP API and MCP: search, read, status, admin endpoints | Knowledge recall, console Knowledge page |
+| **Document index** | `127.0.0.1:8790` | `winnie-index` HTTP API and MCP: search, read, status, admin endpoints | Knowledge recall, console Knowledge page |
 | **Admin console** | `0.0.0.0:5173` (dual-stack) | Vite dev server for the AdminLTE console; proxies API prefixes to the API | Browser management UI |
 | **Room camera** | `127.0.0.1:8077` | `winnie-roomd`: the only process that opens `/dev/video0` — capture, retention, detection and MP4 replay; the API proxies it under `/api/v1/senses` | Console Camera page, Android Camera tab |
 | **arq worker** | no listening port | Background meeting jobs and retention cleanup | Only when `jobs.backend: arq` |
@@ -49,12 +49,13 @@ Notes:
   browsing mail needs the database and answers `503` without it. One sweep logs
   in once and visits every folder: 126 refused rapid per-folder logins at the
   TCP level (see [mail.md](./mail.md#sync-one-login-for-the-whole-mailbox)).
-- The index daemon now binds all interfaces so the console and MCP clients on
-  the LAN can reach it. It has **no bearer token** (`serve.token_env` unset), so
-  every host on that network can read the corpus; the browser's `/admin/*`
-  routes are open to them too. Enable the token before trusting a shared
-  network, or keep the port off the LAN with a firewall. The Vite console is a
-  development server, not a hardened public service.
+- Index and room camera stay on loopback: the index has no bearer token
+  (`serve.token_env` unset) and the camera owns a device, so neither is exposed.
+  The API and the console are reachable on all interfaces (one dual-stack socket
+  each). The console is a Vite development server; Vite's DNS-rebinding check
+  rejects unknown `Host` headers, so a hostname used to reach it must be listed
+  in `apps/admin/vite.config.ts` (`VITE_ALLOWED_HOSTS` overrides the default).
+  It is not a hardened public service.
 - **API, index and admin have two supervisors.** `scripts/services.sh` detaches
   them as PIDs (`make start`); the tracked systemd user units run them with
   restart-on-failure and autostart at login (`make stack-service`). Only one may
@@ -119,7 +120,7 @@ bash scripts/stack-service.sh start|stop|status [api|index|admin]
 | Unit | Service | Port | Installed copy |
 |---|---|---|---|
 | `winnie-api.service` | API | `[::]:8000` (dual-stack) | `~/.config/systemd/user/winnie-api.service` |
-| `winnie-index.service` | document index | `0.0.0.0:8790` (dual-stack) | `~/.config/systemd/user/winnie-index.service` |
+| `winnie-index.service` | document index | `127.0.0.1:8790` | `~/.config/systemd/user/winnie-index.service` |
 | `winnie-admin.service` | console (Vite) | `0.0.0.0:5173` (dual-stack) | `~/.config/systemd/user/winnie-admin.service` |
 
 The templates are `deploy/systemd/winnie-{api,index,admin}.service.in`. Edit the
@@ -312,7 +313,7 @@ A single host with TLS typically runs:
 ```text
 :443 reverse proxy (TLS, static admin, /api and /v1 to the API)
   -> 127.0.0.1:8000 API
-  -> 0.0.0.0:8790 index (all interfaces; loopback behind the proxy in this shape)
+  -> 127.0.0.1:8790 index (loopback only)
   -> arq worker (no port) -> 127.0.0.1:6379 Redis
   -> 127.0.0.1:5432 PostgreSQL
 ```

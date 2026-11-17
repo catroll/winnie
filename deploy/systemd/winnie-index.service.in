@@ -20,9 +20,8 @@ Environment=PYTHONPATH=@ROOT@/packages/winnie-index/src
 Environment=PYTHONUNBUFFERED=1
 # The catalog holds document text; created files must not be group-readable.
 UMask=0077
-# 0.0.0.0 is a dual-stack wildcard here: one [::] socket with IPV6_V6ONLY=0
-# answers both IPv4 and IPv6 clients (see httpapi._WildcardServer).
-ExecStart=@ROOT@/apps/api/.venv/bin/python -m winnie_index.cli --config @INDEX_CONFIG@ serve --host 0.0.0.0 --port 8790
+# Loopback only: index/mcp has no bearer token, so it stays off the network.
+ExecStart=@ROOT@/apps/api/.venv/bin/python -m winnie_index.cli --config @INDEX_CONFIG@ serve --host 127.0.0.1 --port 8790
 Restart=always
 RestartSec=2
 TimeoutStopSec=20

@@ -177,8 +177,9 @@ make help       # targets and overridable variables
 ```
 
 The full local stack is three services: the API on `[::]:8000`, the document
-index on `0.0.0.0:8790`, and the admin console on `0.0.0.0:5173` (each is one
-dual-stack socket, so LAN IPv4 and IPv6 clients reach the same port). Ports,
+index on `127.0.0.1:8790` (loopback, no token), and the admin console on
+`0.0.0.0:5173` (the API and console each listen on one dual-stack socket, so
+LAN IPv4 and IPv6 clients reach the same port). Ports,
 logs, optional worker/Redis/PostgreSQL and production shape are documented in
 [docs/operations.md](./docs/operations.md).
 

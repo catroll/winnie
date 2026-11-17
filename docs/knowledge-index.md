@@ -538,8 +538,8 @@ winnie-index init | scan | build [--dry-run] | embed | search | get
 - HTTP/MCP bind `127.0.0.1` by default. A wildcard bind (`0.0.0.0` or `::`)
   creates one dual-stack socket, so every host on the LAN can reach it; with
   `serve.token_env` unset that surface is unauthenticated, and the data policy
-  below is the only boundary. Set the token (and give it to the clients) before
-  exposing the port beyond the loopback.
+  below is the only boundary. The deployed configuration keeps the loopback
+  address for that reason; set the token before opting into a wildcard bind.
 - **Credentials are sealed before their text is stored.** A document whose path
   looks like a credential store (a dotfile naming token/secret/passwd/auth,
   `.env*`, `*.pem`, `*.key`, `id_rsa*`, `*/.ssh/*`, `*/.aws/*`, `*.kdbx`,

@@ -10,6 +10,18 @@ export default defineConfig(({ mode }) => {
     process.env.VITE_API_PROXY_TARGET ||
     env.VITE_API_PROXY_TARGET ||
     'http://127.0.0.1:8000';
+  // Vite rejects a request whose Host header it does not recognise (DNS
+  // rebinding protection); localhost and bare IPs are always allowed. List the
+  // hostnames this console is reached through. Override with
+  // VITE_ALLOWED_HOSTS=a.example,b.example (shell environment or .env).
+  const allowedHosts = (
+    process.env.VITE_ALLOWED_HOSTS ||
+    env.VITE_ALLOWED_HOSTS ||
+    'eqr.hosts.d3v.cn'
+  )
+    .split(',')
+    .map((name) => name.trim())
+    .filter(Boolean);
 
   return {
     plugins: [react()],
@@ -17,6 +29,7 @@ export default defineConfig(({ mode }) => {
       host: '127.0.0.1',
       port: 5173,
       strictPort: true,
+      allowedHosts,
       proxy: {
         '/api': { target: apiTarget, changeOrigin: true },
         '/healthz': { target: apiTarget, changeOrigin: true },
