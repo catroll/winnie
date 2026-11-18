@@ -119,3 +119,23 @@ def test_get_document_defaults_to_a_window(conn, config: Config):
     text = response["result"]["content"][0]["text"]
     assert text.splitlines()[0].startswith("notes:long.md lines 1-200 of 400")
     assert len(text.splitlines()) - 2 == 200
+
+
+def test_search_accepts_several_queries(conn, config: Config):
+    root = next(root for root in config.roots if root.name == "notes")
+    (root.path / "alpha.md").write_text("alpha only\n", encoding="utf-8")
+    (root.path / "beta.md").write_text("beta only\n", encoding="utf-8")
+    scan(conn, config)
+
+    response = _call(
+        conn,
+        config,
+        "tools/call",
+        {
+            "name": "search_documents",
+            "arguments": {"queries": ["alpha", "beta"], "limit": 10},
+        },
+    )
+    text = response["result"]["content"][0]["text"]
+    assert "alpha.md" in text
+    assert "beta.md" in text

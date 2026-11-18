@@ -173,3 +173,28 @@ async def test_read_and_status() -> None:
         await http.aclose()
     assert document["text"].startswith("# Preferences")
     assert status["documents"]["indexed"] == 1005
+
+
+async def test_search_many_merges_by_path_and_line() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        body = json.loads(request.content)
+        query = body["query"]
+        if query == "第一":
+            results = [
+                {"path": "a.md", "start_line": 1, "end_line": 2, "snippet": "甲", "score": -3.0},
+                {"path": "shared.md", "start_line": 5, "end_line": 6, "snippet": "同", "score": -2.0},
+            ]
+        else:
+            results = [
+                {"path": "shared.md", "start_line": 5, "end_line": 6, "snippet": "同", "score": -2.0},
+                {"path": "b.md", "start_line": 9, "end_line": 10, "snippet": "乙", "score": -1.0},
+            ]
+        return httpx.Response(200, json={"query": query, "results": results})
+
+    client, http = _client(handler)
+    try:
+        hits = await client.search_many(["第一", "第二"], limit=5)
+    finally:
+        await http.aclose()
+
+    assert [hit.path for hit in hits] == ["a.md", "shared.md", "b.md"]

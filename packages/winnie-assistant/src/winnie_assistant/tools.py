@@ -139,9 +139,18 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "type": "object",
                 "properties": {
                     "query": {"type": "string"},
+                    "queries": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "maxItems": 4,
+                        "description": (
+                            "Two or three paraphrases to try in one call; results "
+                            "are merged by path and line."
+                        ),
+                    },
                     "limit": {"type": "integer", "minimum": 1, "maximum": 20},
                 },
-                "required": ["query"],
+                "anyOf": [{"required": ["query"]}, {"required": ["queries"]}],
                 "additionalProperties": False,
             },
         },
@@ -872,12 +881,19 @@ class ToolBox(PhoneToolMixin, MailToolMixin):
             raise ToolError(
                 "the local index is disabled; set assistant.index.enabled to use it"
             )
+        queries = [
+            str(item).strip()
+            for item in (arguments.get("queries") or [])
+            if str(item).strip()
+        ][:4]
         query = str(arguments.get("query") or "").strip()
-        if not query:
+        if query:
+            queries.insert(0, query)
+        if not queries:
             raise ToolError("search_documents requires a non-empty query")
         limit = _as_int(arguments.get("limit"), default=8, minimum=1, maximum=20)
         try:
-            hits = await self.index.search(query, limit=limit)
+            hits = await self.index.search_many(queries, limit=limit)
         except IndexUnavailable as exc:
             raise ToolError(str(exc)) from exc
         if not hits:
@@ -886,11 +902,11 @@ class ToolBox(PhoneToolMixin, MailToolMixin):
             # reads it, because a bare "no match" becomes "there is no such
             # fact" in the reply.
             return (
-                "No local document matched that query. That is not evidence the "
-                "fact does not exist: the note may use different words. Try one "
-                "or two keywords the owner would have used (a name, a place, a "
-                "verb), and if nothing matches, say you could not find it rather "
-                "than that it was never recorded."
+                "No local document matched those queries. That is not evidence "
+                "the fact does not exist: the note may use different words. Try "
+                "one or two keywords the owner would have used (a name, a place, "
+                "a verb), and if nothing matches, say you could not find it "
+                "rather than that it was never recorded."
             )
         lines: list[str] = []
         if any(hit.loose for hit in hits):

@@ -32,6 +32,16 @@ TOOLS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {
                 "query": {"type": "string", "description": "Words or phrases to find."},
+                "queries": {
+                    "type": "array",
+                    "items": {"type": "string"},
+                    "maxItems": 4,
+                    "description": (
+                        "Two or three paraphrases to try in one call; results are "
+                        "merged by path and line. Use this instead of retrying one "
+                        "wording after another."
+                    ),
+                },
                 "roots": {
                     "type": "array",
                     "items": {"type": "string"},
@@ -43,7 +53,7 @@ TOOLS: list[dict[str, Any]] = [
                 },
                 "limit": {"type": "integer", "minimum": 1, "maximum": 50},
             },
-            "required": ["query"],
+            "anyOf": [{"required": ["query"]}, {"required": ["queries"]}],
             "additionalProperties": False,
         },
     },
@@ -86,20 +96,49 @@ def _text(payload: Any) -> dict[str, Any]:
 
 def call_tool(conn: sqlite3.Connection, config: Config, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     if name == "search_documents":
-        query = str(arguments.get("query") or "").strip()
-        if not query:
-            raise ToolError("query is required")
-        rows = search(
-            conn,
-            config,
-            query,
-            roots=list(arguments.get("roots") or []) or None,
-            since=arguments.get("since"),
-            limit=arguments.get("limit"),
-        )
+        queries = [
+            str(item).strip()
+            for item in (arguments.get("queries") or [])
+            if str(item).strip()
+        ][:4]
+        single = str(arguments.get("query") or "").strip()
+        if single:
+            queries.insert(0, single)
+        if not queries:
+            raise ToolError("query or queries is required")
+        limit = arguments.get("limit")
+        cap = max(1, min(int(limit or config.limit), 50))
+        merged: list[dict[str, Any]] = []
+        seen: set[tuple[str, int]] = set()
+        for item in queries:
+            for hit in search(
+                conn,
+                config,
+                item,
+                roots=list(arguments.get("roots") or []) or None,
+                since=arguments.get("since"),
+                limit=limit,
+                # The agent surface is where a miss becomes a user-facing claim,
+                # so it opts into the forgiving variant exactly like the
+                # assistant's client does.
+                loose=True,
+            ):
+                key = (str(hit["path"]), int(hit["start_line"]))
+                if key in seen:
+                    continue
+                seen.add(key)
+                merged.append(hit)
+        # First query first: BM25 scores from different queries are not
+        # comparable, so the merge keeps each query's own order.
+        rows = merged[:cap]
         if not rows:
-            return _text("No indexed document matched that query.")
+            return _text("No indexed document matched those queries.")
         lines = []
+        if any(hit.get("loose") for hit in rows):
+            lines.append(
+                "(no document repeated the exact wording; these are keyword "
+                "matches, so a snippet may be about something else)"
+            )
         for index, hit in enumerate(rows, start=1):
             heading = f" — {hit['heading']}" if hit["heading"] else ""
             stale = "" if hit.get("fresh", True) else " (changed since indexing)"

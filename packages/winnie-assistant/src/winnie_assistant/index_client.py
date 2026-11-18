@@ -111,6 +111,28 @@ class IndexClient:
             )
         return hits
 
+    async def search_many(
+        self, queries: list[str], *, limit: int | None = None
+    ) -> list[IndexHit]:
+        """Run several phrasings and merge them by path and start line.
+
+        The model supplies the paraphrases; merging here keeps one tool call
+        instead of a retry loop, and a hit found by two phrasings appears once.
+        """
+        merged: list[IndexHit] = []
+        seen: set[tuple[str, int]] = set()
+        for query in queries:
+            for hit in await self.search(query, limit=limit):
+                key = (hit.path, hit.start_line)
+                if key in seen:
+                    continue
+                seen.add(key)
+                merged.append(hit)
+        # Order is first-query-first: BM25 scores are not comparable between
+        # queries, so re-sorting the merge would compare apples to oranges.
+        cap = max(1, min(limit or self.limit, 50))
+        return merged[:cap]
+
     async def read(
         self,
         path: str,
