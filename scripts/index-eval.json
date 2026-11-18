@@ -1,22 +1,202 @@
 [
-  {"query": "向量数据库 是必须的吗", "expect": "202611171547-yuanbao-RAG与向量数据库关系解析", "note": "chat export this plan summarises"},
-  {"query": "墓碑 删除 对账", "expect": "20261117-rag-local-kb-plan", "note": "the plan itself"},
-  {"query": "DeepSeek 用量 费用", "expect": "20261116-deepseek-usage", "note": "usage reconciliation"},
-  {"query": "auth.d3v.cn 登录页 慢", "expect": "20261116-auth-d3v-cn-slow-recheck", "note": "vhost/redirect incident"},
-  {"query": "gpt-5.5 503", "expect": "20261116-hub-gpt-5-5-503", "note": "upstream 503 attribution"},
-  {"query": "gopay 支付宝", "expect": "20261117-tinyapi-gopay-payments", "note": "payment integration"},
-  {"query": "keyops 卖家 PAT", "expect": "20261117-newapi-keyops-design", "note": "design note"},
-  {"query": "Token 站 80", "expect": "20261117-token-shanedit-com-http-80", "note": "cloud firewall blocking port 80"},
-  {"query": "家庭 学习成绩", "expect": "家庭如何影响孩子的学习成绩", "note": "personal corpus, Documents/Mine"},
-  {"query": "知识库 需求 043", "expect": "projects/043-kb/requirements", "note": "product idea requirements"},
-  {"query": "nginx-errors", "expect": "skills/nginx-errors", "note": "project skill"},
-  {"query": "周程标签 纠偏", "expect": "202611-16-22", "note": "weekly file convention"},
-  {"query": "黄金 现货 收盘", "expect": "gold-price-trend", "note": "price series folder"},
-  {"query": "会议 转写", "expect": "projects/044-meeting", "note": "meeting idea"},
-  {"query": "AccessKey 泄露", "expect": "20261105-aliyun-accesskey-handling", "note": "credential handling note"},
-  {"query": "Gogs Gitea 二进制", "expect": "20261105-gogs-vs-gitea-binary-size", "note": "binary-size comparison"},
-  {"query": "projects2 对比", "expect": "20261111-projects2-compare", "note": "project comparison"},
-  {"query": "Letv 开机广告", "expect": "20261111-letv-x50pro-boot-ad", "note": "device note"},
-  {"query": "家庭网络 设备", "expect": "20261111-home-network-devices", "note": "home network inventory"},
-  {"query": "saltadmin SMTP 超时", "expect": "20261104-saltadmin-com-smtp-data-timeout", "note": "SMTP timeout incident"}
+  {
+    "query": "向量数据库 是必须的吗",
+    "expect": "202611171547-yuanbao-RAG与向量数据库关系解析",
+    "note": "chat export this plan summarises"
+  },
+  {
+    "query": "墓碑 删除 对账",
+    "expect": "20261117-rag-local-kb-plan",
+    "note": "the plan itself"
+  },
+  {
+    "query": "DeepSeek 用量 费用",
+    "expect": "20261116-deepseek-usage",
+    "note": "usage reconciliation"
+  },
+  {
+    "query": "auth.d3v.cn 登录页 慢",
+    "expect": "20261116-auth-d3v-cn-slow-recheck",
+    "note": "vhost/redirect incident"
+  },
+  {
+    "query": "gpt-5.5 503",
+    "expect": "20261116-hub-gpt-5-5-503",
+    "note": "upstream 503 attribution"
+  },
+  {
+    "query": "gopay 支付宝",
+    "expect": "20261117-tinyapi-gopay-payments",
+    "note": "payment integration"
+  },
+  {
+    "query": "keyops 卖家 PAT",
+    "expect": "20261117-newapi-keyops-design",
+    "note": "design note"
+  },
+  {
+    "query": "Token 站 80",
+    "expect": "20261117-token-shanedit-com-http-80",
+    "note": "cloud firewall blocking port 80"
+  },
+  {
+    "query": "家庭 学习成绩",
+    "expect": "家庭如何影响孩子的学习成绩",
+    "note": "personal corpus, Documents/Mine"
+  },
+  {
+    "query": "知识库 需求 043",
+    "expect": "projects/043-kb/requirements",
+    "note": "product idea requirements"
+  },
+  {
+    "query": "nginx-errors",
+    "expect": "skills/nginx-errors",
+    "note": "project skill"
+  },
+  {
+    "query": "周程标签 纠偏",
+    "expect": "202611-16-22",
+    "note": "weekly file convention"
+  },
+  {
+    "query": "黄金 现货 收盘",
+    "expect": "gold-price-trend",
+    "note": "price series folder"
+  },
+  {
+    "query": "会议 转写",
+    "expect": "projects/044-meeting",
+    "note": "meeting idea"
+  },
+  {
+    "query": "AccessKey 泄露",
+    "expect": "20261105-aliyun-accesskey-handling",
+    "note": "credential handling note"
+  },
+  {
+    "query": "Gogs Gitea 二进制",
+    "expect": "20261105-gogs-vs-gitea-binary-size",
+    "note": "binary-size comparison"
+  },
+  {
+    "query": "projects2 对比",
+    "expect": "20261111-projects2-compare",
+    "note": "project comparison"
+  },
+  {
+    "query": "Letv 开机广告",
+    "expect": "20261111-letv-x50pro-boot-ad",
+    "note": "device note"
+  },
+  {
+    "query": "家庭网络 设备",
+    "expect": "20261111-home-network-devices",
+    "note": "home network inventory"
+  },
+  {
+    "query": "saltadmin SMTP 超时",
+    "expect": "20261104-saltadmin-com-smtp-data-timeout",
+    "note": "SMTP timeout incident"
+  },
+  {
+    "query": "公司法",
+    "expect": "WizNotes/wiznotes其他/企业治理/中华人民共和国公司法",
+    "note": "UTF-16 note recovered by T1"
+  },
+  {
+    "query": "竞业条款",
+    "expect": "WizNotes/wiznotes其他/企业治理/竞业条款",
+    "note": "UTF-16 note"
+  },
+  {
+    "query": "部署客服系统",
+    "expect": "部署客服系统",
+    "note": "UTF-16 note"
+  },
+  {
+    "query": "孤独症 诊断",
+    "expect": "重度孤独症诊断清单",
+    "note": "personal corpus"
+  },
+  {
+    "query": "家庭干预 方法",
+    "expect": "家庭干预方法建议",
+    "note": "personal corpus"
+  },
+  {
+    "query": "黄仁勋 幻觉",
+    "expect": "20261110-huangrenxun-huangle",
+    "note": "tech research"
+  },
+  {
+    "query": "金价 预判",
+    "expect": "金价预判",
+    "note": "personal note"
+  },
+  {
+    "query": "微博 运营 经验",
+    "expect": "微信朋友圈运营的十条经验",
+    "note": "UTF-16 note"
+  },
+  {
+    "query": "网络设备 网关",
+    "expect": "网络设备：网关",
+    "note": "UTF-16 note"
+  },
+  {
+    "query": "gogs 主题 改造",
+    "expect": "20261107-gogs-external-theme",
+    "note": "project note"
+  },
+  {
+    "query": "紫罗兰色液压泵规格",
+    "expect": null,
+    "note": "no document should answer this"
+  },
+  {
+    "query": "星际咖啡机 zeta9",
+    "expect": null,
+    "note": "no document should answer this"
+  },
+  {
+    "query": "月球背面 房产证",
+    "expect": null,
+    "note": "no document should answer this"
+  },
+  {
+    "query": "蓝色独角兽 饲料",
+    "expect": null,
+    "note": "no document should answer this"
+  },
+  {
+    "query": "常温超导 量产 工厂",
+    "expect": null,
+    "note": "no document should answer this"
+  },
+  {
+    "query": "火星 第五大道 邮编",
+    "expect": null,
+    "note": "no document should answer this"
+  },
+  {
+    "query": "香蕉 火箭 发射",
+    "expect": null,
+    "note": "no document should answer this"
+  },
+  {
+    "query": "维京 桑拿 报价",
+    "expect": null,
+    "note": "no document should answer this"
+  },
+  {
+    "query": "企鹅 滑板 专利",
+    "expect": null,
+    "note": "no document should answer this"
+  },
+  {
+    "query": "珊瑚 编程语言",
+    "expect": null,
+    "note": "no document should answer this"
+  }
 ]
