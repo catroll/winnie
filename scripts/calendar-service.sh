@@ -132,6 +132,8 @@ cmd_install() {
     systemctl --user enable winnie-radicale.service >/dev/null
     systemctl --user restart winnie-radicale.service
     wait_radicale
+    # Older runs created the collection with the default umask; make it owner-only.
+    chmod -R go-rwx "$STATE_DIR/collections"
     if [ "${NO_START:-0}" = "1" ]; then
         printf 'NO_START=1: radicale is up; timer and tunnel are installed but not started\n'
         return

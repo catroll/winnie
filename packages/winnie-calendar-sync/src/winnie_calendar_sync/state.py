@@ -41,9 +41,17 @@ class State:
         self._db.execute("PRAGMA synchronous=NORMAL")
         self._db.executescript(SCHEMA)
         self._db.commit()
+        self._owner_only()
 
     def close(self) -> None:
         self._db.close()
+        self._owner_only()
+
+    def _owner_only(self) -> None:
+        for suffix in ("", "-wal", "-shm"):
+            path = Path(f"{self.path}{suffix}")
+            if path.exists():
+                os.chmod(path, 0o600)
 
     def __enter__(self) -> "State":
         return self

@@ -9,6 +9,9 @@ After=network.target
 
 [Service]
 Type=simple
+# Calendar files and caches are owner-only; the process umask covers files the
+# storage option folder_umask does not.
+UMask=0077
 ExecStart=@RADICALE_VENV@/bin/radicale --config @CONFIG_DIR@/config
 Restart=always
 RestartSec=3

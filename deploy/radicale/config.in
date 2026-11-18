@@ -21,6 +21,8 @@ cache_failed_logins_expiry = 90
 
 [storage]
 filesystem_folder = @STATE_DIR@/collections
+# Owner-only files: the collection holds the work schedule.
+folder_umask = 0077
 
 [rights]
 type = owner_only
