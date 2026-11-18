@@ -291,8 +291,10 @@ No parser zoo, because there is nothing to parse — but "it ends in `.md`" is n
 proof that it is text:
 
 1. read at most 2 MB;
-2. refuse a NUL byte in the first 8 KB (`sealed: binary`);
-3. decode as UTF-8, then UTF-8-SIG, then GB18030; failure seals the file with the
+2. decode a file that starts with a UTF-16 byte-order mark as UTF-16 (the BOM
+   fixes the byte order), then apply the control-character ratio below;
+3. otherwise refuse a NUL byte in the first 8 KB (`sealed: binary`), then decode
+   as UTF-8, then UTF-8-SIG, then GB18030; failure seals the file with the
    attempted encodings in `last_error`;
 4. normalise CRLF to LF and strip the BOM, but **never** strip leading
    whitespace;
@@ -301,6 +303,11 @@ proof that it is text:
 GB18030 is tried last rather than `latin-1`, because a mis-decoded Chinese file
 becomes mojibake that embeds, ranks and is cited. A file that cannot be decoded
 is visibly sealed, not silently garbled.
+
+UTF-16 **without** a BOM is not guessed. All-CJK UTF-16 has no NUL bytes, so it
+is indistinguishable from arbitrary input; decoding it would produce text nobody
+can verify. It stays sealed, and 970 BOM-marked WizNotes files became searchable
+once the BOM branch existed.
 
 ### 6.3 Chunking
 
@@ -344,6 +351,15 @@ Queries are tokenised by the same function. A segment with more than one term
 becomes an FTS5 phrase (`"今天 天天 天气"`); segments are joined with AND, so a
 multi-word query does not degrade into a bag of bigrams. Cost: the `terms`
 column roughly doubles token volume, measured in phase 1.
+
+The exact query stays an AND of every segment, which is precise but can exclude
+a document whose only match is its filename — and the path is not indexed. A
+caller that opted into `loose` therefore also gets the OR pass when the exact
+pass leaves the page short, or puts no query term in any hit's path. The merge
+ranks by BM25, adds `retrieval.path_boost` (default 1) per query term found in
+the path, and pushes a widened hit with no path match to the end: it may fill a
+short page, never displace an exact hit. Measured on the fixture: 16/20 → 19/20
+single-shot, 29/30 on the grown set.
 
 ### 7.2 Dense
 
@@ -443,7 +459,7 @@ context that every agent pays for on every turn.
 
 | Tool | Arguments | Returns |
 |---|---|---|
-| `search_documents` | `query`, `roots?`, `since?`, `limit?` | ranked hits with citation fields; an empty list is a valid answer |
+| `search_documents` | `query` or `queries[]` (up to 4), `roots?`, `since?`, `limit?` | ranked hits with citation fields, merged by path and start line when several phrasings are given; an empty list is a valid answer |
 | `get_document` | `path`, `from_line?`, `lines?` | revalidated text with line numbers |
 | `index_status` | — | counts by state, last sweep, lag, failures, disk, model |
 
@@ -574,6 +590,11 @@ A fixture of 40 queries with expected files, written before tuning:
 | p95 search latency | < 300 ms |
 | Index lag, watcher on / off | < 5 s / ≤ sweep interval |
 | `get` after an edit | always current |
+
+Measured 2026-11-18 on this corpus (40 queries: 30 answerable, 10 with no
+answer): recall@5 **29/30 (97 %)**, empty-result accuracy **10/10**, p95
+**23.3 ms**. The one miss is a question whose incident note legitimately
+outranks the handling note.
 
 Behavioural tests, cheap and decisive:
 
@@ -784,3 +805,20 @@ the dry-run button reported its counts, and a save rewrote the YAML and reloaded
 the daemon. That run is also how the missing bounds were found: the sweep
 interval accepted `300600` from a number field, so the server now enforces
 5–86400 s and the form carries the same limit.
+
+
+### Update 2026-11-18: encoding and query widening
+
+- **UTF-16 with a BOM is decoded** (`utf-16-le` / `utf-16-be` recorded in
+  `contents.encoding`). 970 sealed notes became searchable; sealed fell from
+  1,011 to 41.
+- **Search widens when the exact form is too selective** and applies
+  `retrieval.path_boost` to filename matches, with pathless widened hits pushed
+  to the end of the page. The tokeniser and chunk shape are unchanged.
+- **MCP `search_documents` accepts `queries[]`** and merges by path and start
+  line; the agent surface now opts into the forgiving variant, so "no match"
+  and "wording differs" stay distinguishable in the output.
+- **`make index-eval`** measures recall@5 and empty-result accuracy over
+  `scripts/index-eval.json`; **`make cite-check`** verifies the `path:line`
+  citations in an answer.
+- Tests: 111 passed / 1 skipped in the index package.
