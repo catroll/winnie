@@ -107,5 +107,30 @@ async def test_local_login_can_be_disabled(auth_settings) -> None:
     await http.aclose()
 
 
+async def test_proxy_identity_can_be_aliased(auth_settings) -> None:
+    """The gate's account name may differ from the app's; map it explicitly."""
+    auth_settings.auth.trust_proxy = True
+    auth_settings.auth.proxy_user_map = {"gate-admin": "alice"}
+    http = _http_stub()
+    app = create_app(settings=auth_settings, http=http)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app, client=("127.0.0.1", 4444)),
+            base_url="http://test",
+        ) as loop:
+            await _register(loop)
+            me = await loop.get(
+                "/api/v1/auth/me", headers={"Remote-User": "gate-admin"}
+            )
+            assert me.status_code == 200, me.text
+            assert me.json()["username"] == "alice"
+            # An alias never turns an unmapped name into an account.
+            unknown = await loop.get(
+                "/api/v1/auth/me", headers={"Remote-User": "nobody"}
+            )
+            assert unknown.status_code == 401
+    await http.aclose()
+
+
 if __name__ == "__main__":
     pytest.main([__file__])

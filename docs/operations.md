@@ -327,6 +327,20 @@ stays on loopback:
   -> /home/*     127.0.0.1:8080 WLB homepage (existing site, untouched)
 ```
 
+The console document and `/api/*` also pass through the host tinyauth gate
+(Caddy `forward_auth` to `127.0.0.1:3000`). A browser request is authenticated
+at the edge and reaches the API with `Remote-User`; a request that carries its
+own credential (`Authorization`, `x-api-key` or `x-winnie-key`) skips the gate,
+so the phone app and gateway keys keep using the API's bearer auth. Every
+route strips a client-supplied `Remote-*` header before an upstream sees it:
+the API trusts that header from a loopback peer, so leaving it in place would
+be an impersonation path. `/healthz`, `/readyz` and `/routes` stay ungated.
+
+One identity wrinkle is deployment state, not code: `apps/api/config.local.yaml`
+sets `auth.proxy_user_map: {catroll: admin}` because the owner signs in to
+tinyauth as `catroll` while Winnie's single account (and gateway-key owner) is
+`admin`. Drop the entry if the two names ever converge.
+
 The block is tracked in `deploy/caddy/winnie-console.caddy`; `scripts/install-caddy-winnie.sh`
 copies the build, backs up `/etc/caddy/Caddyfile`, validates, reloads, and
 restores the backup if validation or the reload fails. `/etc/caddy` is

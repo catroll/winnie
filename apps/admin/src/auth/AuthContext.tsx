@@ -84,68 +84,68 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     };
   }, []);
 
-  // Validate the stored token once at startup. A network failure keeps the
-  // cached session (the token may still be valid); only a 401 signs out.
+  // Resolve the identity once at startup. The tinyauth gate in front of the
+  // console is the source of truth: when the gate identified the browser, the
+  // token-less /me succeeds and its session wins over a stale Winnie token
+  // (an expired or revoked token must not hide a working edge login). Only
+  // when the gate has no identity do we fall back to the stored token.
   useEffect(() => {
     let alive = true;
     const stored = readSession();
-    if (!stored) {
-      // No Winnie token: the tinyauth gate may still identify us. A 401 means
-      // there is no proxy identity either, so the login page is correct.
-      setState({ session: null, checking: true });
+    const candidate = stored && !isExpired(stored) ? stored : null;
+    if (stored && !candidate) {
+      clearSession();
+    }
+    setState({ session: candidate, checking: true });
+
+    const adoptProxySession = (user: User) => {
+      if (!alive) {
+        return;
+      }
+      const session: StoredSession = {
+        token: '',
+        expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+        user,
+        persistent: false,
+        proxy: true,
+      };
+      writeSession(session);
+      setState({ session, checking: false });
+    };
+
+    const fallBackToToken = () => {
+      if (!alive) {
+        return;
+      }
+      if (!candidate) {
+        setState({ session: null, checking: false });
+        return;
+      }
       api
-        .meAnonymous()
+        .me()
         .then((user) => {
           if (!alive) {
             return;
           }
-          const session: StoredSession = {
-            token: '',
-            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
-            user,
-            persistent: false,
-            proxy: true,
-          };
-          writeSession(session);
-          setState({ session, checking: false });
+          const refreshed: StoredSession = { ...candidate, user };
+          writeSession(refreshed);
+          setState({ session: refreshed, checking: false });
         })
-        .catch(() => {
-          if (alive) {
-            setState({ session: null, checking: false });
+        .catch((error: unknown) => {
+          if (!alive) {
+            return;
           }
+          if (error instanceof ApiError && error.status === 401) {
+            clearSession();
+            setState({ session: null, checking: false });
+            return;
+          }
+          // A network failure keeps the cached session; the token may be valid.
+          setState({ session: candidate, checking: false });
         });
-      return () => {
-        alive = false;
-      };
-    }
-    if (isExpired(stored)) {
-      clearSession();
-      setState({ session: null, checking: false });
-      return;
-    }
+    };
 
-    setState({ session: stored, checking: true });
-    api
-      .me()
-      .then((user) => {
-        if (!alive) {
-          return;
-        }
-        const refreshed: StoredSession = { ...stored, user };
-        writeSession(refreshed);
-        setState({ session: refreshed, checking: false });
-      })
-      .catch((error: unknown) => {
-        if (!alive) {
-          return;
-        }
-        if (error instanceof ApiError && error.status === 401) {
-          clearSession();
-          setState({ session: null, checking: false });
-          return;
-        }
-        setState({ session: stored, checking: false });
-      });
+    api.meAnonymous().then(adoptProxySession).catch(fallBackToToken);
 
     return () => {
       alive = false;

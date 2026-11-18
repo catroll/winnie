@@ -3011,11 +3011,11 @@ password now exposes contacts as well as events.
 the address book; test vCard `PUT` 201, `GET` with `UID`/`FN`/`TEL`, `DELETE`
 200; the calendar path still answers.
 
-## Deployments behind the tinyauth gate (2026-11-18)
+## Deployments behind the tinyauth gate (2026-11-18, corrected 2026-11-19)
 
-The console and the phone API now sit behind Caddy's `forward_auth`, which
-turns a tinyauth login into a `Remote-User` header. Two settings control how
-Winnie consumes it:
+The console and the phone API sit behind Caddy's `forward_auth`, which turns a
+tinyauth login into a `Remote-User` header. Three settings control how Winnie
+consumes it:
 
 - `auth.trust_proxy` (default off): `get_current_user` accepts `Remote-User`
   only when the request comes from a loopback address. Caddy connects to the
@@ -3024,10 +3024,40 @@ Winnie consumes it:
 - `auth.local_login` (default on): set to false once the gate is the only
   entry point. `/api/v1/auth/login` then answers 403 and the console hides the
   password form, because the password lives in tinyauth.
+- `auth.proxy_user_map` (default empty): edge name to local account alias, for
+  the case where the gate's account and the app's account are the same person
+  under different names. An alias still has to name an existing active
+  account; unknown names keep failing closed.
 
 The console treats a successful token-less `/auth/me` as a proxy session
 (`StoredSession.proxy`), skips the login page, and omits the bearer header.
 Signing out of that session cannot end the tinyauth session, so it sends the
-browser to the portal instead. The `/api/*` handlers stay behind Winnie's own
-bearer auth: the phone client and the gateway keys cannot complete a browser
-login, and Caddy deliberately does not gate those paths.
+browser to the portal instead. The console probes the anonymous `/auth/me`
+before falling back to a stored token, so an expired or revoked Winnie token
+cannot hide a working edge login.
+
+**Correction (2026-11-19).** The first cut gated only the console document and
+left `/api/*` ungated, which broke the proxy session and opened an
+impersonation path:
+
+- Every console API call reached the API without `Remote-User`, so `/auth/me`
+  answered 401 and the login page stayed, even for a browser that had just
+  signed in to tinyauth.
+- Because the API trusts `Remote-User` from a loopback peer, a client sending
+  `Remote-User: admin` on `/api/*` was authenticated as that account
+  (observed: HTTP 200 as `admin` from the public host).
+
+The Caddy block now strips any client-supplied `Remote-*` header on every
+route that reaches an upstream (`winnie_edge_identity`), so `forward_auth`'s
+copy is the only source. It gates `/api` and `/api/*` for browser requests,
+while a request carrying its own credential (`Authorization`, `x-api-key` or
+`x-winnie-key`) skips the gate and reaches the API's bearer auth — that is how
+the phone client and gateway keys keep working without a browser login. The
+gate administrator `catroll` is aliased to Winnie's `admin` account through
+`auth.proxy_user_map`, because the owner logs in to tinyauth as `catroll` and
+`admin` owns the console's data and gateway keys.
+
+Verified end to end through a local Caddy with the real console build: the
+dashboard loads as `admin` with no login form; a forged `Remote-User` without
+a session is rejected; the same header plus a bogus bearer token reaches the
+API as a 401, not as that user.

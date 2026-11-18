@@ -28,3 +28,8 @@ class AuthConfig(BaseModel):
     # 登录（迁移完成、门禁稳定后）。
     trust_proxy: bool = False
     local_login: bool = True
+    # Edge identity -> local account alias, for when the gate's account name
+    # differs from this deployment's ({"catroll": "admin"} lets the tinyauth
+    # administrator act as the app's admin). Unmapped names resolve as-is;
+    # an alias must still name an existing active account.
+    proxy_user_map: dict[str, str] = Field(default_factory=dict)

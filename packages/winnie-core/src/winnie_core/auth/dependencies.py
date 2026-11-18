@@ -62,7 +62,10 @@ def proxy_username(request: Request, service) -> str | None:
     if host not in TRUSTED_PROXY_HOSTS:
         return None
     username = (request.headers.get("remote-user") or "").strip()
-    return username or None
+    if not username:
+        return None
+    aliases = getattr(service.config, "proxy_user_map", None) or {}
+    return aliases.get(username, username)
 
 
 async def get_current_user(request: Request) -> User:

@@ -2,34 +2,69 @@
 # Managed by scripts/install-caddy-winnie.sh; edit deploy/caddy/winnie-console.caddy
 # in the checkout, then re-run the installer. The exact host is more specific
 # than the existing *.hosts.d3v.cn block, so its routes must stay here too.
+#
+# Drop any client-supplied Remote-* header before an upstream sees it: every
+# app below trusts the edge identity only because Caddy reaches it over
+# loopback, so a forged header would authenticate as that user. forward_auth
+# writes the real one afterwards.
+(winnie_edge_identity) {
+	request_header -Remote-User
+	request_header -Remote-Name
+	request_header -Remote-Email
+	request_header -Remote-Groups
+}
+
 eqr.hosts.d3v.cn {
 	tls /etc/caddy/certs/hosts.d3v.cn/fullchain.pem /etc/caddy/certs/hosts.d3v.cn/private.key
 
 	# WLB homepage keeps its existing routes; the nav page is public, while the
-	# editor and the privileged APIs need the tinyauth login (the app also
-	# rejects requests without the edge identity).
+	# editor and the privileged APIs need the tinyauth login.
 	@home_privileged path /home/admin /home/admin/* /home/api/admin/* /home/api/services/action
 	handle @home_privileged {
-		forward_auth 127.0.0.1:3000 {
-			uri /api/auth/caddy
-			copy_headers Remote-User
+		route {
+			import winnie_edge_identity
+			forward_auth 127.0.0.1:3000 {
+				uri /api/auth/caddy
+				copy_headers Remote-User
+			}
+			reverse_proxy 127.0.0.1:8080
 		}
-		reverse_proxy 127.0.0.1:8080
 	}
 	handle /home/* {
-		reverse_proxy 127.0.0.1:8080
+		route {
+			import winnie_edge_identity
+			reverse_proxy 127.0.0.1:8080
+		}
 	}
 	handle /home {
 		redir * /home/ 301
 	}
 
 	# Winnie API, same origin as the console (API binds loopback only).
-	handle /api/* {
-		reverse_proxy 127.0.0.1:8000
+	#
+	# A browser call carries the tinyauth session and no bearer token; Caddy
+	# resolves that session and passes Remote-User, which the API accepts as the
+	# edge identity (auth.trust_proxy). Machine clients -- the phone app and
+	# gateway keys -- authenticate with their own credential and cannot complete
+	# a browser login, so a request carrying one skips the gate and reaches the
+	# API's own auth unchanged.
+	@winnie_api_browser {
+		not header Authorization *
+		not header x-api-key *
+		not header x-winnie-key *
 	}
-	handle /api {
-		reverse_proxy 127.0.0.1:8000
+	@winnie_api path /api /api/*
+	handle @winnie_api {
+		route {
+			import winnie_edge_identity
+			forward_auth @winnie_api_browser 127.0.0.1:3000 {
+				uri /api/auth/caddy
+				copy_headers Remote-User Remote-Name Remote-Email Remote-Groups
+			}
+			reverse_proxy 127.0.0.1:8000
+		}
 	}
+
 	handle /healthz {
 		reverse_proxy 127.0.0.1:8000
 	}
@@ -44,16 +79,17 @@ eqr.hosts.d3v.cn {
 	}
 
 	# Built console (SPA) at the root; API calls are same-origin.
-	# Console SPA behind tinyauth; API paths above stay on Winnie's own auth
-	# (the phone client cannot complete a browser login).
 	handle {
-		forward_auth 127.0.0.1:3000 {
-			uri /api/auth/caddy
-			copy_headers Remote-User Remote-Name Remote-Email Remote-Groups
+		route {
+			import winnie_edge_identity
+			forward_auth 127.0.0.1:3000 {
+				uri /api/auth/caddy
+				copy_headers Remote-User Remote-Name Remote-Email Remote-Groups
+			}
+			root * /usr/share/caddy/winnie
+			try_files {path} /index.html
+			file_server
 		}
-		root * /usr/share/caddy/winnie
-		try_files {path} /index.html
-		file_server
 	}
 }
 # <<< winnie-console
