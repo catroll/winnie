@@ -5,19 +5,12 @@
 eqr.hosts.d3v.cn {
 	tls /etc/caddy/certs/hosts.d3v.cn/fullchain.pem /etc/caddy/certs/hosts.d3v.cn/private.key
 
-	# WLB homepage keeps its existing routes (now behind tinyauth).
+	# WLB homepage keeps its existing routes; the nav page is public and only
+	# the console below needs the tinyauth login.
 	handle /home/* {
-		forward_auth 127.0.0.1:3000 {
-			uri /api/auth/caddy
-			copy_headers Remote-User Remote-Name Remote-Email Remote-Groups
-		}
 		reverse_proxy 127.0.0.1:8080
 	}
 	handle /home {
-		forward_auth 127.0.0.1:3000 {
-			uri /api/auth/caddy
-			copy_headers Remote-User Remote-Name Remote-Email Remote-Groups
-		}
 		redir * /home/ 301
 	}
 
