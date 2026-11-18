@@ -45,3 +45,26 @@ Remaining: `sudo scripts/install-caddy-winnie.sh` to write `/etc/caddy/Caddyfile
 and reload (root; Caddyfile is `root:root 644`).
 
 Global lesson: `~/.agents/lessons/20261119-gate-page-not-api.md`.
+
+## Second layer (same day): uvicorn hid the loopback peer
+
+After the gate was correct, the API still answered 401 while Caddy's debug log
+showed `Remote-User: catroll` on the upstream roundtrip. uvicorn's default
+proxy-header middleware had replaced `request.client` with the browser's
+`X-Forwarded-For` address, so `TRUSTED_PROXY_HOSTS` (packages/winnie-core/src/
+winnie_core/auth/dependencies.py) compared the public IPv6 against loopback.
+
+Fix in this checkout: `scripts/serve-api.py` runs uvicorn with
+`proxy_headers=False`; `apps/api/src/winnie_api/proxy.py`
+(`TransportAwareProxyHeaders`, installed in `create_app`) records the peer in
+`scope["winnie.transport_client"]` before applying the rewrite;
+`proxy_username()` reads that key. `make api` adds `--no-proxy-headers`.
+
+The first headless-browser run "passed" because browser and Caddy were both on
+127.0.0.1, so `X-Forwarded-For` was `127.0.0.1` and the loopback check was
+satisfied. Re-running with the test Caddy sending
+`header_up X-Forwarded-For 2409:8a4d:...` reproduced the live 401; after the
+fix the same run loads `Dashboard · Winnie Admin` and the dashboard's
+`/api/v1/meetings` call returns 200.
+
+Global lesson: `~/.agents/lessons/20261119-uvicorn-proxy-headers-hide-peer.md`.

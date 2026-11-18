@@ -27,6 +27,12 @@ class Principal:
 
 TRUSTED_PROXY_HOSTS = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1"})
 
+# The peer address as accepted, before a proxy-header middleware rewrites
+# ``scope["client"]`` from ``X-Forwarded-For``. ``winnie_api.proxy`` fills it in;
+# it is the only evidence that a request reached the loopback-only API directly
+# from the reverse proxy.
+TRANSPORT_CLIENT_KEY = "winnie.transport_client"
+
 
 def optional_bearer_token(request: Request) -> str | None:
     authorization = request.headers.get("authorization", "")
@@ -52,13 +58,16 @@ def proxy_username(request: Request, service) -> str | None:
     """The identity Caddy's forward_auth passes, when it is trustworthy.
 
     Only a direct loopback connection (Caddy connects there) may set
-    ``Remote-User``; the upstream port is loopback-only, so a network client
-    cannot forge it.
+    ``Remote-User``. The port is loopback-only, so a network client cannot forge
+    the header. The peer is read from the transport address, not from
+    ``request.client``: the proxy-header middleware rewrites the latter to the
+    ``X-Forwarded-For`` value, which is the browser's address, not Caddy's.
     """
     if not getattr(service.config, "trust_proxy", False):
         return None
-    client = request.client
-    host = (client.host if client is not None else "") or ""
+    scope = request.scope
+    peer = scope.get(TRANSPORT_CLIENT_KEY) or scope.get("client")
+    host = (peer[0] if peer else "") or ""
     if host not in TRUSTED_PROXY_HOSTS:
         return None
     username = (request.headers.get("remote-user") or "").strip()

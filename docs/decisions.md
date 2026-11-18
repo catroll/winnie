@@ -3057,7 +3057,18 @@ gate administrator `catroll` is aliased to Winnie's `admin` account through
 `auth.proxy_user_map`, because the owner logs in to tinyauth as `catroll` and
 `admin` owns the console's data and gateway keys.
 
-Verified end to end through a local Caddy with the real console build: the
-dashboard loads as `admin` with no login form; a forged `Remote-User` without
-a session is rejected; the same header plus a bogus bearer token reaches the
-API as a 401, not as that user.
+A second defect surfaced once the gate was installed: uvicorn's proxy-header
+middleware rewrote `request.client` to the `X-Forwarded-For` value (the
+browser's address), so the loopback check rejected Caddy's own request even
+though `Remote-User` was present. `scripts/serve-api.py` now runs uvicorn with
+`proxy_headers=False`, and the app installs `winnie_api.proxy.
+TransportAwareProxyHeaders`, which records the pre-rewrite peer in
+`scope["winnie.transport_client"]` before applying the same rewrite. The trust
+check reads that peer; logs and audit records still get the real client
+address. `make api` passes `--no-proxy-headers` for the same reason.
+
+Verified end to end through a local Caddy with the real console build and a
+forwarded client address that is not loopback (the condition that broke it):
+the dashboard loads as `admin` with no login form and the dashboard's own API
+calls succeed; a forged `Remote-User` without a session is rejected; the same
+header plus a bogus bearer token reaches the API as a 401, not as that user.

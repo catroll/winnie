@@ -89,11 +89,11 @@ api: ## Run the API on [::]:8000, reachable over IPv6, with reload enabled
 		printf 'Loaded local environment from %s\n' '$(ENV_FILE)'; \
 	fi; \
 	if command -v uv >/dev/null 2>&1; then \
-		exec env UV_CACHE_DIR='$(UV_CACHE_DIR)' uv run uvicorn winnie_api.main:app --host '$(API_HOST)' --port '$(API_PORT)' $(API_RELOAD_FLAG); \
+		exec env UV_CACHE_DIR='$(UV_CACHE_DIR)' uv run uvicorn winnie_api.main:app --host '$(API_HOST)' --port '$(API_PORT)' --no-proxy-headers $(API_RELOAD_FLAG); \
 	elif [ -x "$$HOME/.local/bin/uv" ]; then \
-		exec env UV_CACHE_DIR='$(UV_CACHE_DIR)' "$$HOME/.local/bin/uv" run uvicorn winnie_api.main:app --host '$(API_HOST)' --port '$(API_PORT)' $(API_RELOAD_FLAG); \
+		exec env UV_CACHE_DIR='$(UV_CACHE_DIR)' "$$HOME/.local/bin/uv" run uvicorn winnie_api.main:app --host '$(API_HOST)' --port '$(API_PORT)' --no-proxy-headers $(API_RELOAD_FLAG); \
 	elif [ -x .venv/bin/uvicorn ]; then \
-		exec .venv/bin/uvicorn winnie_api.main:app --host '$(API_HOST)' --port '$(API_PORT)' $(API_RELOAD_FLAG); \
+		exec .venv/bin/uvicorn winnie_api.main:app --host '$(API_HOST)' --port '$(API_PORT)' --no-proxy-headers $(API_RELOAD_FLAG); \
 	else \
 		printf 'error: uv is not installed and apps/api/.venv is missing\n' >&2; \
 		printf '       run: cd apps/api && uv sync\n' >&2; \

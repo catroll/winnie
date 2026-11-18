@@ -62,6 +62,7 @@ from winnie_api.devloop.router import router as errors_router
 from winnie_api.devloop.setup import build_devloop, chat_reader, start_devloop, stop_devloop
 from winnie_api.index_router import router as index_router
 from winnie_api.mail_gateway import MailGatewayAdapter
+from winnie_api.proxy import TransportAwareProxyHeaders
 from winnie_api.runtime import AppRuntime, build_runtime
 from winnie_api.proactive.adapters import (
     ModelComposer,
@@ -526,6 +527,10 @@ def create_app(
     # /{route}/{path}, so every concrete host route must be matched first.
     framework.register(gateway_capability())
     app.state.capability_names = framework.capability_names
+    # Applies the trusted-proxy rewrite itself (uvicorn's is disabled in
+    # scripts/serve-api.py and `make api` passes --no-proxy-headers) so the
+    # pre-rewrite peer stays available to the loopback trust check.
+    app.add_middleware(TransportAwareProxyHeaders)
     # Outermost so it also sees failures raised by other middleware and by the
     # router itself; it is inert until the lifespan installs the service.
     if devloop is not None:

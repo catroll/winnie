@@ -336,6 +336,14 @@ route strips a client-supplied `Remote-*` header before an upstream sees it:
 the API trusts that header from a loopback peer, so leaving it in place would
 be an impersonation path. `/healthz`, `/readyz` and `/routes` stay ungated.
 
+The API's trust check reads the transport peer, not `request.client`:
+`scripts/serve-api.py` runs uvicorn with `proxy_headers=False`, and
+`winnie_api.proxy.TransportAwareProxyHeaders` records the peer before rewriting
+it from `X-Forwarded-For`. Do not re-enable uvicorn's `proxy_headers` (or the
+`--proxy-headers` flag in `make api`): that rewrites `request.client` to the
+browser's address and hides the loopback peer, so the edge identity stops
+working even though Caddy sent `Remote-User`.
+
 One identity wrinkle is deployment state, not code: `apps/api/config.local.yaml`
 sets `auth.proxy_user_map: {catroll: admin}` because the owner signs in to
 tinyauth as `catroll` while Winnie's single account (and gateway-key owner) is

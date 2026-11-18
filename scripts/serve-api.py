@@ -62,6 +62,11 @@ def main() -> int:
         port=args.port,
         log_level=args.log_level,
         lifespan="on",
+        # The app's own TransportAwareProxyHeaders does the rewrite, so the
+        # loopback peer stays available to auth.trust_proxy. uvicorn's
+        # middleware would replace scope["client"] with X-Forwarded-For and
+        # hide that the request came from Caddy.
+        proxy_headers=False,
     )
     uvicorn.Server(config).run(sockets=[sock])
     return 0
