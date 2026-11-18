@@ -5,8 +5,17 @@
 eqr.hosts.d3v.cn {
 	tls /etc/caddy/certs/hosts.d3v.cn/fullchain.pem /etc/caddy/certs/hosts.d3v.cn/private.key
 
-	# WLB homepage keeps its existing routes; the nav page is public and only
-	# the console below needs the tinyauth login.
+	# WLB homepage keeps its existing routes; the nav page is public, while the
+	# editor and the privileged APIs need the tinyauth login (the app also
+	# rejects requests without the edge identity).
+	@home_privileged path /home/admin /home/admin/* /home/api/admin/* /home/api/services/action
+	handle @home_privileged {
+		forward_auth 127.0.0.1:3000 {
+			uri /api/auth/caddy
+			copy_headers Remote-User
+		}
+		reverse_proxy 127.0.0.1:8080
+	}
 	handle /home/* {
 		reverse_proxy 127.0.0.1:8080
 	}
