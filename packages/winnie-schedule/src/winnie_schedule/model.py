@@ -52,6 +52,7 @@ class Event:
     end: str | None
     tags: tuple[str, ...]
     text: str
+    uid: str | None
     indent: str
     bullet: str
     gap: int
@@ -102,6 +103,7 @@ class Event:
             "end": self.end,
             "tags": list(self.tags),
             "text": self.text,
+            "uid": self.uid,
             "note": self.note,
             "links": [link.to_dict() for link in links],
         }

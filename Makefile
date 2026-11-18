@@ -59,7 +59,7 @@ ANDROID_USER_HOME ?= $(ROOT)/.android-user
 JAVA_HOME ?= $(shell readlink -f "$$(command -v java)" 2>/dev/null | sed 's:/bin/java$$::')
 
 .DEFAULT_GOAL := help
-.PHONY: help audio-check api android android-kws admin admin-build start stop restart status watchdog watchdog-once news-fetch index-init index-dry index-build index-serve index-status index-search index-skill index-test index-eval cite-check schedule schedule-test schedule-skill senses senses-test senses-service senses-service-check stack-service stack-service-check stack-service-status
+.PHONY: help audio-check api android android-kws admin admin-build start stop restart status watchdog watchdog-once news-fetch index-init index-dry index-build index-serve index-status index-search index-skill index-test index-eval cite-check schedule schedule-test schedule-skill calendar-test calendar-install calendar-check calendar-status calendar-relay senses senses-test senses-service senses-service-check stack-service stack-service-check stack-service-status
 
 help: ## Show this help
 	@printf 'Winnie developer commands\n\n'
@@ -237,6 +237,22 @@ schedule-test: ## Run the schedule test suite (includes a read-only corpus check
 
 schedule-skill: ## Install the schedule Agent Skill into ~/.agents/skills/winnie-schedule
 	@PYTHONPATH='$(SCHEDULE_DIR)/src' python3 -m winnie_schedule skill install
+
+calendar-test: ## Run the schedule and calendar-sync test suites
+	@cd '$(ROOT)' && '$(API_DIR)/.venv/bin/python' -m pytest '$(ROOT)/packages/winnie-schedule/tests' -q
+	@cd '$(ROOT)' && '$(API_DIR)/.venv/bin/python' -m pytest '$(ROOT)/packages/winnie-calendar-sync/tests' -q
+
+calendar-install: ## Install/refresh Radicale, the relay tunnel and the sync timer
+	@bash '$(ROOT)/scripts/calendar-service.sh' install
+
+calendar-check: ## Diff installed calendar units and Radicale config against git
+	@bash '$(ROOT)/scripts/calendar-service.sh' diff
+
+calendar-status: ## Show calendar unit states and Radicale health
+	@bash '$(ROOT)/scripts/calendar-service.sh' status
+
+calendar-relay: ## Provision/check the markjour.com tunnel account on woodyhosted01
+	@bash '$(ROOT)/scripts/calendar-relay.sh' ${ARGS:-check}
 
 # The camera daemon needs pillow + ffmpeg + numpy; detection adds onnxruntime,
 # which lives in the package venv when it exists.

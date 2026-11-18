@@ -189,3 +189,28 @@ def test_blank_lines_inside_a_note_stay_paragraph_breaks(tmp_path: Path) -> None
     # The source lines stay untouched: only the view loses the indent.
     assert event.lines[1] == ""
     assert event.lines[2] == "    总结："
+
+
+def test_uid_marker_is_stripped_from_the_text(week_path: Path) -> None:
+    text = week_path.read_text(encoding="utf-8").replace(
+        "-   [ ] `10/06` [12:00] 单点时间",
+        "-   [ ] `10/06` [12:00] 单点时间 <!-- winnie:uid=0f3c1e5a-6b2d-4c9e-8a71-2d4f6b8c0a11 -->",
+    )
+    week_path.write_text(text, encoding="utf-8")
+    event = parse_file(week_path).day(date(2026, 10, 6)).events[0]
+    assert event.text == "单点时间"
+    assert event.uid == "0f3c1e5a-6b2d-4c9e-8a71-2d4f6b8c0a11"
+    payload = event.to_dict()
+    assert payload["uid"] == event.uid
+    assert "winnie:uid" not in payload["text"]
+
+
+def test_a_comment_that_is_not_at_the_end_is_not_a_uid(week_path: Path) -> None:
+    text = week_path.read_text(encoding="utf-8").replace(
+        "-   [ ] `10/06` [12:00] 单点时间",
+        "-   [ ] `10/06` [12:00] 单点时间 <!-- winnie:uid=0123456789abcdef --> 之后的文字",
+    )
+    week_path.write_text(text, encoding="utf-8")
+    event = parse_file(week_path).day(date(2026, 10, 6)).events[0]
+    assert event.uid is None
+    assert "winnie:uid" in event.text

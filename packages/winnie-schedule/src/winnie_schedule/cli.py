@@ -23,6 +23,7 @@ from pathlib import Path
 
 from . import editor, layout, skill
 from .editor import EditResult, ScheduleError, select_event
+from .lock import ScheduleLockError, tree_lock
 from .model import DAY_SCOPE, WEEK_SCOPE, Event, Week
 from .parser import ParseError, parse_file
 
@@ -487,10 +488,13 @@ def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
     try:
+        if getattr(args, "command", None) in {"add", "update", "delete"}:
+            with tree_lock(layout.resolve_root(args.root)):
+                return int(args.func(args))
         return int(args.func(args))
-    except ScheduleError as exc:
+    except (ScheduleError, ScheduleLockError) as exc:
         print(f"error: {exc}", file=sys.stderr)
-        return exc.exit_code
+        return getattr(exc, "exit_code", 1)
     except (ParseError, layout.LayoutError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1

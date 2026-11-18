@@ -279,3 +279,54 @@ def test_format_event_line_orders_the_tags() -> None:
         text="标题",
     )
     assert line == "-   [ ] `10/05` [每天] [周一] [09:30~10:30] [newapi] 标题"
+
+
+def test_update_preserves_a_uid_marker(week) -> None:
+    event = week.day(date(2026, 10, 6)).events[0]
+    result = editor.set_event_uid(week, event.id, "0f3c1e5a-6b2d-4c9e-8a71-2d4f6b8c0a11")
+    assert result.event.uid == "0f3c1e5a-6b2d-4c9e-8a71-2d4f6b8c0a11"
+    result = update_event(result.week, event.id, text="改过的时间点")
+    assert result.event.uid == "0f3c1e5a-6b2d-4c9e-8a71-2d4f6b8c0a11"
+    assert result.event.text == "改过的时间点"
+    assert "winnie:uid=0f3c1e5a-6b2d-4c9e-8a71-2d4f6b8c0a11" in result.event.lines[0]
+
+
+def test_set_uid_does_not_reorder_the_prefix(week) -> None:
+    event = week.day(date(2026, 10, 11)).events[0]
+    result = editor.set_event_uid(week, event.id, "0123456789abcdef")
+    assert result.event.lines[0] == "-   [ ] `10/11` [newapi] 标签在日期之后 <!-- winnie:uid=0123456789abcdef -->"
+
+
+def test_set_note_replaces_the_existing_block(week) -> None:
+    event = week.day(date(2026, 10, 6)).events[1]
+    result = editor.set_event_note(week, event.id, "新说明\n\n- 列表项")
+    assert result.changed
+    assert result.event.note == "新说明\n\n- 列表项"
+    assert "echo hi" not in result.after
+
+
+def test_move_event_to_another_week(schedule_root: Path, week) -> None:
+    other_text = """# 周安排 12 - 18
+
+### 10/12 周一
+
+-   [ ] `10/12` 已有事项
+
+### 10/13 周二
+"""
+    other_path = write_week(schedule_root, other_text, date(2026, 10, 12))
+    other = parse_file(other_path)
+    event = week.day(date(2026, 10, 6)).events[1]
+    editor.set_event_uid(week, event.id, "0f3c1e5a-6b2d-4c9e-8a71-2d4f6b8c0a11")
+    week = parse_file(week.path)
+    moved, removed = editor.move_event_to_week(week, other, event.id, date(2026, 10, 13))
+
+    source_text = week.path.read_text(encoding="utf-8")
+    target_text = other_path.read_text(encoding="utf-8")
+    assert "带代码块" not in source_text
+    assert "### 10/13 周二" in target_text
+    assert "`10/13` 带代码块" in target_text
+    assert "echo hi" in target_text
+    assert "winnie:uid=0f3c1e5a-6b2d-4c9e-8a71-2d4f6b8c0a11" in target_text
+    assert moved.event is not None and moved.event.day == date(2026, 10, 13)
+    assert removed.changed

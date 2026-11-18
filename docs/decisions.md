@@ -2923,3 +2923,58 @@ Verified: `https://eqr.hosts.d3v.cn/` returns the built console (200, title),
 `/home` still redirects to the homepage (200), the phone page
 `/api/v1/assistant/ui` 200; LAN and public `:8000`/`:5173` answer 000 while
 loopback still works; the units' drift checks pass.
+
+## Schedule/calendar sync: a marker, a hidden UID and the markjour relay (2026-11-18)
+
+**Decision.** Only a day item carrying `[日程]` is mirrored. Its time is either
+a point (`[09:30]`, default 30-minute event), a range (`[09:30~10:30]`) or
+absent (all-day). The bridge writes a trailing, invisible
+`<!-- winnie:uid=… -->` to the line and uses that value as the CalDAV `UID`.
+The calendar is a dedicated `WLB 计划` collection. Public access is only
+`https://www.markjour.com/winnie-cal/`: nginx on `woodyhosted01` proxies the
+ICP-filed domain to a restricted SSH reverse tunnel that binds
+`127.0.0.1:15232` on that host and reaches Radicale on `127.0.0.1:5232` at
+home.
+
+**Why the marker.** The owner asked for a uniform identifier so ordinary tasks
+are ignored. A tag is visible, readable and already supported by the parser;
+using "any timed item" or "all items" would either miss all-day appointments
+or turn the calendar into a task list. The three time forms are the smallest
+set that distinguishes a point, a range and an all-day item without a new
+prefix grammar.
+
+**Why a hidden UID.** `winnie-schedule` ids are positions (`…#10/05#2`); an
+edit or a cross-week move changes them. Without a stable id, a rename becomes a
+delete plus a create and the bridge has to guess identities by text. A trailing
+HTML comment is invisible in rendered Markdown, survives line moves, and is
+owned by one program.
+
+**Why the relay.** `markjour.com` is the domain with ICP filing; a new public
+hostname was not acceptable. `woodyhosted01` already terminates TLS for that
+domain, and an SSH remote forward avoids opening any port on the home host. The
+key is restricted to `permitlisten="127.0.0.1:15232"`, the account has no shell,
+and Radicale never leaves loopback. `dav.hosts.d3v.cn`, a public 5232 and a
+second Caddy site on the home host were rejected for the filing, exposure and
+protocol-discovery reasons respectively.
+
+**Rejected: a sidecar identity file.** A mapping keyed by text and date cannot
+survive a retitle reliably; a copied line or two identical titles make it
+ambiguous. The marker is the one part of the line that is program-owned.
+
+**Rejected: mirroring all calendars.** Birthdays, holidays, the imported QQ
+calendar and personal events would make the deletion guard meaningless and put
+private data into `work/`. The dedicated collection keeps the mapping finite.
+
+**Rejected: reusing the root SSH key for the tunnel.** The relay account and
+key are separate, restricted, and cannot run a command.
+
+**Security and cost reviews** are in
+[schedule-calendar-sync.md](./schedule-calendar-sync.md#8-security-review) and
+[§9](./schedule-calendar-sync.md#9-cost-review). The short version: Basic over
+TLS with a 64-hex-character password, `owner_only`, empty-calendar and volume
+deletion guards, no paid API, and an SSH relay rather than a public port.
+
+**Verified.** 131 schedule tests and 10 sync tests; public
+discovery/401/PROPFIND/PUT/GET/DELETE; one real `[日程]` item pushed with
+`TZID=Asia/Shanghai` and removed again, with the week file byte-identical to
+its backup. The client-side DAVx⁵/GNOME setup is still manual.

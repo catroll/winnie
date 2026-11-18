@@ -1,0 +1,32 @@
+# Radicale for the WLB calendar. Rendered by scripts/calendar-service.sh with
+# @STATE_DIR@, @CONFIG_DIR@ and @HOME@ replaced; the installed copy is
+# ~/.config/radicale/config.
+#
+# It binds loopback only. The public path is
+# https://www.markjour.com/winnie-cal/ -> nginx on woodyhosted01 -> an SSH
+# reverse tunnel -> 127.0.0.1:5232 here. Never expose this port directly.
+[server]
+hosts = 127.0.0.1:5232
+max_connections = 20
+max_content_length = 2000000
+max_resource_size = 262144
+timeout = 30
+
+[auth]
+type = htpasswd
+htpasswd_filename = @CONFIG_DIR@/users
+htpasswd_encryption = autodetect
+delay = 1
+cache_failed_logins_expiry = 90
+
+[storage]
+filesystem_folder = @STATE_DIR@/collections
+
+[rights]
+type = owner_only
+
+[web]
+type = none
+
+[logging]
+level = info

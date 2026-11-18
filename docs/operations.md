@@ -17,6 +17,9 @@ the admin/operator route inventory are in [admin-api.md](./admin-api.md).
 | **Redis** | `127.0.0.1:6379` | arq queue and job state | Only with the arq worker |
 | **PostgreSQL** | `127.0.0.1:5432` | Production database | Optional; SQLite is the local default |
 | **Caddy** | `:443` (public) | TLS for `eqr.hosts.d3v.cn`: built console at `/`, API at `/api`, WLB homepage at `/home` | Public access |
+| **Radicale** | `127.0.0.1:5232` | CalDAV store for the `WLB 计划` collection | Schedule sync |
+| **Calendar tunnel** | outbound SSH; remote `127.0.0.1:15232` | Reverse tunnel to the markjour nginx relay | Phone/Ubuntu CalDAV |
+| **Schedule sync** | no port; 60 s timer | `winnie-calendar-sync`: reconciles week files with the collection | Schedule sync |
 
 Notes:
 
@@ -49,6 +52,13 @@ Notes:
   browsing mail needs the database and answers `503` without it. One sweep logs
   in once and visits every folder: 126 refused rapid per-folder logins at the
   TCP level (see [mail.md](./mail.md#sync-one-login-for-the-whole-mailbox)).
+- **CalDAV has its own public path and no port on this host.** Clients use
+  `https://www.markjour.com/winnie-cal/`; nginx on `woodyhosted01` proxies the
+  ICP-filed domain to an SSH remote forward at `127.0.0.1:15232`, which reaches
+  Radicale on loopback. `scripts/calendar-service.sh` installs the Radicale,
+  tunnel and sync units; `scripts/calendar-relay.sh` provisions the remote
+  account. The design and the security/cost review are in
+  [schedule-calendar-sync.md](./schedule-calendar-sync.md).
 - **Only Caddy on :443 is public.** API, index, console dev server and room
   camera all bind `127.0.0.1`. Caddy terminates TLS with the existing
   `*.hosts.d3v.cn` certificate, serves the built console, and proxies `/api/*`

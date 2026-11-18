@@ -19,6 +19,7 @@ from typing import Any
 
 from winnie_schedule import editor, layout
 from winnie_schedule.editor import ScheduleError
+from winnie_schedule.lock import tree_lock
 from winnie_schedule.layout import LayoutError
 from winnie_schedule.model import Week
 from winnie_schedule.parser import parse_file
@@ -66,7 +67,7 @@ class ScheduleService:
         after: str | None = None,
     ) -> dict[str, Any]:
         """Insert one event into ``day``'s section, or into ``## 工作事项``."""
-        with self._lock:
+        with self._lock, tree_lock(self.root):
             week = self._load(day)
             result = editor.add_event(
                 week,
@@ -96,7 +97,7 @@ class ScheduleService:
         move_to: str | None = None,
     ) -> dict[str, Any]:
         """Change one event; ``time`` of ``""`` clears the time tag."""
-        with self._lock:
+        with self._lock, tree_lock(self.root):
             week = self._load(week_date)
             start: object = editor.UNSET
             end: object = editor.UNSET
@@ -118,7 +119,7 @@ class ScheduleService:
 
     def delete(self, *, week_date: date, event_id: str) -> dict[str, Any]:
         """Remove one event and the lines that belong to it."""
-        with self._lock:
+        with self._lock, tree_lock(self.root):
             week = self._load(week_date)
             result = editor.delete_event(week, event_id)
             payload = self._mutation(result)

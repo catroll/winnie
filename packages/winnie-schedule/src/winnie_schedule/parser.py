@@ -46,6 +46,9 @@ TIME_RANGE_RE = re.compile(
 )
 TIME_SINGLE_RE = re.compile(r"^(?P<start>\d{1,2})[:.](?P<start_min>\d{2})$")
 WEEKDAY_TAG_RE = re.compile(r"^周[一二三四五六日天]$")
+# A trailing HTML comment, written by the calendar bridge, is an invisible
+# stable id for the item. It is not part of the text the owner sees.
+UID_RE = re.compile(r"[ \t]*<!--\s*winnie:uid=(?P<uid>[A-Za-z0-9_-]{8,64})\s*-->[ \t]*$")
 
 NORMALIZED_WEEKDAYS = {"周天": "周日"}
 
@@ -141,6 +144,7 @@ def parse_week(path: Path, text: str) -> Week:
                 end=item["end"],
                 tags=tuple(item["tags"]),
                 text=item["text"],
+                uid=item["uid"],
                 indent=item["indent"],
                 bullet=item["bullet"],
                 gap=item["gap"],
@@ -257,6 +261,11 @@ def _parse_item(line: str) -> dict[str, object] | None:
             every = True
         elif value:
             tags.append(value)
+    uid = None
+    uid_body = body
+    if marker := UID_RE.search(body):
+        uid = marker["uid"]
+        uid_body = body[: marker.start()].rstrip()
     return {
         "done": match["mark"] in "xX",
         "date_tag": date_tag,
@@ -265,7 +274,8 @@ def _parse_item(line: str) -> dict[str, object] | None:
         "start": start,
         "end": end,
         "tags": tags,
-        "text": body.strip(),
+        "text": uid_body.strip(),
+        "uid": uid,
         "indent": match["indent"],
         "bullet": match["bullet"],
         "gap": len(match["gap"]),

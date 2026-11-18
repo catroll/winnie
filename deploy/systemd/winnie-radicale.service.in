@@ -1,0 +1,17 @@
+# Radicale, the shared CalDAV store for the WLB schedule.
+#
+# Installed by scripts/calendar-service.sh from deploy/systemd/*.in; edit the
+# template in git, not ~/.config/systemd/user/winnie-radicale.service.
+[Unit]
+Description=Radicale CalDAV (WLB schedule)
+Documentation=file://@ROOT@/docs/schedule-calendar-sync.md
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=@RADICALE_VENV@/bin/radicale --config @CONFIG_DIR@/config
+Restart=always
+RestartSec=3
+
+[Install]
+WantedBy=default.target

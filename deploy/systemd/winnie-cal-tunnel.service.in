@@ -1,0 +1,19 @@
+# Reverse tunnel that makes the local Radicale reachable from the markjour
+# web host, the only public entry point (ICP filing).
+#
+# Key-only, no shell on the remote, remote listen restricted to 127.0.0.1:15232.
+# Installed by scripts/calendar-service.sh.
+[Unit]
+Description=CalDAV reverse tunnel to woodyhosted01 (markjour.com relay)
+Documentation=file://@ROOT@/docs/schedule-calendar-sync.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ssh -F @HOME@/.ssh/config -i @HOME@/.ssh/winnie-cal-relay -N -T -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o IdentitiesOnly=yes -o ControlMaster=no -o ControlPath=none -R 127.0.0.1:15232:127.0.0.1:5232 winnie-cal@woodyhosted01.hosts.d3v.cn
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target

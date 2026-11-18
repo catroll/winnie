@@ -1,0 +1,122 @@
+"""Build and update ``VEVENT`` resources from canonical items."""
+
+from __future__ import annotations
+
+from datetime import date, datetime, time, timedelta, timezone as dt_timezone
+from zoneinfo import ZoneInfo
+
+from icalendar import Calendar, Event, Timezone
+
+from .canonical import Item
+
+
+class ICSBuildError(ValueError):
+    """An existing resource cannot be updated safely."""
+
+
+def build_calendar(
+    item: Item,
+    *,
+    timezone: ZoneInfo,
+    default_duration_minutes: int,
+    done_policy: str,
+    existing: bytes | None = None,
+) -> bytes:
+    """Return the complete ``VCALENDAR`` for ``item``.
+
+    With ``existing`` the same component is updated, so alarms, attendees,
+    location and any other calendar-owned property survive a Markdown edit.
+    """
+    calendar, component = _load(existing, uid=item.uid)
+    if "PRODID" not in calendar:
+        calendar.add("prodid", "-//Winnie//Schedule Sync//EN")
+    if "VERSION" not in calendar:
+        calendar.add("version", "2.0")
+
+    _set(component, "UID", item.uid)
+    _set(component, "SUMMARY", item.summary)
+    if item.note:
+        _set(component, "DESCRIPTION", item.note)
+    else:
+        component.pop("DESCRIPTION", None)
+    component.pop("CATEGORIES", None)
+    if item.tags:
+        component.add("CATEGORIES", list(item.tags))
+
+    component.pop("DTSTART", None)
+    component.pop("DTEND", None)
+    if item.all_day:
+        component.add("DTSTART", item.date)
+        component.add("DTEND", item.date + timedelta(days=1))
+    else:
+        if item.start is None:
+            raise ICSBuildError("a timed item needs a start")
+        start = _at(item.date, item.start, timezone)
+        end = _at(item.date, item.end or item.start, timezone)
+        if end <= start:
+            raise ICSBuildError("a timed item must end after it starts")
+        component.add("DTSTART", start)
+        component.add("DTEND", end)
+
+    component.pop("X-WINNIE-DONE", None)
+    component.add("X-WINNIE-DONE", "TRUE" if item.done else "FALSE")
+    _apply_done_policy(component, item, done_policy)
+
+    sequence = component.get("SEQUENCE")
+    try:
+        next_sequence = int(sequence or 0) + 1
+    except (TypeError, ValueError):
+        next_sequence = 1
+    _set(component, "SEQUENCE", next_sequence)
+    now = datetime.now(dt_timezone.utc)
+    _set(component, "DTSTAMP", now)
+    _set(component, "LAST-MODIFIED", now)
+    if "CREATED" not in component:
+        component.add("CREATED", now)
+
+    if not item.all_day and not any(
+        getattr(sub, "name", "") == "VTIMEZONE" for sub in calendar.subcomponents
+    ):
+        calendar.subcomponents.insert(
+            0,
+            Timezone.from_tzinfo(timezone, first_date=date(1990, 1, 1), last_date=date(2100, 1, 1)),
+        )
+    return calendar.to_ical()
+
+
+def _load(existing: bytes | None, *, uid: str) -> tuple[Calendar, Event]:
+    if existing is None:
+        calendar = Calendar()
+        component = Event()
+        calendar.add_component(component)
+        return calendar, component
+    try:
+        calendar = Calendar.from_ical(existing)
+    except Exception as exc:  # icalendar raises several parser types
+        raise ICSBuildError(f"cannot parse the existing resource: {exc}") from exc
+    for sub in calendar.walk("VEVENT"):
+        if str(sub.get("UID") or "").strip() == uid:
+            return calendar, sub
+    raise ICSBuildError(f"the resource does not contain UID {uid}")
+
+
+def _set(component, name: str, value) -> None:
+    component.pop(name, None)
+    component.add(name, value)
+
+
+def _at(day: date, clock: str, timezone: ZoneInfo) -> datetime:
+    hour, minute = (int(part) for part in clock.split(":"))
+    return datetime.combine(day, time(hour, minute), tzinfo=timezone)
+
+
+def _apply_done_policy(component, item: Item, done_policy: str) -> None:
+    if done_policy == "keep":
+        return
+    if done_policy == "cancel":
+        _set(component, "STATUS", "CANCELLED" if item.done else "CONFIRMED")
+        return
+    if done_policy == "transparent":
+        _set(component, "TRANSP", "TRANSPARENT" if item.done else "OPAQUE")
+        return
+    raise ICSBuildError(f"unknown done policy: {done_policy}")

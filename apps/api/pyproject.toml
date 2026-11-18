@@ -28,6 +28,7 @@ dependencies = [
     "winnie-phone",
     "winnie-proactive",
     "winnie-schedule",
+    "winnie-calendar-sync",
     "winnie-push",
     "winnie-llm",
     "winnie-mail",
@@ -46,6 +47,7 @@ winnie-news = { path = "../../packages/winnie-news", editable = true }
 winnie-phone = { path = "../../packages/winnie-phone", editable = true }
 winnie-proactive = { path = "../../packages/winnie-proactive", editable = true }
 winnie-schedule = { path = "../../packages/winnie-schedule", editable = true }
+winnie-calendar-sync = { path = "../../packages/winnie-calendar-sync", editable = true }
 winnie-push = { path = "../../packages/winnie-push", editable = true }
 winnie-llm = { path = "../../packages/winnie-llm", editable = true }
 winnie-mail = { path = "../../packages/winnie-mail", editable = true }

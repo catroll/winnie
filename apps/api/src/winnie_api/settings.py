@@ -74,6 +74,32 @@ class ScheduleConfig(BaseModel):
     root: str = "~/Projects/Mine/WLB"
 
 
+class ScheduleSyncConfig(BaseModel):
+    """The CalDAV bridge between the weekly schedule and the WLB calendar.
+
+    Disabled by default like the schedule itself. The password never lives in
+    this file: it is read from ``password_env`` (usually ``apps/api/.env``).
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = False
+    url: str = "http://127.0.0.1:5232"
+    collection: str = "/winnie/wlb/"
+    username: str = "winnie"
+    password_env: str = "WINNIE_CALDAV_PASSWORD"
+    scope_tag: str = "日程"
+    timezone: str = "Asia/Shanghai"
+    window_back_weeks: int = 8
+    window_forward_weeks: int = 16
+    default_duration_minutes: int = 30
+    done_policy: str = "keep"
+    max_deletions_per_cycle: int = 3
+    max_deletion_fraction: float = 0.2
+    state_dir: str = "../../data/schedule-sync"
+    timeout_seconds: float = 20.0
+
+
 class AIConfig(BaseModel):
     """The admin-managed AI registry and feature bindings.
 
@@ -107,6 +133,7 @@ class Settings(BaseModel):
     index: IndexConfig = Field(default_factory=IndexConfig)
     senses: SensesConfig = Field(default_factory=SensesConfig)
     schedule: ScheduleConfig = Field(default_factory=ScheduleConfig)
+    schedule_sync: ScheduleSyncConfig = Field(default_factory=ScheduleSyncConfig)
     ai: AIConfig = Field(default_factory=AIConfig)
     usage: UsageConfig = Field(default_factory=UsageConfig)
     mail: MailConfig = Field(default_factory=MailConfig)
@@ -155,6 +182,9 @@ class Settings(BaseModel):
 
     def resolve_schedule_root(self) -> Path:
         return _resolve_path(self.schedule.root)
+
+    def resolve_schedule_sync_state_dir(self) -> Path:
+        return _resolve_path(self.schedule_sync.state_dir)
 
     def resolve_proactive_root(self) -> Path:
         return _resolve_path(self.proactive.root)

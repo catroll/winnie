@@ -29,7 +29,7 @@ from pathlib import Path
 
 from .layout import WEEKDAY_LABELS
 from .model import DAY_SCOPE, WEEK_SCOPE, Event, Section, Week
-from .parser import parse_file, parse_week
+from .parser import UID_RE, parse_file, parse_week
 
 TIME_RE = re.compile(r"^(?P<start>\d{1,2}):(?P<start_min>\d{2})(?:[~-](?P<end>\d{1,2}):(?P<end_min>\d{2}))?$")
 WEEK_ITEM_SECTION = "工作事项"
@@ -141,6 +141,7 @@ def format_event_line(
     end: str | None = None,
     tags: tuple[str, ...] | list[str] = (),
     text: str = "",
+    uid: str | None = None,
 ) -> str:
     """Render the first line of an event, in the order the corpus uses."""
     parts: list[str] = []
@@ -156,7 +157,10 @@ def format_event_line(
     if text:
         parts.append(text)
     head = f"{bullet}{' ' * gap}[{'x' if done else ' '}]"
-    return f"{head} {' '.join(parts)}" if parts else head
+    line = f"{head} {' '.join(parts)}" if parts else head
+    if uid:
+        line += f" <!-- winnie:uid={uid} -->"
+    return line
 
 
 def _split_text(text: str) -> list[str]:
@@ -300,6 +304,7 @@ def add_event(
     every: bool = False,
     tags: tuple[str, ...] = (),
     done: bool = False,
+    uid: str | None = None,
     after: str | None = None,
     at_top: bool = False,
     dry_run: bool = False,
@@ -341,6 +346,7 @@ def add_event(
         end=end,
         tags=tags,
         text=text,
+        uid=uid,
     )
     new_lines = _split_text(rendered)
     if after is not None:
@@ -378,7 +384,9 @@ def update_event(
     tags_add: tuple[str, ...] = (),
     tags_remove: tuple[str, ...] = (),
     done: object = UNSET,
+    uid: object = UNSET,
     note: str | None = None,
+    note_replace: str | None = None,
     move_to: date | None = None,
     dry_run: bool = False,
 ) -> EditResult:
@@ -407,6 +415,7 @@ def update_event(
         new_weekday = _weekday_of(target_day)
     new_every = event.every if every is UNSET else bool(every)
     new_done = event.done if done is UNSET else bool(done)
+    new_uid = event.uid if uid is UNSET else (str(uid) or None)
     new_text = event.text if text is UNSET else str(text)
     new_tags = [tag for tag in event.tags if tag not in tags_remove]
     for tag in tags_add:
@@ -430,10 +439,13 @@ def update_event(
         end=new_end,
         tags=tuple(new_tags),
         text=new_text,
+        uid=new_uid,
     )
     block = list(event.lines)
     block[0] = rebuilt
-    if note:
+    if note_replace is not None:
+        block = [rebuilt] + (_note_lines(note_replace) if note_replace.strip() else [])
+    elif note:
         block.extend(_note_lines(note))
 
     if move_to is not None and event.day != move_to:
@@ -452,6 +464,113 @@ def update_event(
         message = "updated event"
 
     return _finish(week, before, dry_run=dry_run, line=index, message=message)
+
+
+def set_event_note(week: Week, event_id: str, note: str, *, dry_run: bool = False) -> EditResult:
+    """Replace the indented block of one event with ``note``.
+
+    The CLI's ``--note`` appends; synchronization needs to replace, because a
+    note edited on the calendar must remove lines the owner deleted there.
+    """
+    _require_editable(week)
+    before = week.render()
+    event = select_event(week, event_id)
+    block = [event.lines[0]]
+    if note.strip():
+        block.extend(_note_lines(note))
+    week.lines[event.line_start : event.line_end] = block
+    return _finish(week, before, dry_run=dry_run, line=event.line_start, message="updated note")
+
+
+def set_event_uid(week: Week, event_id: str, uid: str | None, *, dry_run: bool = False) -> EditResult:
+    """Attach or remove the trailing calendar UID without rebuilding the prefix.
+
+    The line is edited directly, so tags the owner wrote in a non-canonical
+    order are left exactly as they are; only the trailing comment changes.
+    """
+    _require_editable(week)
+    before = week.render()
+    event = select_event(week, event_id)
+    if event.uid == uid:
+        return _finish(week, before, dry_run=dry_run, line=event.line_start, message="uid unchanged")
+    first = UID_RE.sub("", event.lines[0]).rstrip()
+    week.lines[event.line_start] = f"{first} <!-- winnie:uid={uid} -->" if uid else first
+    return _finish(week, before, dry_run=dry_run, line=event.line_start, message="updated uid")
+
+
+def move_event_to_week(
+    source: Week,
+    target: Week,
+    event_id: str,
+    target_day: date,
+    *,
+    dry_run: bool = False,
+) -> tuple[EditResult, EditResult]:
+    """Move one day event into another week file, keeping its block and UID.
+
+    The target file is written first and the source second. A crash between
+    the two writes leaves the event in both files; the bridge treats that as a
+    duplicate UID and keeps one, so the operation is retryable rather than
+    silently lossy.
+    """
+    if source.path == target.path:
+        raise ScheduleError("source and target are the same week; use update_event(move_to=...)")
+    _require_editable(source)
+    _require_editable(target)
+    source_before = source.render()
+    target_before = target.render()
+    event = select_event(source, event_id)
+    if event.scope != DAY_SCOPE or event.day is None:
+        raise ScheduleError("only a day event can move between weeks")
+    target_section = _day_or_fail(target, target_day)
+    weekday = _weekday_of(target_day) if event.weekday_tag else None
+    rebuilt = format_event_line(
+        bullet=event.bullet,
+        gap=event.gap,
+        done=event.done,
+        date_tag=f"{target_day:%m/%d}",
+        every=event.every,
+        weekday=weekday,
+        start=event.start,
+        end=event.end,
+        tags=event.tags,
+        text=event.text,
+        uid=event.uid,
+    )
+    block = list(event.lines)
+    block[0] = rebuilt
+    index = _block_end(target, target_section.events, target_section.line_start)
+    index = _insert(target, index, block, at_block_end=True)
+    del source.lines[event.line_start : event.line_end]
+    _remove_trailing_blank(source, event.line_start)
+
+    target_after = target.render()
+    source_after = source.render()
+    if not dry_run:
+        _write(target.path, target_after)
+        _write(source.path, source_after)
+    target_week = parse_week(target.path, target_after)
+    source_week = parse_week(source.path, source_after)
+    moved = next((item for item in target_week.all_events() if item.line_start == index), None)
+    return (
+        EditResult(
+            path=target.path,
+            before=target_before,
+            after=target_after,
+            week=target_week,
+            event=moved,
+            message=f"moved event into {target.path.stem}",
+            dry_run=dry_run,
+        ),
+        EditResult(
+            path=source.path,
+            before=source_before,
+            after=source_after,
+            week=source_week,
+            message=f"removed moved event from {source.path.stem}",
+            dry_run=dry_run,
+        ),
+    )
 
 
 def _note_lines(note: str) -> list[str]:

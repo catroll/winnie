@@ -385,6 +385,28 @@ schedule:
   enabled: true
   root: ~/Projects/Mine/WLB
 
+# Calendar bridge (packages/winnie-calendar-sync). Only a [日程] item in the
+# weekly schedule is mirrored; its UID lives in an invisible trailing comment.
+# The dedicated "WLB 计划" collection is reached over loopback here; the public
+# path is the markjour nginx relay, never this port. The password is read from
+# WINNIE_CALDAV_PASSWORD in apps/api/.env.
+schedule_sync:
+  enabled: true
+  url: http://127.0.0.1:5232
+  collection: /winnie/wlb/
+  username: winnie
+  password_env: WINNIE_CALDAV_PASSWORD
+  scope_tag: 日程
+  timezone: Asia/Shanghai
+  window_back_weeks: 8
+  window_forward_weeks: 16
+  default_duration_minutes: 30
+  done_policy: keep
+  max_deletions_per_cycle: 3
+  max_deletion_fraction: 0.2
+  state_dir: ../../data/schedule-sync
+  timeout_seconds: 20
+
 # Personal projects (packages/winnie-projects). Several projects, each with
 # tasks and groups. A software project uses a group as a version; deleting a
 # group returns its tasks to the backlog. The rows live in the application

@@ -1,0 +1,17 @@
+# One schedule/calendar reconciliation cycle. Started by the timer below.
+#
+# Oneshot: a slow cycle cannot overlap the next tick. The bridge also holds an
+# flock on the schedule tree, which serializes it against console edits.
+[Unit]
+Description=Reconcile the WLB schedule with the WLB CalDAV calendar
+Documentation=file://@ROOT@/docs/schedule-calendar-sync.md
+After=network-online.target winnie-radicale.service winnie-cal-tunnel.service
+Wants=winnie-radicale.service winnie-cal-tunnel.service
+
+[Service]
+Type=oneshot
+WorkingDirectory=@ROOT@/apps/api
+EnvironmentFile=-@ROOT@/apps/api/.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@ROOT@/apps/api/.venv/bin/python @ROOT@/scripts/schedule-sync.py --json
+TimeoutStartSec=120

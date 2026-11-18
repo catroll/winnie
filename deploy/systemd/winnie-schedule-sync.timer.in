@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the WLB schedule/calendar sync every minute
+Documentation=file://@ROOT@/docs/schedule-calendar-sync.md
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=60s
+AccuracySec=5s
+Persistent=true
+Unit=winnie-schedule-sync.service
+
+[Install]
+WantedBy=timers.target
