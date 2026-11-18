@@ -106,7 +106,13 @@ Cite path:line for every claim taken from a document, and quote the sentence
 instead of paraphrasing it. If two notes disagree, show both with their dates
 rather than picking one. A zero-result search is not proof the fact is absent:
 retry with one or two different keywords, then say you could not find it rather
-than that it does not exist.""",
+than that it does not exist.
+
+Put two or three paraphrases in one call (`queries`) instead of issuing several
+calls in a row. Two searches are normally enough: when both only return notes
+about something else, those hits are misses, so answer from what you have and
+say what you could not find. Do not keep re-searching the same question with
+new synonyms, and do not read a whole long file to look for one sentence.""",
     tools=("search_documents", "read_document"),
     permissions=("index:read",),
     scheduled_safe=True,

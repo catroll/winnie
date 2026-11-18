@@ -16,6 +16,19 @@ from winnie_chat.skill import SkillRegistry
 
 logger = logging.getLogger(__name__)
 
+_STOP_FALLBACK = "I stopped because the tool-call budget for one turn ran out."
+
+# Sent as one last user message when the tool budget is spent. The loop is
+# bounded on purpose, but the owner should still get an answer from the results
+# already gathered instead of a bare stop message. Tools are withheld so the
+# model cannot ask for another round it will not get.
+_CLOSING_PROMPT = (
+    "The tool budget for this turn is spent: no further tool call will run. "
+    "Answer the user's message now from what is already above. If those results "
+    "do not contain the answer, say plainly what you could not find and what you "
+    "did find, and do not ask for another search."
+)
+
 
 class ChatModelError(RuntimeError):
     """The configured model could not produce a turn."""
@@ -72,14 +85,15 @@ class ChatEngine:
                 break
             if rounds >= self.max_tool_rounds:
                 logger.warning(
-                    "tool-call budget exhausted after %s rounds in %s",
+                    "tool-call budget exhausted after %s rounds in %s; "
+                    "closing with a tool-free answer",
                     rounds,
                     turn.conversation_id,
                 )
-                text = (
-                    result.text.strip()
-                    or "I stopped because the tool-call budget for one turn ran out."
+                text, closing_usage = await self._closing_answer(
+                    messages, result.text
                 )
+                usage += closing_usage
                 break
             rounds += 1
             messages.append(result.message)
@@ -174,16 +188,39 @@ class ChatEngine:
                 break
             if rounds >= self.max_tool_rounds:
                 logger.warning(
-                    "tool-call budget exhausted after %s rounds in %s",
+                    "tool-call budget exhausted after %s rounds in %s; "
+                    "closing with a tool-free answer",
                     rounds,
                     turn.conversation_id,
                 )
-                stop = (
-                    result.text.strip()
-                    or "I stopped because the tool-call budget for one turn ran out."
-                )
-                emitted.append(stop)
-                yield ChatEvent(kind="token", text=stop)
+                closing = [
+                    *messages,
+                    {"role": "user", "content": _CLOSING_PROMPT},
+                ]
+                closure: list[str] = []
+                closing_result: ModelResult | None = None
+                try:
+                    async for part in self._stream_round(closing, None):
+                        if part.result is not None:
+                            closing_result = part.result
+                            usage += float(part.result.usage.quantity)
+                        elif part.text:
+                            closure.append(part.text)
+                            emitted.append(part.text)
+                            yield ChatEvent(kind="token", text=part.text)
+                except ChatModelError:
+                    logger.exception("the closing answer without tools failed")
+                if not "".join(closure).strip():
+                    # A model that does not stream its closing text still has
+                    # to be heard; the last round's text and the stop sentence
+                    # are only the fallbacks after that.
+                    tail = (
+                        (closing_result.text if closing_result is not None else "")
+                        or result.text
+                        or _STOP_FALLBACK
+                    ).strip()
+                    emitted.append(tail)
+                    yield ChatEvent(kind="token", text=tail)
                 break
             rounds += 1
             messages.append(result.message)
@@ -227,10 +264,35 @@ class ChatEngine:
             usage_tokens=usage,
         )
 
+    async def _closing_answer(
+        self, messages: list[dict[str, Any]], last_text: str
+    ) -> tuple[str, float]:
+        """One tool-free model call so an exhausted budget still answers.
+
+        The budget bounds the loop; it is not a reason to hand the owner a bare
+        stop message. The model is asked to answer from the results it already
+        has and to name what is missing, and ``last_text`` (whatever it said in
+        the final round) is the fallback if this call fails too.
+        """
+        followup = [*messages, {"role": "user", "content": _CLOSING_PROMPT}]
+        try:
+            result = await self.model.chat(followup, tools=None)
+        except Exception:  # noqa: BLE001 - the turn still ends with last_text
+            logger.exception("the closing answer without tools failed")
+            return last_text.strip() or _STOP_FALLBACK, 0.0
+        text = result.text.strip() or last_text.strip() or _STOP_FALLBACK
+        return text, float(result.usage.quantity)
+
     async def _stream_round(
-        self, messages: list[dict[str, Any]], schemas: list[dict[str, Any]]
+        self,
+        messages: list[dict[str, Any]],
+        schemas: list[dict[str, Any]] | None,
     ) -> AsyncIterator[Any]:
-        """One model round, streamed when the model supports it."""
+        """One model round, streamed when the model supports it.
+
+        ``schemas`` is ``None`` for the closing answer after an exhausted tool
+        budget: the same call, with the tools withheld.
+        """
         stream = getattr(self.model, "stream", None)
         if stream is None:
             try:

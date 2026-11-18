@@ -460,8 +460,11 @@ disabled skill stays listed so the owner can see what is off.
 
 Bounds and failure behaviour:
 
-- `max_tool_rounds` defaults to 4. Exhausting it produces the last text or an
-  explicit error, never an unbounded loop.
+- `max_tool_rounds` defaults to 4 (the schema caps it at 10). Reaching it ends
+  the tool loop and makes one more model call **without tools** that answers from
+  the results already gathered and names what could not be found; only if that
+  call fails does the turn fall back to the model's last text or an explicit stop
+  message. There is never an unbounded loop.
 - Tool arguments are JSON; invalid JSON is an error string returned to the
   model, not a crash.
 - Tool output is truncated to `max_tool_output_chars` before it enters the

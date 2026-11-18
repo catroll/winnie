@@ -240,9 +240,46 @@ async def test_tool_budget_stops_the_loop() -> None:
         max_tool_rounds=2,
     )
     result = await engine.run(_turn())
-    assert model.calls == 3
+    # Two tool rounds plus the closing call; the closing model has no prose to
+    # give (it answers with another tool call), so the explicit stop sentence
+    # is the only thing left.
+    assert model.calls == 4
     assert result.tools_used == ("echo", "echo")
     assert "tool-call budget" in result.text
+
+
+async def test_exhausted_budget_answers_without_tools() -> None:
+    """The cap bounds the loop, not the answer: the last call is tool-free and
+    the owner gets what the gathered results support."""
+
+    class _LoopThenAnswer:
+        name = "loop-answer"
+
+        def __init__(self) -> None:
+            self.calls = 0
+            self.tool_lists: list[Any] = []
+
+        async def chat(self, messages, tools=None):
+            self.calls += 1
+            self.tool_lists.append(tools)
+            if tools is None:
+                assert "no further tool call will run" in messages[-1]["content"]
+                return _text("孙盼是孙秀的亲戚，见 Family/sunxiu.md:19-29。")
+            return _tool_result("echo", {"text": str(self.calls)})
+
+    model = _LoopThenAnswer()
+    engine = ChatEngine(
+        registry=SkillRegistry([_FakeSkill()]),
+        model=model,
+        max_tool_rounds=2,
+    )
+    result = await engine.run(_turn())
+
+    assert model.calls == 4
+    assert model.tool_lists[0] is not None and model.tool_lists[-1] is None
+    assert result.text == "孙盼是孙秀的亲戚，见 Family/sunxiu.md:19-29。"
+    assert "tool-call budget" not in result.text
+    assert result.tools_used == ("echo", "echo")
 
 
 def test_prompt_lists_only_enabled_skills_and_pending() -> None:
@@ -412,3 +449,89 @@ async def test_run_stream_announces_a_tool_and_keeps_the_final_text() -> None:
     assert events[1].text == "done"
     assert events[-1].tools_used == ("echo",)
     assert skill.calls
+
+
+class _StreamingLoopThenAnswer:
+    """Streams a tool call round after round, then prose when tools are gone."""
+
+    name = "stream-loop"
+
+    def __init__(self) -> None:
+        self.calls = 0
+        self.tool_lists: list[Any] = []
+
+    async def chat(self, messages, tools=None):  # pragma: no cover - stream only
+        raise AssertionError("the engine must use stream()")
+
+    async def stream(self, messages, tools=None):
+        self.calls += 1
+        self.tool_lists.append(tools)
+        if tools is None:
+            answer = "只找到了孙秀的笔记，孙盼只在一处出现。"
+            yield StreamPart(text=answer)
+            yield StreamPart(
+                result=ChatResult(
+                    text=answer,
+                    tool_calls=(),
+                    model="streaming",
+                    usage=Usage(provider="streaming", unit="token", quantity=5),
+                    message={"role": "assistant", "content": answer},
+                )
+            )
+            return
+        yield StreamPart(result=_tool_result("echo", {"text": str(self.calls)}))
+
+
+async def test_run_stream_closes_an_exhausted_budget_without_tools() -> None:
+    model = _StreamingLoopThenAnswer()
+    engine = ChatEngine(
+        registry=SkillRegistry([_FakeSkill()]),
+        model=model,
+        max_tool_rounds=1,
+    )
+    events = [event async for event in engine.run_stream(_turn())]
+
+    assert model.tool_lists[-1] is None
+    assert model.calls == 3
+    assert events[-1].kind == "done"
+    assert events[-1].text == "只找到了孙秀的笔记，孙盼只在一处出现。"
+    assert "tool-call budget" not in events[-1].text
+    assert events[-1].tools_used == ("echo",)
+    assert events[-1].usage_tokens == 5
+
+
+class _StreamingResultOnly:
+    """Streams only the final result, so the closing text has no token part."""
+
+    name = "stream-result"
+
+    async def chat(self, messages, tools=None):  # pragma: no cover - stream only
+        raise AssertionError("the engine must use stream()")
+
+    async def stream(self, messages, tools=None):
+        if tools is None:
+            text = "只能确认这些：笔记里没有更多。"
+            yield StreamPart(
+                result=ChatResult(
+                    text=text,
+                    tool_calls=(),
+                    model="streaming",
+                    usage=Usage(provider="streaming", unit="token", quantity=2),
+                    message={"role": "assistant", "content": text},
+                )
+            )
+            return
+        yield StreamPart(result=_tool_result("echo", {"text": "x"}))
+
+
+async def test_run_stream_uses_a_result_only_closing_answer() -> None:
+    engine = ChatEngine(
+        registry=SkillRegistry([_FakeSkill()]),
+        model=_StreamingResultOnly(),
+        max_tool_rounds=1,
+    )
+    events = [event async for event in engine.run_stream(_turn())]
+
+    assert events[-1].kind == "done"
+    assert events[-1].text == "只能确认这些：笔记里没有更多。"
+    assert "tool-call budget" not in events[-1].text
