@@ -8,6 +8,8 @@ export interface StoredSession {
   user: User;
   /** True when the session was written to localStorage ("Remember me"). */
   persistent: boolean;
+  /** True when the identity comes from the tinyauth gate (no Winnie token). */
+  proxy?: boolean;
 }
 
 function parse(raw: string | null, persistent: boolean): StoredSession | null {
@@ -29,6 +31,7 @@ function parse(raw: string | null, persistent: boolean): StoredSession | null {
       expiresAt: value.expiresAt,
       user: value.user,
       persistent,
+      proxy: value.proxy === true,
     };
   } catch {
     return null;

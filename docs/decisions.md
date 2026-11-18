@@ -3010,3 +3010,24 @@ password now exposes contacts as well as events.
 **Verified.** `.well-known/carddav` 301; unauthenticated 401; `MKCOL` 201 for
 the address book; test vCard `PUT` 201, `GET` with `UID`/`FN`/`TEL`, `DELETE`
 200; the calendar path still answers.
+
+## Deployments behind the tinyauth gate (2026-11-18)
+
+The console and the phone API now sit behind Caddy's `forward_auth`, which
+turns a tinyauth login into a `Remote-User` header. Two settings control how
+Winnie consumes it:
+
+- `auth.trust_proxy` (default off): `get_current_user` accepts `Remote-User`
+  only when the request comes from a loopback address. Caddy connects to the
+  loopback-only API, so a network client cannot forge the header; a bearer
+  token still wins when present.
+- `auth.local_login` (default on): set to false once the gate is the only
+  entry point. `/api/v1/auth/login` then answers 403 and the console hides the
+  password form, because the password lives in tinyauth.
+
+The console treats a successful token-less `/auth/me` as a proxy session
+(`StoredSession.proxy`), skips the login page, and omits the bearer header.
+Signing out of that session cannot end the tinyauth session, so it sends the
+browser to the portal instead. The `/api/*` handlers stay behind Winnie's own
+bearer auth: the phone client and the gateway keys cannot complete a browser
+login, and Caddy deliberately does not gate those paths.

@@ -28,6 +28,8 @@ interface AuthContextValue {
   /** True when the current account may use operator-only routes. */
   isAdmin: boolean;
   expiresAt: string | null;
+  /** True when the identity comes from the tinyauth gate, not a Winnie token. */
+  proxy: boolean;
   /** True while the stored session is being validated against the API. */
   checking: boolean;
   /** A one-off message for the login page, e.g. after a password change. */
@@ -85,10 +87,36 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // Validate the stored token once at startup. A network failure keeps the
   // cached session (the token may still be valid); only a 401 signs out.
   useEffect(() => {
+    let alive = true;
     const stored = readSession();
     if (!stored) {
-      setState({ session: null, checking: false });
-      return;
+      // No Winnie token: the tinyauth gate may still identify us. A 401 means
+      // there is no proxy identity either, so the login page is correct.
+      setState({ session: null, checking: true });
+      api
+        .meAnonymous()
+        .then((user) => {
+          if (!alive) {
+            return;
+          }
+          const session: StoredSession = {
+            token: '',
+            expiresAt: new Date(Date.now() + 24 * 60 * 60 * 1000).toISOString(),
+            user,
+            persistent: false,
+            proxy: true,
+          };
+          writeSession(session);
+          setState({ session, checking: false });
+        })
+        .catch(() => {
+          if (alive) {
+            setState({ session: null, checking: false });
+          }
+        });
+      return () => {
+        alive = false;
+      };
     }
     if (isExpired(stored)) {
       clearSession();
@@ -97,7 +125,6 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
 
     setState({ session: stored, checking: true });
-    let alive = true;
     api
       .me()
       .then((user) => {
@@ -142,15 +169,23 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   );
 
   const logout = useCallback(async () => {
+    const wasProxy = state.session?.proxy === true;
     try {
-      await api.logout();
+      if (!wasProxy) {
+        await api.logout();
+      }
     } catch {
       // The local session is cleared even when the server cannot be reached.
     }
     clearSession();
     setFlash(null);
     setState({ session: null, checking: false });
-  }, []);
+    if (wasProxy) {
+      // The Winnie logout cannot end the tinyauth session; send the browser to
+      // the portal so the user can sign out there.
+      window.location.assign('https://auth.eqr.hosts.d3v.cn/');
+    }
+  }, [state.session]);
 
   const changePassword = useCallback(
     async (currentPassword: string, newPassword: string) => {
@@ -170,6 +205,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       user: state.session?.user ?? null,
       isAdmin: state.session?.user.role === 'admin',
       expiresAt: state.session?.expiresAt ?? null,
+      proxy: state.session?.proxy === true,
       checking: state.checking,
       flash,
       login,

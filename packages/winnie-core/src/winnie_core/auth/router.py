@@ -70,6 +70,11 @@ async def login(
     payload: LoginRequest,
     service: AuthService = Depends(get_service),
 ) -> TokenRead:
+    if not getattr(service.config, "local_login", True):
+        raise HTTPException(
+            status_code=403,
+            detail="local sign-in is disabled; sign in through https://auth.eqr.hosts.d3v.cn/",
+        )
     try:
         user, token, expires_at = await service.login(
             username=payload.username,

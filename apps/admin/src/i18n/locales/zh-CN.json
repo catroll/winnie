@@ -1212,5 +1212,8 @@
   "Move to": "移动到",
   "Ungrouped": "未分组",
   "Delete this task?": "删除这个任务？",
-  "The project was not found.": "没有找到这个项目。"
+  "The project was not found.": "没有找到这个项目。",
+  "Managed by tinyauth": "由 tinyauth 管理",
+  "Password and sign-in are managed by tinyauth.": "密码与登录由 tinyauth 管理。",
+  "Open tinyauth": "打开 tinyauth"
 }

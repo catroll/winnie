@@ -18,7 +18,7 @@ function messageOf(error: unknown): string {
 }
 
 export function AccountPage() {
-  const { user, expiresAt, changePassword, logout } = useAuth();
+  const { user, expiresAt, changePassword, logout, proxy } = useAuth();
   const navigate = useNavigate();
 
   const [currentPassword, setCurrentPassword] = useState('');
@@ -63,7 +63,9 @@ export function AccountPage() {
 
   const handleLogout = async () => {
     await logout();
-    navigate('/login', { replace: true });
+    if (!proxy) {
+      navigate('/login', { replace: true });
+    }
   };
 
   return (
@@ -89,7 +91,7 @@ export function AccountPage() {
                     <dd className="col-7 text-end">{formatDateTime(user?.created_at ?? null)}</dd>
 
                     <dt className="col-5 text-secondary fw-normal">{tr('Session expires')}</dt>
-                    <dd className="col-7 text-end">{formatDateTime(expiresAt)}</dd>
+                    <dd className="col-7 text-end">{proxy ? tr('Managed by tinyauth') : formatDateTime(expiresAt)}</dd>
 
                     <dt className="col-5 text-secondary fw-normal">{tr('User ID')}</dt>
                     <dd className="col-7 text-end font-monospace text-break">{user?.id}</dd>
@@ -105,6 +107,21 @@ export function AccountPage() {
             </div>
 
             <div className="col-lg-7">
+              {proxy ? (
+                <div className="card mb-4">
+                  <div className="card-body">
+                    <p className="mb-2">
+                      {tr('Password and sign-in are managed by tinyauth.')}
+                    </p>
+                    <a
+                      className="btn btn-outline-primary btn-sm"
+                      href="https://auth.eqr.hosts.d3v.cn/"
+                    >
+                      {tr('Open tinyauth')}
+                    </a>
+                  </div>
+                </div>
+              ) : (
               <div className="card mb-4">
                 <div className="card-header">
                   <h3 className="card-title">{tr('Change password')}</h3>
@@ -190,6 +207,7 @@ export function AccountPage() {
                   </div>
                 </form>
               </div>
+              )}
             </div>
           </div>
         </div>

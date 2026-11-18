@@ -254,5 +254,8 @@
   "Traceback": "Traceback",
   "Context": "Context",
   "Select an error to see its details.": "Select an error to see its details.",
-  "Services": "Services"
+  "Services": "Services",
+  "Managed by tinyauth": "Managed by tinyauth",
+  "Password and sign-in are managed by tinyauth.": "Password and sign-in are managed by tinyauth.",
+  "Open tinyauth": "Open tinyauth"
 }

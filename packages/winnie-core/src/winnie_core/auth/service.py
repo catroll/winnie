@@ -128,6 +128,12 @@ class AuthService:
         token, expires_at = await self._issue_session(user.id)
         return user, token, expires_at
 
+    async def user_by_username(self, username: str) -> User | None:
+        """Look up an active-or-not user by name, for proxy identity mapping."""
+        normalized = normalize_username(username)
+        async with self.session_factory() as session:
+            return await AuthRepository(session).get_user_by_username(normalized)
+
     async def authenticate(self, token: str) -> User | None:
         token_hash = hash_token(token)
         async with self.session_factory() as session:

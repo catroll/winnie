@@ -905,6 +905,11 @@ export const api = {
     return request<User>('/api/v1/auth/me');
   },
 
+  /** Probe /me without a token: succeeds when the tinyauth gate identifies us. */
+  meAnonymous(): Promise<User> {
+    return request<User>('/api/v1/auth/me', { anonymous: true });
+  },
+
   logout(): Promise<void> {
     return request<void>('/api/v1/auth/logout', { method: 'POST' });
   },

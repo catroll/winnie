@@ -25,11 +25,21 @@ class Principal:
     is_local: bool = False
 
 
-def bearer_token(request: Request) -> str:
+TRUSTED_PROXY_HOSTS = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1"})
+
+
+def optional_bearer_token(request: Request) -> str | None:
     authorization = request.headers.get("authorization", "")
     scheme, _, token = authorization.partition(" ")
     token = token.strip()
     if scheme.lower() != "bearer" or not token:
+        return None
+    return token
+
+
+def bearer_token(request: Request) -> str:
+    token = optional_bearer_token(request)
+    if token is None:
         raise HTTPException(
             status_code=401,
             detail="missing bearer token",
@@ -38,18 +48,42 @@ def bearer_token(request: Request) -> str:
     return token
 
 
+def proxy_username(request: Request, service) -> str | None:
+    """The identity Caddy's forward_auth passes, when it is trustworthy.
+
+    Only a direct loopback connection (Caddy connects there) may set
+    ``Remote-User``; the upstream port is loopback-only, so a network client
+    cannot forge it.
+    """
+    if not getattr(service.config, "trust_proxy", False):
+        return None
+    client = request.client
+    host = (client.host if client is not None else "") or ""
+    if host not in TRUSTED_PROXY_HOSTS:
+        return None
+    username = (request.headers.get("remote-user") or "").strip()
+    return username or None
+
+
 async def get_current_user(request: Request) -> User:
     service = getattr(request.app.state, "auth_service", None)
     if service is None:
         raise HTTPException(status_code=503, detail="authentication is disabled")
-    user = await service.authenticate(bearer_token(request))
-    if user is None:
-        raise HTTPException(
-            status_code=401,
-            detail="invalid or expired session",
-            headers={"WWW-Authenticate": "Bearer"},
-        )
-    return user
+    token = optional_bearer_token(request)
+    if token is not None:
+        user = await service.authenticate(token)
+        if user is not None:
+            return user
+    username = proxy_username(request, service)
+    if username is not None:
+        user = await service.user_by_username(username)
+        if user is not None and user.is_active:
+            return user
+    raise HTTPException(
+        status_code=401,
+        detail="invalid or expired session",
+        headers={"WWW-Authenticate": "Bearer"},
+    )
 
 
 async def get_principal(request: Request) -> Principal:

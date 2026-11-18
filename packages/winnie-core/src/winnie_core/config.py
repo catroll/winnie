@@ -23,3 +23,8 @@ class AuthConfig(BaseModel):
     login_max_attempts: int = Field(default=5, ge=1, le=100)
     login_window_seconds: int = Field(default=300, ge=10, le=86400)
     login_lockout_seconds: int = Field(default=900, ge=10, le=604800)
+    # 边缘认证：Caddy 的 forward_auth 会把 tinyauth 的 Remote-User 传给回环
+    # 上游。开启后不带 bearer token 也能识别用户；local_login=false 关闭自带
+    # 登录（迁移完成、门禁稳定后）。
+    trust_proxy: bool = False
+    local_login: bool = True
