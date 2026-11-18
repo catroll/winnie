@@ -19,6 +19,9 @@ from winnie_index.scan import FileEntry, _index_document, _seal_document
 from winnie_index.tokenize import fts_query, fts_query_loose, raw_terms
 
 _SINCE = re.compile(r"^(\d+)([dhw])$")
+# Rank offset that sends a widened hit without a filename match to the end of
+# the page: it may fill a short page, never displace an exact match.
+_PATHLESS_LOOSE_PENALTY = 1_000_000.0
 
 
 def _since_ns(value: str) -> int:
@@ -145,53 +148,105 @@ def search(
 
     owners: dict[str, dict[str, object]] = {}
     per_doc: dict[int, int] = {}
+    seen_chunks: set[tuple[int, int]] = set()
     results: list[dict[str, object]] = []
-    for row in rows:
-        haystack = f"{row['heading'] or ''}\n{row['text']}"
-        if not _contains_term(haystack, terms):
-            continue
-        doc_id = int(row["doc_id"])
-        if per_doc.get(doc_id, 0) >= config.max_per_doc:
-            continue
-        text_hash = row["text_hash"] or f"chunk:{row['chunk_id']}"
-        owner = owners.get(text_hash)
-        if owner is not None and int(owner["_doc_id"]) != doc_id:
-            # Another path holds the same text: one result, with an alias list.
-            also = owner.setdefault("also_at", [])
-            assert isinstance(also, list)
-            if row["rel_path"] not in also:
-                also.append(row["rel_path"])
-            continue
-        per_doc[doc_id] = per_doc.get(doc_id, 0) + 1
-        hit = {
-            "path": row["rel_path"],
-            "root": row["root"],
-            "heading": row["heading"] or "",
-            "start_line": row["start_line"],
-            "end_line": row["end_line"],
-            "snippet": _snippet(row["text"], terms),
-            "score": row["bm25_score"],
-            "mtime": datetime.fromtimestamp(
-                row["mtime_ns"] / 1_000_000_000, tz=timezone.utc
-            ).isoformat(timespec="seconds"),
-            "text_hash": text_hash,
-            "loose": matched_loosely,
-            "fresh": True,
-            "_doc_id": doc_id,
-            "_size": row["size"],
-            "_mtime_ns": row["mtime_ns"],
-            "_ino": row["ino"],
-            "_root_path": row["root_path"],
-        }
-        owners[text_hash] = hit
-        results.append(hit)
-        if len(results) >= wanted:
-            break
+
+    def collect(rows: list[sqlite3.Row], matched_loosely: bool, budget: int) -> None:
+        for row in rows:
+            haystack = f"{row['heading'] or ''}\n{row['text']}"
+            if not _contains_term(haystack, terms):
+                continue
+            doc_id = int(row["doc_id"])
+            # A widened pass returns chunks the exact pass already returned;
+            # the same document's *other* chunk must still appear (max_per_doc
+            # exists for that), so dedupe on the chunk, not on the document.
+            chunk_key = (doc_id, int(row["chunk_id"]))
+            if chunk_key in seen_chunks:
+                continue
+            seen_chunks.add(chunk_key)
+            text_hash = row["text_hash"] or f"chunk:{row['chunk_id']}"
+            owner = owners.get(text_hash)
+            if owner is not None and int(owner["_doc_id"]) != doc_id:
+                # Another path holds the same text: one result, with an alias list.
+                also = owner.setdefault("also_at", [])
+                assert isinstance(also, list)
+                if row["rel_path"] not in also:
+                    also.append(row["rel_path"])
+                continue
+            if per_doc.get(doc_id, 0) >= config.max_per_doc:
+                continue
+            per_doc[doc_id] = per_doc.get(doc_id, 0) + 1
+            hit = {
+                "path": row["rel_path"],
+                "root": row["root"],
+                "heading": row["heading"] or "",
+                "start_line": row["start_line"],
+                "end_line": row["end_line"],
+                "snippet": _snippet(row["text"], terms),
+                "score": row["bm25_score"],
+                "mtime": datetime.fromtimestamp(
+                    row["mtime_ns"] / 1_000_000_000, tz=timezone.utc
+                ).isoformat(timespec="seconds"),
+                "text_hash": text_hash,
+                "loose": matched_loosely,
+                "fresh": True,
+                "_doc_id": doc_id,
+                "_size": row["size"],
+                "_mtime_ns": row["mtime_ns"],
+                "_ino": row["ino"],
+                "_root_path": row["root_path"],
+                "_path_hits": _path_hits(str(row["rel_path"]), terms),
+            }
+            owners[text_hash] = hit
+            results.append(hit)
+            if len(results) >= budget:
+                return
+
+    collect(rows, matched_loosely, wanted)
+
+    # The exact form is AND of every segment, so it can be too selective: a word
+    # that only appears in the filename excludes the document, and a page that is
+    # not full is the signal. A caller that did not ask for the forgiving variant
+    # never reaches this branch.
+    needs_widening = len(results) < wanted or not any(hit["_path_hits"] for hit in results)
+    if loose and not matched_loosely and needs_widening:
+        loose_match, _, loose_rows = _candidates(
+            conn, config, query, roots=roots, since=since, limit=limit, loose=True
+        )
+        if loose_match is not None and loose_rows:
+            # Rank the whole candidate pool: a hit that BM25 puts just outside
+            # the page cannot be promoted if it was never collected.
+            results.clear()
+            owners.clear()
+            per_doc.clear()
+            seen_chunks.clear()
+            collect(rows, False, config.bm25_k)
+            collect(loose_rows, True, config.bm25_k)
+            # A filename match is evidence the owner meant this document, but a
+            # hard bucket over it buries CJK hits whose files are named in
+            # English. Treat it as about one strong term's worth of BM25 instead,
+            # so it only breaks near-ties. 0 disables the boost.
+            #
+            # A widened hit with no filename match is the weakest kind of
+            # evidence: it only fills a page that is short, and never displaces
+            # an exact hit, or one loose OR match would rewrite a good page.
+            results.sort(
+                key=lambda hit: (
+                    float(hit["score"])
+                    - config.path_boost * int(hit["_path_hits"])
+                    + (
+                        _PATHLESS_LOOSE_PENALTY
+                        if hit["loose"] and not int(hit["_path_hits"])
+                        else 0.0
+                    )
+                )
+            )
+            del results[wanted:]
 
     for hit in results:
         hit.setdefault("also_at", [])
         hit["fresh"] = _is_fresh(hit)
-        for key in ("_doc_id", "_size", "_mtime_ns", "_ino", "_root_path"):
+        for key in ("_doc_id", "_size", "_mtime_ns", "_ino", "_root_path", "_path_hits"):
             hit.pop(key, None)
     return results
 
@@ -510,3 +565,14 @@ def status(conn: sqlite3.Connection, config: Config) -> dict[str, object]:
         "db_bytes": db_bytes,
         "db_path": str(config.db_path),
     }
+
+
+def _path_hits(rel_path: str, terms: list[str]) -> int:
+    """How many query terms appear in the file's own path.
+
+    A path is not indexed (it would repeat on every chunk), but a word the owner
+    typed as a filename is often the best evidence that this is the document
+    they meant, so the widened pass uses it as a tie-breaker.
+    """
+    lowered = rel_path.lower()
+    return sum(1 for term in terms if term in lowered)

@@ -86,6 +86,12 @@ def test_retrieval_limit_has_bounds(tmp_path: Path):
         load_config(path, environ={})
 
 
+def test_path_boost_has_bounds(tmp_path: Path):
+    path = _write(tmp_path / "c.yaml", {"retrieval": {"path_boost": 21}})
+    with pytest.raises(ConfigError, match="path_boost"):
+        load_config(path, environ={})
+
+
 def test_missing_default_path_is_not_an_error():
     from winnie_index.config import DEFAULT_CONFIG_PATH
 

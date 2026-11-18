@@ -29,7 +29,7 @@ DEFAULTS: dict[str, Any] = {
         "chunk_tokens": 500,
         "overlap_tokens": 60,
     },
-    "retrieval": {"limit": 8, "bm25_k": 50, "max_per_doc": 2},
+    "retrieval": {"limit": 8, "bm25_k": 50, "max_per_doc": 2, "path_boost": 1.0},
     "serve": {"http": "127.0.0.1:8790", "mcp": "http", "token_env": "WINNIE_INDEX_TOKEN"},
     "sensitive": {"enabled": True, "allow": []},
     "skill": {"enabled": True, "target": str(DEFAULT_SKILL_TARGET)},
@@ -40,7 +40,7 @@ _ALLOWED: dict[str, set[str]] = {
     "formats": {"prose"},
     "scan": {"interval_seconds", "watch", "debounce_ms"},
     "index": {"max_file_mb", "max_chunks_per_doc", "chunk_tokens", "overlap_tokens"},
-    "retrieval": {"limit", "bm25_k", "max_per_doc"},
+    "retrieval": {"limit", "bm25_k", "max_per_doc", "path_boost"},
     "serve": {"http", "mcp", "token_env"},
     "sensitive": {"enabled", "allow"},
     "skill": {"enabled", "target"},
@@ -76,6 +76,7 @@ class Config:
     limit: int
     bm25_k: int
     max_per_doc: int
+    path_boost: float
     http_host: str
     http_port: int
     mcp: str
@@ -251,6 +252,8 @@ def _from_merged(merged: dict[str, Any], *, source: Path | None) -> Config:
         raise ConfigError("retrieval.limit must be between 1 and 50")
     if not 1 <= int(retrieval["max_per_doc"]) <= 10:
         raise ConfigError("retrieval.max_per_doc must be between 1 and 10")
+    if not 0.0 <= float(retrieval["path_boost"]) <= 20.0:
+        raise ConfigError("retrieval.path_boost must be between 0 and 20")
 
     return Config(
         data_dir=Path(str(merged["data_dir"])).expanduser(),
@@ -265,6 +268,7 @@ def _from_merged(merged: dict[str, Any], *, source: Path | None) -> Config:
         limit=int(retrieval["limit"]),
         bm25_k=int(retrieval["bm25_k"]),
         max_per_doc=int(retrieval["max_per_doc"]),
+        path_boost=float(retrieval["path_boost"]),
         http_host=host,
         http_port=port,
         mcp=str(merged["serve"]["mcp"]),

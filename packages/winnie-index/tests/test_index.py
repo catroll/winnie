@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -328,3 +329,28 @@ def test_search_reports_freshness_against_the_file(conn, config: Config):
 
     again = search(conn, config, "部署")[0]
     assert again["fresh"] is False
+
+
+def test_widened_pass_applies_the_filename_boost(conn, config: Config, tree: Path):
+    notes = tree / "roots" / "notes"
+    (notes / "plain.md").write_text("# 记录\n\nalpha 工作\n", encoding="utf-8")
+    (notes / "20260101-alpha.md").write_text("# 记录\n\n工作交接\n", encoding="utf-8")
+    scan(conn, config)
+
+    # The exact AND form cannot see that "alpha" is in the other file's name.
+    strict = search(conn, config, "alpha 工作")
+    assert [hit["path"] for hit in strict] == ["plain.md"]
+
+    widened = search(conn, config, "alpha 工作", loose=True)
+    target = next(hit for hit in widened if hit["path"] == "20260101-alpha.md")
+    assert target["loose"] is True
+
+    def first(hits: list[dict]) -> str:
+        return hits[0]["path"]
+
+    # A large boost proves the ranking uses the filename; the shipped default is
+    # small enough to only break near-ties (see eval in the plan).
+    boosted = search(conn, replace(config, path_boost=50.0), "alpha 工作", loose=True)
+    unboosted = search(conn, replace(config, path_boost=0.0), "alpha 工作", loose=True)
+    assert first(boosted) == "20260101-alpha.md"
+    assert first(unboosted) == "plain.md"
