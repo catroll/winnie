@@ -18,7 +18,9 @@ eqr.hosts.d3v.cn {
 	tls /etc/caddy/certs/hosts.d3v.cn/fullchain.pem /etc/caddy/certs/hosts.d3v.cn/private.key
 
 	# WLB homepage keeps its existing routes; the nav page is public, while the
-	# editor and the privileged APIs need the tinyauth login.
+	# editor and the privileged APIs need the tinyauth login. This exact-host
+	# block shadows the homepage installer's *.hosts.d3v.cn block, so keep the
+	# two /home route sets in step.
 	@home_privileged path /home/admin /home/admin/* /home/api/admin/* /home/api/services/action
 	handle @home_privileged {
 		route {
@@ -30,9 +32,23 @@ eqr.hosts.d3v.cn {
 			reverse_proxy 127.0.0.1:8080
 		}
 	}
+	# A tinyauth session is optional on the nav page: with one the edge adds
+	# Remote-User and the page shows the username menu and the service action
+	# buttons; without one the request continues anonymously. Only the display
+	# changes -- the privileged paths above and POST /api/services/action stay
+	# fail-closed in the app.
 	handle /home/* {
 		route {
 			import winnie_edge_identity
+			@home_page path /home/
+			forward_auth @home_page 127.0.0.1:3000 {
+				uri /api/auth/caddy
+				copy_headers Remote-User
+				@no_session status 302 400 401 403
+				handle_response @no_session {
+					request_header -Remote-User
+				}
+			}
 			reverse_proxy 127.0.0.1:8080
 		}
 	}
@@ -89,6 +105,20 @@ eqr.hosts.d3v.cn {
 			root * /usr/share/caddy/winnie
 			try_files {path} /index.html
 			file_server
+		}
+	}
+
+	# tinyauth unreachable: serve the public nav page anonymously instead of a
+	# 502. The matcher keeps this display-only fallback scoped to /home; every
+	# other route still fails as before. A 502 *response* from the homepage is
+	# not an error and is untouched.
+	handle_errors {
+		@home_auth_down {
+			path /home/*
+			expression {http.error.status_code} == 502
+		}
+		handle @home_auth_down {
+			reverse_proxy 127.0.0.1:8080
 		}
 	}
 }
