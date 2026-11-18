@@ -90,7 +90,7 @@ class Engine:
                     self._handle(uid, locals_.get(uid), remotes.get(uid), rows.get(uid), deletions, report)
                 except CalDAVAuthError:
                     raise
-                except (CalDAVError, ScheduleError, ParseError, UnsupportedEvent, ICSBuildError) as exc:
+                except (CalDAVError, ScheduleError, ParseError, UnsupportedEvent, ICSBuildError, ValueError, KeyError) as exc:
                     report.errors.append(f"{uid}: {exc}")
             self._apply_deletions(deletions, rows, report, remote_count=len(remotes))
         report.finished_at = _now()
@@ -177,7 +177,7 @@ class Engine:
                     timezone=self.timezone,
                     default_duration_minutes=self.config.default_duration_minutes,
                 )
-            except UnsupportedEvent as exc:
+            except Exception as exc:  # one malformed event must not abort the cycle
                 self._unreadable.add(href)
                 report.skipped += 1
                 report.actions.append({"action": "skip", "href": href, "reason": str(exc)})
