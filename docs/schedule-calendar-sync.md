@@ -1,7 +1,7 @@
 # Three-way schedule sync: Markdown, phone and Ubuntu
 
-Status: core implemented and deployed; the phone and Ubuntu client setup is
-still manual. Last updated: 2026-11-18.
+Status: core CalDAV sync and the shared CalDAV/CardDAV relay are implemented and
+deployed; the phone and Ubuntu client setup is still manual. Last updated: 2026-11-18.
 
 ## 1. Goal and decisions
 
@@ -19,7 +19,7 @@ The owner confirmed three choices on 2026-11-18:
 |---|---|
 | What syncs | **Only a day item carrying the `[日程]` tag.** Every other task, routine item, and week-level item is ignored |
 | Calendar | A dedicated **`WLB 计划`** collection; the phone's personal calendars stay untouched |
-| Public path | **`https://www.markjour.com/winnie-cal/`** only, because `markjour.com` is the domain with ICP filing. Traffic enters nginx on `woodyhosted01.hosts.d3v.cn` and reaches the home host through an SSH reverse tunnel |
+| Public path | **`https://www.markjour.com/winnie-dav/`** for both CalDAV and CardDAV, because `markjour.com` is the domain with ICP filing. Traffic enters nginx on `woodyhosted01.hosts.d3v.cn` and reaches the home host through an SSH reverse tunnel. The older `/winnie-cal/` prefix stays as a calendar alias |
 
 Success is eventual consistency: an edit converges after one client interval
 plus one bridge cycle, not instantly. A deletion is either propagated or
@@ -29,9 +29,9 @@ schedule.
 ## 2. Architecture
 
 ```
-Android (DAVx⁵) ──CalDAV/HTTPS──┐
-Ubuntu (GOA/Evolution) ─CalDAV──┤
-                                │  https://www.markjour.com/winnie-cal/
+Android (DAVx⁵) ──CalDAV/CardDAV/HTTPS──┐
+Ubuntu (GOA/Evolution) ──CalDAV/CardDAV──┤
+                                │  https://www.markjour.com/winnie-dav/
                                 ▼
                     nginx on woodyhosted01 (TLS, ICP-filed)
                                 │  proxy_pass 127.0.0.1:15232
@@ -48,8 +48,8 @@ Ubuntu (GOA/Evolution) ─CalDAV──┤
 ```
 
 - **Radicale** is the shared store. It authenticates, authorizes, stores and
-  serves iCalendar; it has no merge logic. Version 3.9.2, pinned, GPLv3, run as
-  a separate process.
+  serves iCalendar and vCard; it has no merge logic. Version 3.9.2, pinned,
+  GPLv3, run as a separate process.
 - **Phone and Ubuntu are ordinary CalDAV clients.** DAVx⁵ adds a local calendar
   account on Android; GNOME Online Accounts (or Evolution) adds one on Ubuntu.
   The public URL is the same for both.
@@ -105,6 +105,23 @@ calendar event visible when the checkbox is checked. `transparent` and `cancel`
 are implemented as optional policies; the round-trip is keyed on
 `X-WINNIE-DONE`, so a cancellation set by another client is preserved but does
 not check the Markdown item.
+
+### CardDAV: shared transport, no Markdown bridge
+
+CardDAV uses the same Radicale, the same `winnie` user and the same SSH tunnel,
+but it is **not** mapped into Markdown. Contacts stay a three-way CardDAV sync
+between phone, Radicale and Ubuntu; the bridge never reads an address book.
+
+- `/.well-known/carddav` → `/winnie-dav/`.
+- Address book: `/winnie-dav/winnie/contacts/`, display name `个人通讯录`.
+- `scripts/calendar-service.sh install` creates the address book with a
+  `MKCOL` and the CardDAV `addressbook` resourcetype; a second install is a
+  no-op (`405`).
+- The public entry is neutral (`/winnie-dav/`) so one account URL discovers
+  both services. `/winnie-cal/` is a calendar-only alias kept for clients that
+  were configured before the neutral path.
+- No new state, no new process and no new credential. The data is covered by
+  the same `owner_only` rights, tunnel and 0700/0600 permissions.
 
 ## 4. Stable identity
 
@@ -207,19 +224,20 @@ written to `conflicts/<date>.jsonl`; there is no silent loss.
 ### Public path
 
 ```
-https://www.markjour.com/winnie-cal/
-  → nginx (woodyhosted01)  location ^~ /winnie-cal/
-  → proxy_pass http://127.0.0.1:15232/  (X-Script-Name: /winnie-cal)
+https://www.markjour.com/winnie-dav/
+  → nginx (woodyhosted01)  location ^~ /winnie-dav/
+  → proxy_pass http://127.0.0.1:15232/  (X-Script-Name: /winnie-dav)
   → SSH reverse tunnel
   → 127.0.0.1:5232 (Radicale)
 ```
 
-- `/.well-known/caldav` redirects to `/winnie-cal/` for discovery.
+- `/.well-known/caldav` and `/.well-known/carddav` both redirect to
+  `/winnie-dav/`; `/winnie-cal/` remains a live alias for old calendar clients.
 - The nginx location lives in the **staticize** repository (`nginx.conf`,
   installed by `tools/deploy-nginx.sh`), because that repository owns the
   markjour vhost.
-- The home host's Caddy is **not** used for CalDAV; there is no public port on
-  the home host.
+- The home host's Caddy is **not** used for CalDAV/CardDAV; there is no public
+  port on the home host.
 
 ### Components and artifacts
 
@@ -231,6 +249,7 @@ https://www.markjour.com/winnie-cal/
 | Bridge package | Python | `packages/winnie-calendar-sync` |
 | Host config | `apps/api/config.yaml` `schedule_sync` | password in `apps/api/.env` (`WINNIE_CALDAV_PASSWORD`) |
 | Remote account | `winnie-cal` on woodyhosted01, key-only, no shell | provisioned by `scripts/calendar-relay.sh` |
+| Address book | collection `/winnie/contacts/` (`个人通讯录`) | created by `scripts/calendar-service.sh` |
 | State | `data/schedule-sync/` | gitignored |
 
 The remote key is restricted with
@@ -253,10 +272,11 @@ apps/api/.venv/bin/python scripts/schedule-sync.py --status
 
 Phone (DAVx⁵ 4.5.x, F-Droid or Play):
 
-1. Add an account with URL `https://www.markjour.com/winnie-cal/`, the user
+1. Add an account with URL `https://www.markjour.com/winnie-dav/`, the user
    `winnie` and the generated password.
-2. Select only `WLB 计划`; set the sync interval to 15 minutes and allow DAVx⁵
-   to wake through battery optimization.
+2. Select `WLB 计划`; if contact sync is wanted, also select `个人通讯录`. Set
+   the sync interval to 15 minutes and allow DAVx⁵ to wake through battery
+   optimization.
 3. The system calendar shows a local `WLB 计划` calendar; editing an event
    syncs back. Check that the ROM's vendor sync does not upload other accounts'
    calendars.
@@ -264,12 +284,17 @@ Phone (DAVx⁵ 4.5.x, F-Droid or Play):
 Ubuntu (GNOME 50 / GOA 3.58):
 
 1. Settings → Online Accounts → *Calendar, Contacts and Files*, URL
-   `https://www.markjour.com/winnie-cal/`, credentials; turn **Files** off.
+   `https://www.markjour.com/winnie-dav/`, credentials; turn **Files** off and
+   leave Calendar and Contacts on.
 2. If the provider is not offered, `sudo apt install evolution`, add a CalDAV
    calendar there, and GNOME Calendar shows it through EDS.
 
 The bridge uses loopback (`http://127.0.0.1:5232/winnie/wlb/`), not the public
-path; only the clients use the relay.
+path; only the clients use the relay. DAVx⁵ should be given
+`https://www.markjour.com/winnie-dav/`; it then sees both the `WLB 计划`
+calendar and the `个人通讯录` address book. GNOME Online Accounts (or
+Evolution) accepts the same URL; enable Contacts if the owner wants the address
+book on Ubuntu.
 
 ## 7. Verification evidence
 
@@ -280,10 +305,15 @@ Run on 2026-11-18 on this host:
   `If-Match` 412, `DELETE` 200.
 - Real Radicale E2E on a scratch tree: two items pushed, second run zero pushes,
   Markdown got the UID comments.
-- Public path: `/.well-known/caldav` → 301; unauthenticated `PROPFIND` → 401;
-  authenticated `PROPFIND` → 207 with principal `/winnie-cal/winnie/`; calendar
-  home lists `/winnie-cal/winnie/wlb/`; `PUT` → 201; `GET` returns the event;
-  `DELETE` → 200.
+- Public path: `/.well-known/caldav` and `/.well-known/carddav` → 301;
+  unauthenticated `PROPFIND` → 401; authenticated `PROPFIND` → 207 with
+  principal `/winnie-dav/winnie/`; calendar home lists
+  `/winnie-dav/winnie/wlb/`; `PUT` → 201; `GET` returns the event; `DELETE` →
+  200.
+- CardDAV: `addressbook-home-set` → `/winnie-dav/winnie/`; address book
+  `个人通讯录` created with `MKCOL` 201; a test vCard `PUT` 201, `GET`
+  returned `UID`/`FN`/`TEL`, `DELETE` 200; `/winnie-cal/` still works for
+  calendar clients.
 - The bridge itself was pointed at the public base with a scratch collection:
   one item pushed, the second run was a no-op, and an approved deletion removed
   it; the scratch collection was then deleted.
@@ -302,12 +332,13 @@ timer was restarted. A single test artifact remains under
 
 | Boundary | Risk | Mitigation | Residual |
 |---|---|---|---|
-| Internet → markjour nginx → tunnel | Unauthenticated calendar access | HTTPS only; HTTP Basic over TLS; 64-hex-character password; `owner_only`; no public port on the home host | A leaked password gives calendar access until rotated |
+| Internet → markjour nginx → tunnel | Unauthenticated calendar/contact access | HTTPS only; HTTP Basic over TLS; 64-hex-character password; `owner_only`; no public port on the home host | A leaked password gives calendar and contact access until rotated |
 | Remote web host | Root on woodyhosted01 can read the proxied Basic header and the calendar stream | The host is the owner's, already trust boundary for the blog; no password is stored there; the tunnel key is restricted and cannot open a shell | Web-host compromise exposes the relay while the tunnel is up |
 | Tunnel key | Key theft grants port forwarding | `restrict,port-forwarding,permitlisten="127.0.0.1:15232"`, no shell, key mode 600, only remote loopback listener | An attacker with the key can impersonate the local Radicale port |
 | Password guessing | Online brute force | Radicale `auth.delay=1`, failed-login cache, 20-connection cap; strong password | Slow guessing remains theoretically possible |
-| Radicale parser | Hostile iCalendar/XML | Resource size limits; `icalendar` parser; defused XML in the bridge; unsupported structures skipped | Dependency parser bugs; update promptly |
+| Radicale parser | Hostile iCalendar/vCard/XML | Resource size limits; `icalendar` parser; defused XML in the bridge; unsupported structures skipped | Dependency parser bugs; update promptly |
 | Bridge → work tree | A bad merge or wipe erases the plan | Byte-splicing edits, shared flock, per-UID state, trash, empty-calendar and volume guards, WLB git history | Approved mass deletion still deletes; trash/git are recovery |
+| CardDAV data | Contact names and phone numbers on the same public endpoint | Same TLS, Basic auth, `owner_only`, loopback Radicale and 0700/0600 files | Contacts are more sensitive than events; a leaked password exposes both |
 | Calendar → Markdown | Injected HTML in a summary | Inline Markdown is stripped for `SUMMARY`; imported text is plain; the console's renderer must still sanitize Markdown (checked by existing behaviour) | Markdown link injection is visible to the owner |
 | Secrets | Password in logs or git | `.env`/htpasswd mode 0600, gitignored; no password in state; logs redact Authorization | Host compromise exposes it |
 | Availability | Tunnel down, bridge down | systemd restarts the tunnel; bridge holds and retries; no writes when the calendar is unreachable | Clients fail until the tunnel recovers |
@@ -372,8 +403,9 @@ endpoint by `curl`.
 |---|---|
 | UID marker, `[日程]`, time syntax, cross-week move, flock | Done |
 | Radicale, credentials, units, timer, tunnel | Deployed |
-| markjour nginx relay and discovery redirect | Deployed |
+| markjour nginx relay and discovery redirects | Deployed |
 | Public CalDAV PUT/GET/PROPFIND/DELETE | Verified |
+| CardDAV discovery, address book, vCard PUT/GET/DELETE | Verified |
 | One real WLB item end to end, byte-identical restore | Verified |
 | Phone DAVx⁵ account | **Manual step pending** |
 | Ubuntu GNOME/Evolution account | **Manual step pending** |
@@ -386,7 +418,9 @@ endpoint by `curl`.
    acceptance list (create, retitle, move, delete in each direction).
 2. Enable linger (`sudo loginctl enable-linger catroll`) so the user timer and
    tunnel start before login; verify after a reboot.
-3. Add the public relay check to `make calendar-status` and a failure alert.
-4. Back up `~/.local/state/winnie/radicale` and `data/schedule-sync`, and run a
+3. Add the `个人通讯录` address book to the phone and Ubuntu contacts if the
+   owner wants contact sync; CardDAV has no Markdown bridge.
+4. Add the public relay check to `make calendar-status` and a failure alert.
+5. Back up `~/.local/state/winnie/radicale` and `data/schedule-sync`, and run a
    restore rehearsal.
-5. Decide whether to add tombstone suppression for stale-client recreations.
+6. Decide whether to add tombstone suppression for stale-client recreations.

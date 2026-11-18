@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Install and manage the WLB calendar side of the schedule sync:
+# Install and manage the WLB calendar/contact side of the schedule sync:
 #
-#   winnie-radicale.service      the loopback CalDAV store
+#   winnie-radicale.service      the loopback CalDAV/CardDAV store
 #   winnie-cal-tunnel.service    the reverse tunnel to the markjour relay
 #   winnie-schedule-sync.timer   one reconciliation cycle per minute
 #
 # The tracked copies are deploy/radicale/config.in and deploy/systemd/*.in; this
 # script is the only writer of the installed files. Radicale itself is pinned in
 # a private venv, and the htpasswd password is generated once and stored in
-# apps/api/.env (mode 0600), never in git.
+# apps/api/.env (mode 0600), never in git. The installer also creates the
+# `个人通讯录` CardDAV address book; contacts have no Markdown bridge.
 #
 #   scripts/calendar-service.sh install
 #   scripts/calendar-service.sh diff
@@ -100,6 +101,20 @@ ensure_credentials() {
     printf 'The same value is in %s (mode 0600).\n' "$ENV_FILE"
 }
 
+ensure_addressbook() {
+    local password body code
+    password="$(read_env_password)"
+    [ -n "$password" ] || return 0
+    body='<?xml version="1.0" encoding="utf-8"?><d:mkcol xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:carddav"><d:set><d:prop><d:resourcetype><d:collection/><c:addressbook/></d:resourcetype><d:displayname>个人通讯录</d:displayname><c:supported-address-data><c:address-data-type content-type="text/vcard" version="3.0"/></c:supported-address-data></d:prop></d:set></d:mkcol>'
+    code="$(curl -s -o /dev/null -m 5 -w '%{http_code}' -u "winnie:$password" \
+        -X MKCOL http://127.0.0.1:5232/winnie/contacts/ \
+        -H 'Content-Type: application/xml' --data "$body" || true)"
+    case "$code" in
+        201|405|409) printf 'address book /winnie/contacts/ is present\n' ;;
+        *) printf 'warning: address book MKCOL answered %s\n' "${code:-000}" >&2 ;;
+    esac
+}
+
 wait_radicale() {
     local attempt
     for attempt in $(seq 1 40); do
@@ -132,6 +147,7 @@ cmd_install() {
     systemctl --user enable winnie-radicale.service >/dev/null
     systemctl --user restart winnie-radicale.service
     wait_radicale
+    ensure_addressbook
     # Older runs created the collection with the default umask; make it owner-only.
     chmod -R go-rwx "$STATE_DIR/collections"
     if [ "${NO_START:-0}" = "1" ]; then

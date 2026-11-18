@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Provision the woodyhosted01 side of the markjour.com CalDAV relay.
+# Provision the woodyhosted01 side of the markjour.com CalDAV/CardDAV relay.
 #
-# Public traffic is HTTPS to https://www.markjour.com/winnie-cal/, served by
+# Public traffic is HTTPS to https://www.markjour.com/winnie-dav/ (CalDAV and
+# CardDAV), served by
 # nginx on woodyhosted01, which proxies 127.0.0.1:15232. That port is opened by
 # an SSH reverse tunnel from this host, and only a restricted key may open it.
 #

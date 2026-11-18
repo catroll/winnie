@@ -61,6 +61,12 @@ TLS behind the markjour nginx relay. The bridge has no paid dependency, no LLM
 call and no third-party API. See `docs/schedule-calendar-sync.md` in the Winnie
 checkout for the full review.
 
+## CardDAV is not handled here
+
+The relay also exposes CardDAV for phone/Ubuntu contacts, but this package only
+reads and writes the calendar collection. An address book has no week-file
+representation and is deliberately left to the CardDAV clients.
+
 ## Boundaries
 
 - Recurring (`RRULE`) and multi-day events are not imported; they stay

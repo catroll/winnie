@@ -2931,7 +2931,7 @@ a point (`[09:30]`, default 30-minute event), a range (`[09:30~10:30]`) or
 absent (all-day). The bridge writes a trailing, invisible
 `<!-- winnie:uid=… -->` to the line and uses that value as the CalDAV `UID`.
 The calendar is a dedicated `WLB 计划` collection. Public access is only
-`https://www.markjour.com/winnie-cal/`: nginx on `woodyhosted01` proxies the
+`https://www.markjour.com/winnie-dav/`: nginx on `woodyhosted01` proxies the
 ICP-filed domain to a restricted SSH reverse tunnel that binds
 `127.0.0.1:15232` on that host and reaches Radicale on `127.0.0.1:5232` at
 home.
@@ -2978,3 +2978,35 @@ deletion guards, no paid API, and an SSH relay rather than a public port.
 discovery/401/PROPFIND/PUT/GET/DELETE; one real `[日程]` item pushed with
 `TZID=Asia/Shanghai` and removed again, with the week file byte-identical to
 its backup. The client-side DAVx⁵/GNOME setup is still manual.
+
+## CardDAV rides the relay but not the bridge (2026-11-18)
+
+**Decision.** The same Radicale user and SSH relay expose CardDAV at
+`https://www.markjour.com/winnie-dav/`, with `.well-known/carddav` redirecting
+there and an address book `个人通讯录` created by the installer. Contacts are
+**not** mirrored into the Markdown schedule; the bridge never reads an address
+book.
+
+**Why.** The phone and Ubuntu can already reach Radicale, and CardDAV costs one
+nginx location, one well-known redirect and one address book. A neutral
+`/winnie-dav/` path lets one DAVx⁵ account discover both the calendar and the
+contacts; `/winnie-cal/` stays a working calendar-only alias so the previously
+published URL does not break.
+
+**Rejected: a second Radicale user for contacts.** It would double the
+credential and the client setup for no meaningful isolation: both stores already
+live on the same owner-only disk and are reachable only through the same
+authenticated tunnel.
+
+**Rejected: a Markdown contact bridge.** Contacts are structured records
+(nicknames, phone numbers, addresses, groups), not checkbox lines; forcing them
+through the week-file grammar would be lossy and would pollute the schedule.
+
+**Security and cost.** CardDAV adds no process, no paid call and no new
+credential. It does put PII on the same public endpoint, so it inherits the same
+TLS, Basic auth, `owner_only`, loopback Radicale and 0700/0600 files; a leaked
+password now exposes contacts as well as events.
+
+**Verified.** `.well-known/carddav` 301; unauthenticated 401; `MKCOL` 201 for
+the address book; test vCard `PUT` 201, `GET` with `UID`/`FN`/`TEL`, `DELETE`
+200; the calendar path still answers.
