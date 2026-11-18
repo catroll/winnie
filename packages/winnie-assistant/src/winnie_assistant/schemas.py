@@ -86,6 +86,9 @@ class DocumentHitRead(BaseModel):
     end_line: int
     snippet: str
     mtime: str
+    # False means the file changed after the sweep: the console should warn
+    # before treating the snippet as current.
+    fresh: bool = True
     also_at: list[str] = Field(default_factory=list)
 
 

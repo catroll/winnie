@@ -244,6 +244,7 @@ async def test_documents_search_uses_the_local_index(tmp_path) -> None:
                             "snippet": "先给结论，再展开。",
                             "score": -1.5,
                             "mtime": "2026-11-01T00:00:00+00:00",
+                            "fresh": False,
                             "also_at": [],
                         }
                     ],
@@ -277,6 +278,7 @@ async def test_documents_search_uses_the_local_index(tmp_path) -> None:
                 hits = response.json()["hits"]
                 assert hits[0]["path"] == "Winnie/profile/preferences.md"
                 assert hits[0]["start_line"] == 3
+                assert hits[0]["fresh"] is False
                 assert seen[0].url.path == "/search"
                 assert json.loads(seen[0].content)["query"] == "部署"
     finally:

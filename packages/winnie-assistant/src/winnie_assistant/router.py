@@ -388,6 +388,7 @@ async def search_documents(
                 end_line=hit.end_line,
                 snippet=hit.snippet,
                 mtime=hit.mtime,
+                fresh=hit.fresh,
                 also_at=list(hit.also_at),
             )
             for hit in hits
