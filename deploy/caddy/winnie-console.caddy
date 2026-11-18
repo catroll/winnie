@@ -5,11 +5,19 @@
 eqr.hosts.d3v.cn {
 	tls /etc/caddy/certs/hosts.d3v.cn/fullchain.pem /etc/caddy/certs/hosts.d3v.cn/private.key
 
-	# WLB homepage keeps its existing routes.
+	# WLB homepage keeps its existing routes (now behind tinyauth).
 	handle /home/* {
+		forward_auth 127.0.0.1:3000 {
+			uri /api/auth/caddy
+			copy_headers Remote-User Remote-Name Remote-Email Remote-Groups
+		}
 		reverse_proxy 127.0.0.1:8080
 	}
 	handle /home {
+		forward_auth 127.0.0.1:3000 {
+			uri /api/auth/caddy
+			copy_headers Remote-User Remote-Name Remote-Email Remote-Groups
+		}
 		redir * /home/ 301
 	}
 
@@ -34,7 +42,13 @@ eqr.hosts.d3v.cn {
 	}
 
 	# Built console (SPA) at the root; API calls are same-origin.
+	# Console SPA behind tinyauth; API paths above stay on Winnie's own auth
+	# (the phone client cannot complete a browser login).
 	handle {
+		forward_auth 127.0.0.1:3000 {
+			uri /api/auth/caddy
+			copy_headers Remote-User Remote-Name Remote-Email Remote-Groups
+		}
 		root * /usr/share/caddy/winnie
 		try_files {path} /index.html
 		file_server
