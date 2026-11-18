@@ -28,6 +28,13 @@ eqr.hosts.d3v.cn {
 			forward_auth 127.0.0.1:3000 {
 				uri /api/auth/caddy
 				copy_headers Remote-User
+				# The anonymous gear is the login entry: send the browser to
+				# tinyauth's login page (its header carries the redirect back
+				# here) instead of a bare JSON 401.
+				@unauthenticated status 401
+				handle_response @unauthenticated {
+					redir * {http.reverse_proxy.header.X-Tinyauth-Location} 302
+				}
 			}
 			reverse_proxy 127.0.0.1:8080
 		}
