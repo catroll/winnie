@@ -23,6 +23,20 @@ class _StubIndex:
         self.queries.append(query)
         return self.hits
 
+    async def search_many(
+        self, queries: list[str], *, limit: int | None = None
+    ) -> list[IndexHit]:
+        """Mirror IndexClient.search_many: several phrasings, merged once."""
+        merged: list[IndexHit] = []
+        seen: set[tuple[str, int]] = set()
+        for query in queries:
+            for hit in await self.search(query, limit=limit):
+                key = (hit.path, hit.start_line)
+                if key not in seen:
+                    seen.add(key)
+                    merged.append(hit)
+        return merged[: limit or len(merged)]
+
     async def reindex(self, path) -> dict[str, object]:
         self.reindexed.append(str(path))
         return {"indexed": {"path": str(path)}}
