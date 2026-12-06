@@ -620,3 +620,26 @@ artifact after an `UP-TO-DATE`-only run is expected, not a failure — so the bu
 entry point should say which case it is instead of leaving the reader to compare
 timestamps, and it should print the hash so the artifact can be identified
 without relying on the clock.
+
+## `make android-kws` re-downloading 47 MB is a slow serial stream
+
+**Signal.** After an AAR mishap, `make android-kws` ran for 12 minutes and had
+fetched 7 of 47 MB — roughly 1 MB/min, so ~40 minutes to finish.
+
+**Cause and fix.** The target uses a single `curl` to the GitHub release asset.
+Four parallel `--range` requests measured ~3 MB in 30 s each (~6 MB/min, 4-6x),
+so the cap is per connection, not the link. Eight ranges finished in ~3 minutes:
+
+```bash
+TOTAL=49441341; N=8; CH=$(( (TOTAL + N - 1) / N ))
+for i in $(seq 0 $((N-1))); do
+  s=$((i*CH)); e=$((s+CH-1)); [ $e -ge $TOTAL ] && e=$((TOTAL-1))
+  curl -sL --retry 5 -r $s-$e -o part$i "$URL" &
+done; wait; cat part0 … part7 > sherpa-onnx.aar
+unzip -t sherpa-onnx.aar   # integrity, not just the byte count
+```
+
+**Generalisable.** Before settling in to wait on a slow single-stream download,
+spend 30 seconds measuring a parallel range fetch; when the bottleneck is per
+connection, splitting is minutes instead of hours. Always verify the reassembled
+file (`unzip -t`, size) before installing it.
