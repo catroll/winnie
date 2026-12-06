@@ -554,3 +554,49 @@ compose.onNodeWithText("Sign out").performClick()
 clicked `onNodeWithText("Sign out")` directly, failed. Two tests of one screen
 that scroll differently is how the same break reaches one and not the other:
 scroll in both, or assert on a `testTag` that the list exposes.
+
+## "BUILD SUCCESSFUL, 38 up-to-date" leaves the APK's mtime alone
+
+**Signal.** `make android` prints `BUILD SUCCESSFUL` and
+`38 actionable tasks: 38 up-to-date`, and `ll` on
+`app/build/outputs/apk/debug/app-debug.apk` still shows an old date and an old
+size. It looks like the build silently did nothing.
+
+**Cause.** Both facts are correct and unrelated. Up-to-date means Gradle found
+every task's inputs unchanged, so it skipped them — including `packageDebug`,
+which is the only task that writes the APK. The file's mtime therefore stays at
+the moment of the last *executed* `packageDebug`. `make android` also prints the
+path unconditionally, so it names a file the build just decided not to touch.
+
+Checked here: `touch`ing a `.kt` file does **not** change its input hash, so
+`compileDebugKotlin` stays `UP-TO-DATE`; the APK still does not move. A real
+content edit runs `compileDebugKotlin` and then `dexBuilderDebug`, but
+`packageDebug` can still be `UP-TO-DATE` when the dex output is byte-identical
+(build cache hit). A change that reaches `packageDebug` moves the APK mtime and
+reproduces the same sha256 when the content is identical.
+
+**What to do instead of looking at the date.**
+
+```bash
+sha256sum apps/android/app/build/outputs/apk/debug/app-debug.apk   # identify the build
+make android --console=plain | grep -E 'packageDebug|actionable'   # did packaging run?
+```
+
+Force a real rebuild when you need to be sure the APK matches the tree:
+
+```bash
+cd apps/android && ./gradlew :app:assembleDebug --rerun-tasks
+```
+
+**Watch the environment too.** `make android` sources `apps/api/.env`, so
+`WINNIE_PUBLIC_URL` arrives through `source`, not through make's environment.
+`WINNIE_PUBLIC_URL=... make android` is overwritten by the `.env` value and
+`generateDebugBuildConfig` stays `UP-TO-DATE`; run `cd apps/android && WINNIE_PUBLIC_URL=... ./gradlew :app:assembleDebug`
+to test a different server address. That path executes `packageDebug` and the
+APK mtime moves, which is a useful positive control for the diagnosis above.
+
+**Generalisable.** "The build succeeded" and "the artifact is new" are different
+claims. A tool that reports success only says its tasks were satisfied; a task
+that is up-to-date by definition did not rewrite its output. Identify an
+artifact by its hash when it matters, and treat an unchanged mtime after an
+`UP-TO-DATE`-only run as expected rather than as a failure.
