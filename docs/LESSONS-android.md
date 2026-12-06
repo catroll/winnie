@@ -565,8 +565,27 @@ size. It looks like the build silently did nothing.
 **Cause.** Both facts are correct and unrelated. Up-to-date means Gradle found
 every task's inputs unchanged, so it skipped them — including `packageDebug`,
 which is the only task that writes the APK. The file's mtime therefore stays at
-the moment of the last *executed* `packageDebug`. `make android` also prints the
-path unconditionally, so it names a file the build just decided not to touch.
+the moment of the last *executed* `packageDebug`.
+
+**The output now says so.** `make android` stats the APK before Gradle runs and
+`scripts/report-apk.sh` compares that mtime afterwards, so the closing line
+distinguishes the two cases instead of naming a file the build may not have
+touched:
+
+```text
+APK unchanged — nothing to package, so it was not rewritten: …/app-debug.apk
+  built 2026-12-06 20:42:18, 74MB, sha256 e1493390…
+  This is the same file as before this run: every Gradle task was up-to-date.
+```
+
+```text
+APK written by this run: …/app-debug.apk
+  built 2026-12-06 20:46:02, 74MB, sha256 e1493390…
+```
+
+The sha256 is printed in both cases: two builds with different inputs can still
+produce byte-identical APKs (the debug build has no timestamp in it), so the
+hash, not the date, is what identifies the artifact.
 
 Checked here: `touch`ing a `.kt` file does **not** change its input hash, so
 `compileDebugKotlin` stays `UP-TO-DATE`; the APK still does not move. A real
@@ -575,10 +594,9 @@ content edit runs `compileDebugKotlin` and then `dexBuilderDebug`, but
 (build cache hit). A change that reaches `packageDebug` moves the APK mtime and
 reproduces the same sha256 when the content is identical.
 
-**What to do instead of looking at the date.**
+**When the note is not enough.**
 
 ```bash
-sha256sum apps/android/app/build/outputs/apk/debug/app-debug.apk   # identify the build
 make android --console=plain | grep -E 'packageDebug|actionable'   # did packaging run?
 ```
 
@@ -597,6 +615,8 @@ APK mtime moves, which is a useful positive control for the diagnosis above.
 
 **Generalisable.** "The build succeeded" and "the artifact is new" are different
 claims. A tool that reports success only says its tasks were satisfied; a task
-that is up-to-date by definition did not rewrite its output. Identify an
-artifact by its hash when it matters, and treat an unchanged mtime after an
-`UP-TO-DATE`-only run as expected rather than as a failure.
+that is up-to-date by definition did not rewrite its output. An unchanged
+artifact after an `UP-TO-DATE`-only run is expected, not a failure — so the build
+entry point should say which case it is instead of leaving the reader to compare
+timestamps, and it should print the hash so the artifact can be identified
+without relying on the clock.

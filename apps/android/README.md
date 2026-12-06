@@ -225,6 +225,20 @@ make android
 # apps/android/app/build/outputs/apk/debug/app-debug.apk
 ```
 
+The closing line says whether this run actually wrote the APK. Gradle skips
+packaging when no input changed, so a build with nothing to do leaves the file
+untouched; that is reported instead of being left to a timestamp comparison:
+
+```text
+APK unchanged — nothing to package, so it was not rewritten: …/app-debug.apk
+  built 2026-12-06 20:42:18, 74MB, sha256 e1493390…
+  This is the same file as before this run: every Gradle task was up-to-date.
+```
+
+The sha256 identifies the artifact: two runs that genuinely repackaged can still
+produce a byte-identical APK. Use `--rerun-tasks` on the Gradle wrapper when the
+APK must be rebuilt from scratch.
+
 `make android` stops with a clear message when the AAR is missing. The AAR is a
 GitHub release asset rather than a Maven Central dependency, so it is fetched
 once into `apps/android/app/libs` and gitignored; the keyword model under

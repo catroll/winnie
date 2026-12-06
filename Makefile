@@ -171,7 +171,10 @@ android: ## Build the debug APK at apps/android/app/build/outputs/apk/debug/
 	@if [ ! -f '$(ANDROID_DIR)/local.properties' ]; then \
 		printf 'sdk.dir=%s\n' '$(ANDROID_HOME)' > '$(ANDROID_DIR)/local.properties'; \
 	fi
-	@cd '$(ANDROID_DIR)' && \
+	@apk='$(ANDROID_DIR)/app/build/outputs/apk/debug/app-debug.apk'; \
+	before=$$(stat -c %Y "$$apk" 2>/dev/null); \
+	before=$${before:-0}; \
+	cd '$(ANDROID_DIR)' && \
 	if [ -f '$(ENV_FILE)' ]; then set -a; . '$(ENV_FILE)'; set +a; fi; \
 	printf 'Default server URL: %s\n' "$${WINNIE_PUBLIC_URL:-http://10.0.2.2:8000}"; \
 	HOME='$(BUILD_HOME)' \
@@ -180,8 +183,12 @@ android: ## Build the debug APK at apps/android/app/build/outputs/apk/debug/
 	ANDROID_SDK_ROOT='$(ANDROID_HOME)' \
 	ANDROID_USER_HOME='$(ANDROID_USER_HOME)' \
 	JAVA_HOME='$(JAVA_HOME)' \
-	./gradlew :app:assembleDebug --console=plain
-	@printf '\nAPK: %s\n' '$(ANDROID_DIR)/app/build/outputs/apk/debug/app-debug.apk'
+	./gradlew :app:assembleDebug --console=plain; \
+	status=$$?; \
+	if [ $$status -eq 0 ]; then \
+		bash '$(ROOT)/scripts/report-apk.sh' "$$apk" "$$before" || exit $$?; \
+	fi; \
+	exit $$status
 
 # News material collectors. Writes one material document per source; no model
 # call and no API server are involved, so this is the quickest way to see
