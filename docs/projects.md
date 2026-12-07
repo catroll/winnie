@@ -1,16 +1,14 @@
 # Projects
 
-Status: the console and the HTTP API are implemented, and the store now covers
-what the migration checklist called gaps G1–G7: keys with older ids resolvable,
-labels, comments, search, a 30-day trash and a machine token. The assistant
-cannot read or write projects yet; that is the next increment, recorded in
-[todo.md](./todo.md).
+Status: done, and this is the host's task board since 2026-12-08. The store
+covers keys with older ids resolvable, labels, comments, search, a 30-day trash
+and machine tokens; the console shows them; `eqr-task` drives them from a
+shell. The migration off Vikunja, the measured data and the cutover gates are
+in [projects-vikunja-migration.md](./projects-vikunja-migration.md); the old
+instance is kept read-only for 30 days as the rollback.
 
-This package is also the intended home of the task board that currently runs on
-Vikunja. That is a planned replacement, not a shipped one: the compatibility
-checklist, the measured data and the cutover gates are in
-[projects-vikunja-migration.md](./projects-vikunja-migration.md). Until that
-checklist is accepted, the board of record stays Vikunja and `eqr-task`.
+The assistant cannot read or write projects yet; that is the next increment,
+recorded in [todo.md](./todo.md).
 
 A project is one effort the owner is tracking. Winnie can hold several. Each
 project has tasks, and tasks can be gathered into groups. A software project
