@@ -69,3 +69,37 @@ class LoginThrottle(Base):
     updated_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow, onupdate=utcnow
     )
+
+
+class AuthToken(Base):
+    """A long-lived credential for a machine client, never a browser session.
+
+    Only ``sha256`` of the secret is stored, the same rule as a session. The
+    prefix ``wnt_`` marks the type so a log or a config file shows at a glance
+    which kind of credential leaked.
+
+    ``scope`` is ``read`` or ``write``. It is enforced for every non-safe HTTP
+    method, so a polling script cannot be given the power to mutate anything by
+    accident.
+    """
+
+    __tablename__ = "auth_tokens"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("users.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column(String(80))
+    token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    scope: Mapped[str] = mapped_column(String(8), default="write", server_default="write")
+    expires_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    last_used_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+TOKEN_PREFIX = "wnt_"
+TOKEN_SCOPES = ("read", "write")

@@ -27,6 +27,9 @@ class Principal:
 
 TRUSTED_PROXY_HOSTS = frozenset({"127.0.0.1", "::1", "::ffff:127.0.0.1"})
 
+# Methods a read-only token is allowed to use.
+SAFE_METHODS = frozenset({"GET", "HEAD", "OPTIONS"})
+
 # The peer address as accepted, before a proxy-header middleware rewrites
 # ``scope["client"]`` from ``X-Forwarded-For``. ``winnie_api.proxy`` fills it in;
 # it is the only evidence that a request reached the loopback-only API directly
@@ -85,6 +88,16 @@ async def get_current_user(request: Request) -> User:
     if token is not None:
         user = await service.authenticate(token)
         if user is not None:
+            return user
+        # A machine credential is a different kind of bearer token: it is not a
+        # browser session, it survives a restart and it may be read-only. The
+        # scope check lives here, once, so no route can forget it.
+        found = await service.authenticate_api_token(token)
+        if found is not None:
+            user, scope = found
+            request.state.api_token_scope = scope
+            if scope != "write" and request.method not in SAFE_METHODS:
+                raise HTTPException(status_code=403, detail="this token is read-only")
             return user
     username = proxy_username(request, service)
     if username is not None:

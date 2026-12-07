@@ -1,7 +1,9 @@
 # Projects
 
-Status: the console and the HTTP API are implemented. The assistant cannot read
-or write projects yet; that is the next increment, recorded in
+Status: the console and the HTTP API are implemented, and the store now covers
+what the migration checklist called gaps G1–G7: keys with older ids resolvable,
+labels, comments, search, a 30-day trash and a machine token. The assistant
+cannot read or write projects yet; that is the next increment, recorded in
 [todo.md](./todo.md).
 
 This package is also the intended home of the task board that currently runs on
@@ -22,6 +24,7 @@ account's data, no assignees, and no second user inside a project.
 
 ```text
 Project
+  identifier                        # H, WN, STD; unique per owner, optional
   kind: general | software          # a label, not a second schema
   status: active | paused | done | archived
   TaskGroup                         # ordered; a version when kind is software
@@ -29,14 +32,28 @@ Project
     target_on                       # optional calendar date
   Task
     group_id null                   # the backlog
+    number                          # per project, never reused; forms the key
+    key                             # H-27, or #7 without an identifier
     status: todo | doing | done | dropped
-    priority: low | normal | high
+    priority: P0 | P1 | P2 | P3 | none
     due_on                          # optional calendar date
+    labels[]                        # names, created on first use
+    deleted_at null                 # non-null is the trash
+    comments[]                      # append-only evidence
+  TaskAlias                         # H-038 -> a task, for ids quoted earlier
 ```
 
 Names are labels, not keys. Two projects may share a name. Every row carries
 the owner's user id, and a row that belongs to someone else is a 404, the same
 as a missing row.
+
+`priority` has five values because the board's own convention is P0..P3. `none`
+is a task nobody ranked; it is not the least urgent one, and a console must not
+render it as P3.
+
+`number` is allocated once and never reused, including after a delete, so a key
+quoted in a commit or a comment keeps naming the same task. Without an
+identifier the key is `#7` and only resolves inside its project.
 
 `kind` only changes the words in the console: a software project says
 "Versions" and "Released"; a general project says "Groups" and "Finished".
@@ -63,6 +80,21 @@ Deleting a project deletes its groups and tasks.
 **A reorder must name every id in that bucket once.** A partial list is a 400,
 so a stale console cannot quietly drop a task by saving an old order.
 
+**Deleting a task moves it to the trash, not out of the database.** The board
+hides it and `GET /projects/{id}/trash` lists it for 30 days. A restore inside
+that window puts it back where it was; a restore after it is a 400, and the row
+is purged on request. This is a recovery path, not a second copy: nothing else
+reads a deleted row.
+
+**Labels are created on first use.** Sending `labels: ["user", "blocked"]` with a
+task attaches both, creating whichever did not exist. An update replaces the
+whole set, so `[]` clears it. Names are compared ignoring case, and one task
+cannot carry two forms of the same name.
+
+**An older id still resolves.** `project_task_aliases` maps `H-038` to a task, so
+a key quoted before the number was allocated keeps working. Two projects may hold
+the same old id; the prefix in the reference picks the project.
+
 A task cannot move to a group in another project. The group id has to belong to
 the project in the URL.
 
@@ -75,18 +107,30 @@ on). Without it the routes answer 503.
 | Method | Path | Effect |
 |---|---|---|
 | GET | `/projects` | The account's projects. Archived are hidden unless asked for. |
-| POST | `/projects` | Create. Body: `name`, optional `summary`, `kind`. |
-| GET | `/projects/{id}` | The board: project, groups with their tasks, backlog. |
-| PATCH | `/projects/{id}` | Name, summary, kind, status. |
+| POST | `/projects` | Create. Body: `name`, optional `summary`, `kind`, `identifier`. |
+| GET | `/projects/{id}` | The board: project, groups with their tasks, backlog, `trash_count`. |
+| PATCH | `/projects/{id}` | Name, summary, kind, status, `identifier` (null clears it). |
 | DELETE | `/projects/{id}` | Delete the project, its groups and its tasks. |
 | POST | `/projects/{id}/groups` | Append a group. |
 | PATCH | `/projects/{id}/groups/{group_id}` | Name, goal, status, `target_on` (null clears it). |
 | DELETE | `/projects/{id}/groups/{group_id}` | Delete the group; its tasks return to the backlog. |
 | POST | `/projects/{id}/groups/reorder` | Body: `{"ids": [...]}` every group once. |
 | POST | `/projects/{id}/tasks` | Append a task. `group_id` null is the backlog. |
-| PATCH | `/projects/{id}/tasks/{task_id}` | Title, notes, status, priority, `due_on`, `group_id`. A null `group_id` moves it to the backlog. |
-| DELETE | `/projects/{id}/tasks/{task_id}` | Delete the task. |
+| GET | `/projects/{id}/tasks/{task_id}` | One task with its comments. |
+| PATCH | `/projects/{id}/tasks/{task_id}` | Title, notes, status, priority, `due_on`, `group_id`, `labels`. A null `group_id` moves it to the backlog. |
+| DELETE | `/projects/{id}/tasks/{task_id}` | Move the task to the trash. |
+| POST | `/projects/{id}/tasks/{task_id}/restore` | Put a trashed task back. |
+| GET | `/projects/{id}/trash` | Trashed tasks and the retention window. |
+| POST | `/projects/{id}/trash/purge` | Delete trashed tasks past the window. |
+| GET | `/projects/{id}/tasks/{task_id}/comments` | The evidence trail. |
+| POST | `/projects/{id}/tasks/{task_id}/comments` | Append a comment. |
 | POST | `/projects/{id}/tasks/reorder` | Body: `group_id` (null for the backlog) and `ids`. |
+| GET | `/tasks` | Filter across projects: `project`, `status` (`open`/`done`/`all`), `label` (repeatable, AND), `priority`, `due_before`, `search`, `limit`. |
+| GET | `/tasks/{ref}` | One task by UUID, key (`H-27`) or older alias (`H-038`). |
+| GET | `/labels` | The owner's label vocabulary. |
+| POST | `/labels` | Create a label. |
+| PATCH | `/labels/{label_id}` | Rename or recolour. |
+| DELETE | `/labels/{label_id}` | Delete a label and its links. |
 
 Creates and mutations other than project create/update/delete return the whole
 board, so the console can replace its copy without a second read. Dates are
@@ -102,7 +146,7 @@ not only administrators.
 
 ## 5. Out of scope
 
-- Assignees, comments, attachments, estimates, dependencies and subtasks.
+- Assignees, attachments, estimates, dependencies and subtasks.
 - A separate version table. A group is the version.
 - Completing tasks because their group shipped.
 - Git tags, milestones from a forge, or a sync with the weekly schedule.
@@ -114,4 +158,18 @@ not only administrators.
 
 `packages/winnie-projects` owns the tables, the service and the router. `apps/api`
 mounts it and creates `ProjectService` when the database runtime is up.
-`apps/admin` is the page. Tables: `projects`, `project_groups`, `project_tasks`.
+`apps/admin` is the page. Tables: `projects`, `project_groups`, `project_tasks`,
+`project_labels`, `project_task_labels`, `project_task_comments`,
+`project_task_aliases`, and `auth_tokens` in `winnie_core.auth`.
+
+A machine client authenticates with a token minted on the host:
+
+```bash
+uv run python -m winnie_api.cli.token create --name eqr-task
+uv run python -m winnie_api.cli.token list
+uv run python -m winnie_api.cli.token revoke <id>
+```
+
+The token is printed once and stored as a SHA-256 hash. `--scope read` produces a
+credential that cannot mutate anything: the check lives in the shared auth
+dependency, so a route added later cannot forget it.

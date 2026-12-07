@@ -95,7 +95,7 @@ async def test_a_project_holds_a_version_and_a_backlog(client: httpx.AsyncClient
 
     filed = await client.post(
         f"/api/v1/projects/{project_id}/tasks",
-        json={"title": "Ship the page", "group_id": group_id, "priority": "high"},
+        json={"title": "Ship the page", "group_id": group_id, "priority": "P1"},
     )
     assert filed.status_code == 201, filed.text
     loose = await client.post(

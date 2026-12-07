@@ -1,11 +1,17 @@
 """Request and response shapes for projects.
 
 Dates travel as ``YYYY-MM-DD`` or an empty string. A missing field on an update
-means "leave it"; an explicit null clears a date or moves a task to the backlog.
+means "leave it"; an explicit null clears a date, moves a task to the backlog or
+removes a project's key prefix.
+
+A task carries two identifiers on purpose: ``id`` is the UUID a client stores,
+and ``key`` is the human handle (``H-27``) that a person types and a comment
+quotes. ``number`` is the half of the key that grows per project.
 """
 
 from __future__ import annotations
 
+import re
 import uuid
 from datetime import date
 from typing import Literal
@@ -24,7 +30,11 @@ Kind = Literal["general", "software"]
 ProjectStatus = Literal["active", "paused", "done", "archived"]
 GroupStatus = Literal["open", "shipped", "dropped"]
 TaskStatus = Literal["todo", "doing", "done", "dropped"]
-Priority = Literal["low", "normal", "high"]
+Priority = Literal["P0", "P1", "P2", "P3", "none"]
+
+# A key prefix is what a person types; keep it to letters and digits so it can
+# never be confused with the separator, and short enough to stay scannable.
+IDENTIFIER_PATTERN = re.compile(r"^[A-Z0-9]{1,8}$")
 
 
 def _required_text(value: str, field: str) -> str:
@@ -34,12 +44,24 @@ def _required_text(value: str, field: str) -> str:
     return text
 
 
+def _identifier(value: str | None) -> str | None:
+    if value is None:
+        return None
+    text = value.strip().upper()
+    if not text:
+        return None
+    if IDENTIFIER_PATTERN.fullmatch(text) is None:
+        raise ValueError("identifier must be 1-8 letters or digits")
+    return text
+
+
 class ProjectCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=120)
     summary: str = Field(default="", max_length=2000)
     kind: Kind = "general"
+    identifier: str | None = Field(default=None, max_length=8)
 
     @field_validator("name")
     @classmethod
@@ -51,6 +73,11 @@ class ProjectCreate(BaseModel):
     def strip_summary(cls, value: str) -> str:
         return value.strip()
 
+    @field_validator("identifier")
+    @classmethod
+    def normalize_identifier(cls, value: str | None) -> str | None:
+        return _identifier(value)
+
 
 class ProjectUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -59,6 +86,7 @@ class ProjectUpdate(BaseModel):
     summary: str | None = Field(default=None, max_length=2000)
     kind: Kind | None = None
     status: ProjectStatus | None = None
+    identifier: str | None = Field(default=None, max_length=8)
 
     @field_validator("name")
     @classmethod
@@ -73,6 +101,11 @@ class ProjectUpdate(BaseModel):
         if value is None:
             return None
         return value.strip()
+
+    @field_validator("identifier")
+    @classmethod
+    def normalize_identifier(cls, value: str | None) -> str | None:
+        return _identifier(value)
 
 
 class GroupCreate(BaseModel):
@@ -122,8 +155,9 @@ class TaskCreate(BaseModel):
     title: str = Field(min_length=1, max_length=200)
     notes: str = Field(default="", max_length=8000)
     group_id: uuid.UUID | None = None
-    priority: Priority = "normal"
+    priority: Priority = "none"
     due_on: date | None = None
+    labels: list[str] = Field(default_factory=list, max_length=32)
 
     @field_validator("title")
     @classmethod
@@ -135,6 +169,11 @@ class TaskCreate(BaseModel):
     def strip_notes(cls, value: str) -> str:
         return value.strip()
 
+    @field_validator("labels")
+    @classmethod
+    def strip_labels(cls, value: list[str]) -> list[str]:
+        return _dedupe_labels(value)
+
 
 class TaskUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
@@ -145,6 +184,8 @@ class TaskUpdate(BaseModel):
     priority: Priority | None = None
     due_on: date | None = None
     group_id: uuid.UUID | None = None
+    # Present means "make the task's labels exactly this list".
+    labels: list[str] | None = Field(default=None, max_length=32)
 
     @field_validator("title")
     @classmethod
@@ -159,6 +200,73 @@ class TaskUpdate(BaseModel):
         if value is None:
             return None
         return value.strip()
+
+    @field_validator("labels")
+    @classmethod
+    def strip_labels(cls, value: list[str] | None) -> list[str] | None:
+        if value is None:
+            return None
+        return _dedupe_labels(value)
+
+
+def _dedupe_labels(names: list[str]) -> list[str]:
+    """Trim, drop empties and fold case so one label is not added twice."""
+    seen: dict[str, str] = {}
+    for raw in names:
+        text = raw.strip()
+        if not text:
+            continue
+        seen.setdefault(text.casefold(), text)
+    return list(seen.values())
+
+
+class LabelCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str = Field(min_length=1, max_length=40)
+    color: str = Field(default="", max_length=7)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str) -> str:
+        return _required_text(value, "name")
+
+    @field_validator("color")
+    @classmethod
+    def strip_color(cls, value: str) -> str:
+        return value.strip().lstrip("#").lower()
+
+
+class LabelUpdate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    name: str | None = Field(default=None, min_length=1, max_length=40)
+    color: str | None = Field(default=None, max_length=7)
+
+    @field_validator("name")
+    @classmethod
+    def strip_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _required_text(value, "name")
+
+    @field_validator("color")
+    @classmethod
+    def strip_color(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip().lstrip("#").lower()
+
+
+class CommentCreate(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    body: str = Field(min_length=1, max_length=8000)
+
+    @field_validator("body")
+    @classmethod
+    def strip_body(cls, value: str) -> str:
+        return _required_text(value, "body")
 
 
 class Reorder(BaseModel):
@@ -176,19 +284,42 @@ class TaskReorder(BaseModel):
     ids: list[uuid.UUID]
 
 
+class LabelView(BaseModel):
+    id: str
+    name: str
+    color: str
+
+
+class CommentView(BaseModel):
+    id: str
+    task_id: str
+    body: str
+    created_at: str
+
+
 class TaskView(BaseModel):
     id: str
     project_id: str
     group_id: str | None
+    number: int
+    key: str
     title: str
     notes: str
     status: str
     priority: str
     due_on: str
     position: int
+    labels: list[LabelView] = Field(default_factory=list)
+    comment_count: int = 0
     created_at: str
     updated_at: str
     completed_at: str
+
+
+class TaskDetail(TaskView):
+    """One task with its evidence trail, for ``eqr-task show``."""
+
+    comments: list[CommentView] = Field(default_factory=list)
 
 
 class GroupView(BaseModel):
@@ -211,6 +342,7 @@ class ProjectView(BaseModel):
     summary: str
     kind: str
     status: str
+    identifier: str
     created_at: str
     updated_at: str
 
@@ -230,6 +362,23 @@ class Board(BaseModel):
     project: ProjectView
     groups: list[GroupView]
     backlog: list[TaskView]
+    trash_count: int = 0
+
+
+class TaskPage(BaseModel):
+    """A filtered slice across projects, sorted the way the caller asked."""
+
+    tasks: list[TaskView]
+    total: int
+
+
+class LabelList(BaseModel):
+    labels: list[LabelView]
+
+
+class TrashPage(BaseModel):
+    tasks: list[TaskView]
+    retention_days: int
 
 
 # Re-exported so a caller can check a value without importing the model module.
@@ -237,4 +386,4 @@ assert set(PROJECT_KINDS) == {"general", "software"}
 assert set(PROJECT_STATUSES) == {"active", "paused", "done", "archived"}
 assert set(GROUP_STATUSES) == {"open", "shipped", "dropped"}
 assert set(TASK_STATUSES) == {"todo", "doing", "done", "dropped"}
-assert set(TASK_PRIORITIES) == {"low", "normal", "high"}
+assert set(TASK_PRIORITIES) == {"P0", "P1", "P2", "P3", "none"}

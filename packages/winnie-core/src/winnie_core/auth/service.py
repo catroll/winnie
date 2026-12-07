@@ -20,7 +20,13 @@ from winnie_core.auth.errors import (
     UserNotFound,
     UsernameTaken,
 )
-from winnie_core.auth.models import User, utcnow
+from winnie_core.auth.models import (
+    TOKEN_PREFIX,
+    TOKEN_SCOPES,
+    AuthToken,
+    User,
+    utcnow,
+)
 from winnie_core.auth.repository import AuthRepository
 from winnie_core.auth.roles import ROLE_ADMIN, ROLE_USER
 from winnie_core.config import AuthConfig
@@ -152,6 +158,79 @@ class AuthService:
                 return None
             await repository.touch_session(auth_session.id, utcnow())
             return user
+
+    async def create_api_token(
+        self,
+        *,
+        username: str,
+        name: str,
+        scope: str = "write",
+        expires_days: int | None = None,
+    ) -> tuple[str, AuthToken]:
+        """Mint a machine credential. The plaintext is returned once, never stored."""
+        if scope not in TOKEN_SCOPES:
+            raise ValueError("scope must be 'read' or 'write'")
+        normalized = normalize_username(username)
+        plaintext = TOKEN_PREFIX + secrets.token_urlsafe(32)
+        expires_at = (
+            None if expires_days is None else utcnow() + timedelta(days=expires_days)
+        )
+        async with self.session_factory() as session:
+            repository = AuthRepository(session)
+            user = await repository.get_user_by_username(normalized)
+            if user is None:
+                raise UserNotFound(normalized)
+            row = await repository.create_token(
+                user_id=user.id,
+                name=name.strip() or "token",
+                token_hash=hash_token(plaintext),
+                scope=scope,
+                expires_at=expires_at,
+            )
+            return plaintext, row
+
+    async def authenticate_api_token(self, token: str) -> tuple[User, str] | None:
+        """Resolve a machine token to its owner and scope, touching last use."""
+        if not token.startswith(TOKEN_PREFIX):
+            return None
+        async with self.session_factory() as session:
+            repository = AuthRepository(session)
+            row = await repository.get_token_with_user(hash_token(token))
+            if row is None:
+                return None
+            token_row, user = row
+            if not user.is_active:
+                return None
+            if token_row.expires_at is not None:
+                expires_at = token_row.expires_at
+                if expires_at.tzinfo is None:
+                    expires_at = expires_at.replace(tzinfo=timezone.utc)
+                if expires_at <= utcnow():
+                    await repository.delete_token(token_row.id)
+                    return None
+            await repository.touch_token(token_row.id, utcnow())
+            return user, token_row.scope
+
+    async def list_api_tokens(self, username: str) -> list[AuthToken]:
+        normalized = normalize_username(username)
+        async with self.session_factory() as session:
+            repository = AuthRepository(session)
+            user = await repository.get_user_by_username(normalized)
+            if user is None:
+                raise UserNotFound(normalized)
+            return await repository.list_tokens(user.id)
+
+    async def revoke_api_token(self, *, username: str, token_id: uuid.UUID) -> None:
+        normalized = normalize_username(username)
+        async with self.session_factory() as session:
+            repository = AuthRepository(session)
+            user = await repository.get_user_by_username(normalized)
+            if user is None:
+                raise UserNotFound(normalized)
+            row = await repository.get_token(token_id)
+            if row is None or row.user_id != user.id:
+                raise UserNotFound("token")
+            await repository.delete_token(token_id)
 
     async def reset_password(
         self,

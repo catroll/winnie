@@ -10,7 +10,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from winnie_core.auth.errors import UsernameTaken
-from winnie_core.auth.models import AuthSession, LoginThrottle, User
+from winnie_core.auth.models import AuthSession, AuthToken, LoginThrottle, User
 from winnie_core.auth.roles import ROLE_ADMIN, ROLE_USER
 
 
@@ -253,6 +253,63 @@ class AuthRepository:
         )
         await self.session.commit()
         return int(result.rowcount or 0)
+
+
+    async def create_token(
+        self,
+        *,
+        user_id: uuid.UUID,
+        name: str,
+        token_hash: str,
+        scope: str,
+        expires_at: datetime | None,
+    ) -> AuthToken:
+        token = AuthToken(
+            user_id=user_id,
+            name=name,
+            token_hash=token_hash,
+            scope=scope,
+            expires_at=expires_at,
+        )
+        self.session.add(token)
+        await self.session.commit()
+        await self.session.refresh(token)
+        return token
+
+    async def get_token_with_user(
+        self, token_hash: str
+    ) -> tuple[AuthToken, User] | None:
+        statement = (
+            select(AuthToken, User)
+            .join(User, AuthToken.user_id == User.id)
+            .where(AuthToken.token_hash == token_hash)
+        )
+        row = (await self.session.execute(statement)).first()
+        if row is None:
+            return None
+        return row[0], row[1]
+
+    async def touch_token(self, token_id: uuid.UUID, when: datetime) -> None:
+        token = await self.session.get(AuthToken, token_id)
+        if token is None:
+            return
+        token.last_used_at = when
+        await self.session.commit()
+
+    async def list_tokens(self, user_id: uuid.UUID) -> list[AuthToken]:
+        statement = (
+            select(AuthToken)
+            .where(AuthToken.user_id == user_id)
+            .order_by(AuthToken.created_at.desc())
+        )
+        return list(await self.session.scalars(statement))
+
+    async def get_token(self, token_id: uuid.UUID) -> AuthToken | None:
+        return await self.session.get(AuthToken, token_id)
+
+    async def delete_token(self, token_id: uuid.UUID) -> None:
+        await self.session.execute(delete(AuthToken).where(AuthToken.id == token_id))
+        await self.session.commit()
 
 
 def _user_filters(

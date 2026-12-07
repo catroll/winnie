@@ -5,6 +5,15 @@ the backlog: deleting a group puts its tasks back there, because the plan is
 not the work. Timestamps are naive UTC, as elsewhere, so SQLite and PostgreSQL
 agree. ``user_id`` is copied onto every row so a query can enforce ownership
 without a join.
+
+Three shapes exist so the board can replace a separate task server:
+
+* ``identifier`` and ``number`` give a task a stable human key (``H-27``), and
+  ``project_task_aliases`` keeps the older ids a title still carries (``H-038``)
+  resolvable.
+* ``project_labels``/``project_task_labels`` and ``project_task_comments`` hold
+  the tag and evidence trail the workflow depends on.
+* ``deleted_at`` makes a delete recoverable for a while instead of immediate.
 """
 
 from __future__ import annotations
@@ -12,7 +21,17 @@ from __future__ import annotations
 import uuid
 from datetime import date, datetime, timezone
 
-from sqlalchemy import Date, DateTime, ForeignKey, Index, Integer, String, Text, Uuid
+from sqlalchemy import (
+    Date,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    Text,
+    UniqueConstraint,
+    Uuid,
+)
 from sqlalchemy.orm import Mapped, mapped_column
 
 from winnie_core.db import Base
@@ -21,7 +40,10 @@ PROJECT_STATUSES = ("active", "paused", "done", "archived")
 PROJECT_KINDS = ("general", "software")
 GROUP_STATUSES = ("open", "shipped", "dropped")
 TASK_STATUSES = ("todo", "doing", "done", "dropped")
-TASK_PRIORITIES = ("low", "normal", "high")
+# P0 is the most urgent. "none" is a task nobody ranked, which is different
+# from "P3": the board's own convention is P0..P3, and a task with no priority
+# must not silently become the least urgent one.
+TASK_PRIORITIES = ("P0", "P1", "P2", "P3", "none")
 
 
 def utcnow() -> datetime:
@@ -45,6 +67,9 @@ class Project(Base):
     __tablename__ = "projects"
     __table_args__ = (
         Index("ix_projects_user_updated", "user_id", "updated_at"),
+        # Not every project needs a key prefix, but two may not share one: the
+        # prefix is what makes H-27 unambiguous.
+        Index("uq_projects_user_identifier", "user_id", "identifier", unique=True),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -55,6 +80,9 @@ class Project(Base):
     kind: Mapped[str] = mapped_column(String(16), default="general")
     # active | paused | done | archived
     status: Mapped[str] = mapped_column(String(16), default="active")
+    # Uppercase short prefix used in task keys (H, WN, STD). Null when the
+    # project does not want keys; NULL never collides with another NULL.
+    identifier: Mapped[str | None] = mapped_column(String(8), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
@@ -91,6 +119,9 @@ class Task(Base):
     __table_args__ = (
         Index("ix_project_tasks_bucket", "project_id", "group_id", "position"),
         Index("ix_project_tasks_user", "user_id"),
+        # The per-project counter that forms the human key. It is never reused,
+        # so a key that has been quoted somewhere still names one task.
+        Index("uq_project_tasks_number", "project_id", "number", unique=True),
     )
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
@@ -107,12 +138,89 @@ class Task(Base):
     notes: Mapped[str] = mapped_column(Text, default="")
     # todo | doing | done | dropped
     status: Mapped[str] = mapped_column(String(16), default="todo")
-    # low | normal | high
-    priority: Mapped[str] = mapped_column(String(16), default="normal")
+    # P0 | P1 | P2 | P3 | none
+    priority: Mapped[str] = mapped_column(String(16), default="none")
     due_on: Mapped[date | None] = mapped_column(Date, nullable=True)
     position: Mapped[int] = mapped_column(Integer, default=0)
+    # Monotonic within the project; part of the human key.
+    number: Mapped[int] = mapped_column(Integer, default=0)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     completed_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
+    )
+    # Non-null means the task is in the trash: hidden from every board and
+    # list, restorable for the retention window, purged afterwards.
+    deleted_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+
+
+class Label(Base):
+    """A tag the owner can put on tasks. Names are unique per owner, ignoring case."""
+
+    __tablename__ = "project_labels"
+    __table_args__ = (
+        UniqueConstraint("user_id", "name", name="uq_project_labels_user_name"),
+        Index("ix_project_labels_user", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    user_id: Mapped[str] = mapped_column(String(128))
+    name: Mapped[str] = mapped_column(String(40))
+    # Six hex digits without '#', matching the console's swatch vocabulary.
+    color: Mapped[str] = mapped_column(String(7), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TaskLabel(Base):
+    """The link between a task and a label. Both sides are owned via the task."""
+
+    __tablename__ = "project_task_labels"
+
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("project_tasks.id", ondelete="CASCADE"), primary_key=True
+    )
+    label_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("project_labels.id", ondelete="CASCADE"), primary_key=True
+    )
+
+
+class TaskComment(Base):
+    """Append-only evidence: what was done, when, and by whom."""
+
+    __tablename__ = "project_task_comments"
+    __table_args__ = (
+        Index("ix_project_task_comments_task", "task_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("project_tasks.id", ondelete="CASCADE")
+    )
+    user_id: Mapped[str] = mapped_column(String(128))
+    body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TaskAlias(Base):
+    """An older id a title still carries, resolvable to the task inside a project.
+
+    Two projects may legitimately hold the same old id (the board has ST-005 in
+    two of them), so uniqueness is per project and the caller's prefix picks the
+    project.
+    """
+
+    __tablename__ = "project_task_aliases"
+    __table_args__ = (
+        UniqueConstraint("project_id", "alias", name="uq_project_task_aliases"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("projects.id", ondelete="CASCADE")
+    )
+    alias: Mapped[str] = mapped_column(String(24))
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("project_tasks.id", ondelete="CASCADE")
     )

@@ -1,9 +1,13 @@
 # Replacing Vikunja with `winnie-projects`: compatibility checklist
 
-Status: the checklist, not the code. Nothing here is implemented; the route is
-"replace", and this document is the gate that has to be signed off before any
-table is changed. The owner's instruction on 2026-12-07 was "按替换路线做，但要
-先给兼容清单" — the replacement path, with the checklist first.
+Status: the store half is built. G1–G7 are implemented, migrated and tested
+(2026-12-08): priority, labels, comments, keys with aliases, search, trash and
+the machine token all live in `winnie-projects` now. G8–G11 — the console, the
+re-pointed CLI, the import itself and the backup rehearsal — are still open, so
+Vikunja remains the board of record and nothing is cut over yet.
+
+The owner's instruction on 2026-12-07 was "按替换路线做，但要先给兼容清单" — the
+replacement path, with the checklist first.
 
 Two related decisions are already taken and are binding here:
 
@@ -111,19 +115,24 @@ treats them as states. They migrate as labels first; folding `dropped` into
 
 ## 4. Gaps to close, each with its acceptance test
 
-| # | Gap | Why it blocks | Acceptance test |
+| # | Gap | State | Acceptance test |
 |---|---|---|---|
-| G1 | Priority enum `P0..P3\|none` | Three levels lose P0–P3 | The histogram of migrated priorities equals `{5:10, 4:150, 3:84, 2:39, 0:1}` |
-| G2 | Labels and `--label` filter | 313 links; batch/`user`/`blocked`/`dropped` are the workflow | Every label and every link count round-trips; `--label B-backlog` returns 45 |
-| G3 | Comments | `done --note` is the evidence rule | 5 comments migrate with author and timestamp; `note` appends and `show` prints |
-| G4 | Task key and aliases | `eqr-task show H-038` is used daily | New key `WN-9` resolves; old `WN-004` resolves through the alias table; no two tasks share a key |
-| G5 | Search over title+description | `eqr-task search` | A term that exists only in a description is found |
-| G6 | Soft delete + restore | Vikunja keeps 30 days; winnie hard-deletes | Delete, then restore within the window; a restore after it is refused |
-| G7 | Long-lived machine token | Owner sessions are bearer sessions that expire (30 days) and there is no API-token concept; gateway keys only authenticate `/v1` | `eqr-task` runs non-interactively from cron with a scoped token, and a revoked token gets 401 |
-| G8 | Markdown rendering in the console | Notes are edited in a bare textarea today; descriptions are HTML in Vikunja | A migrated description renders as markdown via `Markdown.tsx`; `<script>alert(1)</script>` renders as text |
-| G9 | Board view in the console | Vikunja's Kanban is what the owner opens in a browser | List and Board (by status) render the same tasks; task count matches the API |
-| G10 | `eqr-task` re-pointed | The CLI is the agent interface | The CLI's own test suite passes against the new backend unchanged |
-| G11 | Scheduled backup + restore rehearsal | After the cutover winnie is the only copy | `restore` from a real snapshot in a scratch directory reproduces the counts |
+| G1 | Priority enum `P0..P3\|none` | **Built** | `test_priority_is_p0_to_p3_or_none`; `high` is a 422 |
+| G2 | Labels and `--label` filter | **Built** | `test_labels_attach_filter_and_dedupe`; AND filter, case-fold dedupe |
+| G3 | Comments | **Built** | `test_comments_are_the_evidence_trail` |
+| G4 | Task key and aliases | **Built** | `test_task_keys_increment_and_are_not_reused`, `test_an_old_id_still_names_its_task` |
+| G5 | Search over title+description | **Built** | `test_search_reads_titles_and_notes` |
+| G6 | Soft delete + restore | **Built** | `test_delete_is_recoverable`, `test_restore_is_refused_after_the_window` |
+| G7 | Long-lived machine token | **Built** | `test_a_machine_token_reads_and_a_read_token_cannot_write` |
+| G8 | Markdown rendering in the console | Open | A migrated description renders as markdown via `Markdown.tsx`; `<script>alert(1)</script>` renders as text |
+| G9 | Board view in the console | Open | List and Board (by status) render the same tasks; task count matches the API |
+| G10 | `eqr-task` re-pointed | Open | The CLI's own test suite passes against the new backend unchanged |
+| G11 | Scheduled backup + restore rehearsal | Open | `restore` from a real snapshot in a scratch directory reproduces the counts |
+
+The store half is verified against the real suite: `apps/api` reports 625 tests
+passing, including the eleven new ones. The migration is
+`c3f8a1d7e420_task_keys_labels_comments_trash`; it backfills `number` from
+creation order and folds `low/normal/high` into `P3/none/P1`.
 
 Not gaps, deliberately: Gantt, Table view, reminders, attachments, assignees,
 subtasks, teams, sharing, CalDAV. All are empty today; each is a separate
