@@ -12,6 +12,8 @@ import unittest
 from pathlib import Path
 
 from winnie_senses.roomd import api
+from winnie_senses.roomd.config import Config
+from winnie_senses.roomd.service import RoomService
 from winnie_senses.roomd.segment import Frame, MinuteSegment
 
 from . import jpeg_bytes
@@ -28,7 +30,7 @@ class _Stub:
     def state(self) -> dict:
         return {"camera": "running", "people": 1}
 
-    def snapshot(self) -> bytes:
+    def snapshot(self, max_age: float | None = None) -> bytes:
         return jpeg_bytes()
 
     def days(self) -> list[dict]:
@@ -42,6 +44,37 @@ class _Stub:
         if day:
             entries = [e for e in entries if e["start"].startswith(day)]
         return entries[-limit:]
+
+
+class StaleFrameTest(unittest.TestCase):
+    """A live view of a camera that stopped talking must not be a still image."""
+
+    def setUp(self) -> None:
+        self._tmp = tempfile.TemporaryDirectory()
+        self.service = RoomService(
+            Config(out_dir=Path(self._tmp.name), width=64, height=48, target_fps=3.0)
+        )
+
+    def tearDown(self) -> None:
+        self._tmp.cleanup()
+
+    def _frame_aged(self, seconds: float) -> None:
+        self.service._on_frame(dt.datetime.now().timestamp() - seconds, jpeg_bytes(128))
+
+    def test_a_fresh_frame_is_served(self) -> None:
+        self._frame_aged(0.0)
+        self.assertIsNotNone(self.service.snapshot(max_age=5.0))
+
+    def test_a_frame_from_before_the_outage_is_not(self) -> None:
+        # 20:17, and the page is opened at 20:40: the newest frame is 23 minutes
+        # old, which is history, not a live view.
+        self.service._set_camera("running")
+        self._frame_aged(23 * 60)
+        self.assertIsNone(self.service.snapshot(max_age=5.0))
+
+    def test_a_thumbnail_can_still_ask_for_the_newest_frame(self) -> None:
+        self._frame_aged(600)
+        self.assertIsNotNone(self.service.snapshot())
 
 
 @unittest.skipUnless(HAS_FFMPEG, "ffmpeg is required to build a clip")

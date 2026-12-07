@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 import threading
+import time
 import types
 import unittest
+from unittest import mock
 
 from winnie_senses.roomd.frames import (
     CaptureStalled,
     FfmpegCapture,
     MjpegSplitter,
+    _copy_chunks,
     capture_command,
     jpeg_size,
 )
@@ -124,6 +127,64 @@ class JpegSizeTest(unittest.TestCase):
 
     def test_a_non_jpeg_frame_is_not_an_error(self) -> None:
         self.assertIsNone(jpeg_size(b"not a jpeg"))
+
+
+class _PipeLike:
+    """A stream whose `read` blocks until `close()`, like a real pipe."""
+
+    def __init__(self) -> None:
+        self._closed = threading.Event()
+
+    def read(self, size: int) -> bytes:
+        self._closed.wait(5)
+        raise ValueError("I/O operation on closed file")
+
+    def close(self) -> None:
+        self._closed.set()
+
+
+class _StubbornProcess:
+    """A child that ignores SIGTERM and never exits on its own."""
+
+    def __init__(self, stdout: object) -> None:
+        self.pid = 2**31 - 1  # no such process: killpg raises ProcessLookupError
+        self.stdout = stdout
+        self.stderr = None
+        self.killed = False
+
+    def poll(self) -> None:
+        return None
+
+    def kill(self) -> None:
+        self.killed = True
+
+
+class StopTest(unittest.TestCase):
+    def test_stop_does_not_wait_for_a_process_that_ignores_signals(self) -> None:
+        # A camera driver stuck in an uninterruptible ioctl leaves ffmpeg
+        # unkillable for as long as the kernel takes; `stop()` runs on the
+        # capture thread, so waiting there is what killed the daemon.
+        capture = FfmpegCapture("test", 640, 480)
+        capture._proc = _StubbornProcess(_PipeLike())
+        started = time.monotonic()
+        capture.stop()
+        self.assertLess(time.monotonic() - started, 1.0)
+        self.assertTrue(capture._proc is None)
+        self.assertTrue(capture._cancelled.is_set())
+
+    def test_a_reader_left_behind_does_not_consume_the_next_session(self) -> None:
+        cancelled = threading.Event()
+        sink: object = mock.Mock()
+        pipe = _PipeLike()
+        reader = threading.Thread(
+            target=_copy_chunks, args=(pipe, sink, cancelled), daemon=True
+        )
+        reader.start()
+        cancelled.set()
+        pipe.close()
+        reader.join(timeout=2)
+        self.assertFalse(reader.is_alive())
+        sink.put.assert_called_once_with(None)
 
 
 if __name__ == "__main__":

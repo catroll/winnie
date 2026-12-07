@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import datetime as dt
+import threading
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from winnie_senses.roomd.config import Config
 from winnie_senses.roomd.service import RoomService
@@ -180,6 +182,42 @@ class MinutePolicyTest(unittest.TestCase):
         self.feed(0, 1, jpeg_bytes(128))
         self.assertIsNone(self.service._segment)
         self.assertEqual(self.service.state()["frames_kept"], 0)
+
+    def test_release_stops_the_capture_before_it_returns(self) -> None:
+        # The privacy switch is a claim about the device: a capture that is
+        # still holding it when the request returns makes "off" a lie.
+        capture = mock.Mock()
+        self.service._capture = capture
+        self.service._set_camera("running")
+        self.service.release()
+        capture.stop.assert_called_once()
+        self.assertEqual(self.service.state()["camera"], "paused")
+        self.assertTrue((self.root / "paused").exists())
+
+    def test_release_reports_paused_when_the_pipe_is_still_blocked(self) -> None:
+        # A stalled read once made `release()` wait for a state the dead thread
+        # could never publish, so the button spun forever while the camera
+        # stayed on.  The flag must come back paused even then.
+        capture = mock.Mock()
+        self.service._capture = capture
+        thread = threading.Thread(target=lambda: threading.Event().wait(30), daemon=True)
+        thread.start()
+        self.service._capture_thread = thread
+        self.service._set_camera("running")
+        state = self.service.release()
+        self.assertEqual(state["camera"], "paused")
+
+    def test_a_failed_stop_does_not_kill_the_daemon(self) -> None:
+        # `stop()` raising used to escape `_capture_once` through its own
+        # `finally` and end the capture thread, taking the control path with it.
+        self.service._capture_thread = None
+        with mock.patch(
+            "winnie_senses.roomd.service.FfmpegCapture",
+            return_value=mock.Mock(start=mock.Mock(), frames=mock.Mock(return_value=iter([])), stop=mock.Mock(side_effect=RuntimeError("driver hung"))),
+        ):
+            with self.assertRaises(RuntimeError):
+                self.service._capture_once()
+            self.assertIsNone(self.service._capture)
 
 
 if __name__ == "__main__":

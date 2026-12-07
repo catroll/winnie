@@ -76,6 +76,19 @@ A **silent camera is reopened automatically**: if no frame arrives for
 again. A UVC camera can drop off the bus while its process stays alive, and
 without this the daemon would report `camera: running` while recording nothing.
 
+**Turning monitoring off always works.** `POST /release` stops the capture
+itself before it answers: it kills the ffmpeg process group and cancels the
+frame stream, so a camera that has stopped answering cannot hold the privacy
+switch hostage. The old version waited up to 3 s for the capture thread to
+publish `paused`, and that thread had died on a `wait(timeout=2)` inside its own
+stop path — the request then returned `running` and the button kept saying
+"turn off". The capture loop now reports its own failure instead of dying
+silently, and nothing in `stop()` waits on the device driver.
+
+The **live view refuses stale frames**: `/snapshot` answers 503 when the newest
+frame is older than 5 s, so an outage is not rendered as the last picture frozen
+on screen next to a `running` badge.
+
 Output lands in `data/camera/` (gitignored):
 
 ```
@@ -175,7 +188,10 @@ minute rises slightly because more pixels cross the change threshold. Recheck
 `data/camera/segments/<day>/` after a full day before trusting the ceiling.
 
 The `/snapshot` route serves the *capture* frame (1280×960), not the recorded
-one: it is a live view and this is the sharpest frame the device gives.
+one: it is a live view and this is the sharpest frame the device gives. It is
+also bounded in age: a frame older than 5 s is a 503, never a still image,
+because a player that keeps polling would otherwise show the outage as a frozen
+room with the camera marked running.
 
 ## Watching it (console and phone)
 

@@ -38,8 +38,14 @@ class RoomService:
         self.cfg = config
         self._lock = threading.Lock()
         self._stop = threading.Event()
+        # Wakes the retry sleep when the owner asks for the camera back, so the
+        # switch answers in milliseconds instead of after `retry_seconds`.
+        self._wake = threading.Event()
         self._release_requested = False
         self._paused_until: float | None = None
+        # The capture currently in flight, so `release()` can interrupt a
+        # frame stream that is blocked on a camera which has stopped talking.
+        self._capture: FfmpegCapture | None = None
 
         self._capture_thread: threading.Thread | None = None
         self._mux_thread: threading.Thread | None = None
@@ -141,6 +147,10 @@ class RoomService:
     def stop(self) -> None:
         self._stop.set()
         self._release_requested = True
+        self._wake.set()
+        capture = self._capture
+        if capture is not None:
+            capture.stop()
         if self._capture_thread is not None:
             self._capture_thread.join(timeout=5)
             self._capture_thread = None
@@ -180,7 +190,13 @@ class RoomService:
         return True
 
     def release(self, seconds: float | None = None) -> dict:
-        """Let go of the device so another application can use the camera."""
+        """Let go of the device so another application can use the camera.
+
+        "Off" is a promise about the device, not a flag: the frame stream is
+        interrupted here and ffmpeg is stopped before this returns, so a camera
+        that stopped answering cannot keep the privacy switch from working.
+        The capture loop then reports `paused` on its own.
+        """
         with self._lock:
             self._paused_until = (
                 time.time() + seconds if seconds else float("inf")
@@ -199,10 +215,23 @@ class RoomService:
                 self._paused_flag().touch()
             except OSError as exc:
                 log.warning("cannot persist the paused flag: %s", exc)
+        # The two ways a frame stream can be waiting: for a frame that is not
+        # coming, or for the process to be stopped.
         self._release_requested = True
-        deadline = time.time() + 3.0
+        self._wake.set()
+        capture = self._capture
+        if capture is not None:
+            # Sets the cancellation the frame stream waits on and kills ffmpeg,
+            # so the device is free before this returns.
+            capture.stop()
+        # The capture loop reports `paused` when the stream comes back, which is
+        # now a fraction of a second.  Wait briefly for it so the reply agrees
+        # with the loop, then answer for the device itself: it has been released
+        # either way, and the owner's switch must never look like it failed.
+        deadline = time.time() + 1.0
         while time.time() < deadline and self.state().get("camera") != "paused":
-            time.sleep(0.05)
+            time.sleep(0.02)
+        self._set_camera("paused")
         log.info("camera released (seconds=%s)", seconds)
         return self.state()
 
@@ -233,8 +262,26 @@ class RoomService:
             data["disk_free_bytes"] = None
         return data
 
-    def snapshot(self) -> bytes | None:
-        return self._latest_jpeg
+    def snapshot(self, max_age: float | None = None) -> bytes | None:
+        """The newest frame, or `None` when it is older than `max_age`.
+
+        A frame is kept after the camera stops talking, which is useful for a
+        thumbnail and dishonest for a live view: the console polls this route
+        and would otherwise show the moment of the outage forever while the
+        badge says the camera is running.
+        """
+        jpeg = self._latest_jpeg
+        if jpeg is None or max_age is None:
+            return jpeg
+        with self._lock:
+            stamp = self._state.get("last_frame_at")
+        try:
+            age = datetime.now() - datetime.fromisoformat(stamp) if stamp else None
+        except (TypeError, ValueError):
+            return None
+        if age is None or age.total_seconds() > max_age:
+            return None
+        return jpeg
 
     def segments(self, limit: int = 50, day: str | None = None) -> list[dict]:
         if day:
@@ -247,16 +294,27 @@ class RoomService:
     # ---- capture loop --------------------------------------------------
 
     def _capture_loop(self) -> None:
-        while not self._stop.is_set():
-            remaining = self._pause_remaining()
-            if remaining is not None:
-                if remaining <= 0:
-                    self.resume()
+        try:
+            while not self._stop.is_set():
+                # A wake set while parked in the paused branch must not shorten
+                # the next retry backoff into a busy loop.
+                self._wake.clear()
+                remaining = self._pause_remaining()
+                if remaining is not None:
+                    if remaining <= 0:
+                        self.resume()
+                        continue
+                    self._set_camera("paused")
+                    self._stop.wait(min(0.2, remaining))
                     continue
-                self._set_camera("paused")
-                self._stop.wait(min(0.2, remaining))
-                continue
-            self._capture_once()
+                self._capture_once()
+        except Exception as exc:
+            # This thread *is* the control path: `release()` waits for it to
+            # report `paused`.  Dying here leaves the daemon unable to turn the
+            # camera off while `/state` still says `running`, which is exactly
+            # the state that made "turn off monitoring" do nothing.
+            log.exception("capture thread stopped: %s", exc)
+            self._set_camera("error", error=f"capture thread stopped: {exc}")
 
     def _pause_remaining(self) -> float | None:
         with self._lock:
@@ -271,46 +329,57 @@ class RoomService:
             self.cfg.height,
             frame_timeout=self.cfg.frame_timeout,
         )
+        self._capture = capture
         try:
-            capture.start()
-        except OSError as exc:
-            self._set_camera("error", error=f"cannot start capture: {exc}")
-            self._stop.wait(self.cfg.retry_seconds)
-            return
-        self._saw_frames = False
-        self._size_checked = False
-        stalled = False
-        try:
-            for ts, jpeg in capture.frames():
-                if self._stop.is_set() or self._release_requested:
-                    break
-                self._on_frame(ts, jpeg)
-        except CaptureStalled as exc:
-            # The pipe is open but the device went quiet: stop ffmpeg and let
-            # the retry loop open the camera again.
-            stalled = True
-            self._set(last_error=str(exc))
-        except Exception as exc:  # a broken pipe must not kill the daemon
-            self._set(last_error=f"capture stream: {exc}")
-        finally:
-            capture.stop()
+            try:
+                capture.start()
+            except OSError as exc:
+                self._set_camera("error", error=f"cannot start capture: {exc}")
+                self._wake.wait(self.cfg.retry_seconds)
+                self._wake.clear()
+                return
+            self._saw_frames = False
+            self._size_checked = False
+            stalled = False
+            try:
+                for ts, jpeg in capture.frames():
+                    if self._stop.is_set() or self._release_requested:
+                        break
+                    self._on_frame(ts, jpeg)
+            except CaptureStalled as exc:
+                # The pipe is open but the device went quiet: stop ffmpeg and
+                # let the retry loop open the camera again.
+                stalled = True
+                self._set(last_error=str(exc))
+            except Exception as exc:  # a broken pipe must not kill the daemon
+                self._set(last_error=f"capture stream: {exc}")
+            finally:
+                # Outside the exception handling above: a `stop()` that fails
+                # must reach the capture loop's handler, not be swallowed here.
+                capture.stop()
+                if self._capture is capture:
+                    self._capture = None
 
-        if self._release_requested:
-            self._release_requested = False
-            self._set_camera("paused")
-            return
-        if self._stop.is_set():
-            return
-        if stalled:
-            with self._lock:
-                detail = self._state.get("last_error")
-            self._set_camera("error", error=detail or "capture stalled")
-        else:
-            self._set_camera(
-                "error",
-                error=capture.stderr_text() or "capture process exited",
-            )
-        self._stop.wait(self.cfg.retry_seconds)
+            if self._release_requested:
+                self._release_requested = False
+                self._set_camera("paused")
+                return
+            if self._stop.is_set():
+                return
+            if stalled:
+                with self._lock:
+                    detail = self._state.get("last_error")
+                self._set_camera("error", error=detail or "capture stalled")
+            else:
+                self._set_camera(
+                    "error",
+                    error=capture.stderr_text() or "capture process exited",
+                )
+            self._wake.wait(self.cfg.retry_seconds)
+            self._wake.clear()
+        finally:
+            if self._capture is capture:
+                self._capture = None
 
     def _on_frame(self, ts: float, jpeg: bytes) -> None:
         self._latest_jpeg = jpeg

@@ -8,6 +8,7 @@ only needed for the frames the change detector actually looks at.
 
 from __future__ import annotations
 
+import os
 import queue
 import subprocess
 import tempfile
@@ -63,9 +64,19 @@ class MjpegSplitter:
         return frames
 
 
-def _copy_chunks(stream: BinaryIO, sink: queue.Queue[bytes | None]) -> None:
-    """Drain a pipe into a queue so the consumer can wait with a timeout."""
-    while True:
+def _copy_chunks(
+    stream: BinaryIO,
+    sink: queue.Queue[bytes | None],
+    cancelled: threading.Event,
+) -> None:
+    """Drain a pipe into a queue so the consumer can wait with a timeout.
+
+    `read()` on a pipe blocks until the writer produces bytes or closes, so the
+    thread is abandoned by the consumer rather than joined: `cancelled` stops it
+    from touching a stream that has been closed underneath it, and `stop()`
+    closes that stream to wake the read up.
+    """
+    while not cancelled.is_set():
         try:
             chunk = stream.read(65536)
         except (OSError, ValueError):
@@ -135,6 +146,9 @@ class FfmpegCapture:
         self.frame_timeout = frame_timeout
         self._proc: subprocess.Popen[bytes] | None = None
         self._stderr: BinaryIO | None = None
+        # Set by `stop()`: tells a reader left behind by a previous session to
+        # give up, so it cannot consume frames of the device's next owner.
+        self._cancelled = threading.Event()
 
     @property
     def running(self) -> bool:
@@ -143,16 +157,25 @@ class FfmpegCapture:
     def start(self) -> None:
         if self.running:
             return
+        self._cancelled = threading.Event()
         # A real file on disk (unlinked) is an unbounded stderr sink, so ffmpeg
         # can never block on a full pipe, and the text is still readable after
         # the process dies — which is exactly when it is needed.
         self._stderr = tempfile.TemporaryFile()
-        self._proc = subprocess.Popen(
-            capture_command(self.device, self.width, self.height),
-            stdout=subprocess.PIPE,
-            stderr=self._stderr,
-            bufsize=0,
-        )
+        try:
+            self._proc = subprocess.Popen(
+                capture_command(self.device, self.width, self.height),
+                stdout=subprocess.PIPE,
+                stderr=self._stderr,
+                bufsize=0,
+                # Its own session, so `stop()` can kill the whole tree even when
+                # the camera driver is stuck in an uninterruptible ioctl and the
+                # process ignores SIGTERM.
+                start_new_session=True,
+            )
+        except BaseException:
+            self._close_stderr()
+            raise
 
     def frames(self) -> Iterator[tuple[float, bytes]]:
         """Yield `(wall-clock timestamp, jpeg bytes)` until the process exits.
@@ -167,20 +190,29 @@ class FfmpegCapture:
         chunks: queue.Queue[bytes | None] = queue.Queue()
         threading.Thread(
             target=_copy_chunks,
-            args=(proc.stdout, chunks),
+            args=(proc.stdout, chunks, self._cancelled),
             name="roomd-reader",
             daemon=True,
         ).start()
         splitter = MjpegSplitter()
+        deadline = time.monotonic() + self.frame_timeout
         while True:
             try:
-                chunk = chunks.get(timeout=self.frame_timeout)
+                # Short slices, not one long wait: `release()` has to be able
+                # to take the camera away from a stream that is not producing
+                # frames, and the stall deadline is tracked separately.
+                chunk = chunks.get(timeout=0.25)
             except queue.Empty:
-                raise CaptureStalled(
-                    f"no frames for {self.frame_timeout:.0f} s; reopening the device"
-                ) from None
+                if self._cancelled.is_set():
+                    return
+                if time.monotonic() >= deadline:
+                    raise CaptureStalled(
+                        f"no frames for {self.frame_timeout:.0f} s; reopening the device"
+                    ) from None
+                continue
             if chunk is None:
                 return
+            deadline = time.monotonic() + self.frame_timeout
             for jpeg in splitter.feed(chunk):
                 yield time.time(), jpeg
 
@@ -195,19 +227,35 @@ class FfmpegCapture:
         return text[-limit:].strip()
 
     def stop(self) -> None:
+        """Stop ffmpeg and return, whatever the device is doing.
+
+        This runs on the capture thread, which also serves `release()` and the
+        rest of the control path, so it must never wait on the driver: a UVC
+        camera that fell off the bus leaves `wait()` blocked until the kernel
+        gives up, and a timeout raised from here used to kill the capture
+        thread outright.  The process is signalled, not waited for.
+        """
         proc, self._proc = self._proc, None
+        self._cancelled.set()
         if proc is not None:
             if proc.poll() is None:
-                proc.terminate()
                 try:
-                    proc.wait(timeout=2)
-                except subprocess.TimeoutExpired:
+                    os.killpg(proc.pid, 9)
+                except (ProcessLookupError, PermissionError):
                     proc.kill()
-                    proc.wait(timeout=2)
             if proc.stdout is not None:
-                proc.stdout.close()
+                try:
+                    proc.stdout.close()
+                except OSError:
+                    pass
             if proc.stderr is not None:
-                proc.stderr.close()
+                try:
+                    proc.stderr.close()
+                except OSError:
+                    pass
+        self._close_stderr()
+
+    def _close_stderr(self) -> None:
         stderr, self._stderr = self._stderr, None
         if stderr is not None:
             stderr.close()

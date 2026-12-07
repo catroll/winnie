@@ -20,6 +20,10 @@ from .service import RoomService
 
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SEGMENT = re.compile(r"^\d{4}(-\d+)?\.mkv$")
+# A live view may be a few seconds old; a frame from before the camera went
+# quiet is not a live view, and showing it is how an outage looks like a
+# frozen picture with a "running" badge next to it.
+_LIVE_FRAME_MAX_AGE = 5.0
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -43,7 +47,7 @@ class _Handler(BaseHTTPRequestHandler):
         self._json({"error": "not found", "path": self.path}, status=404)
 
     def _snapshot(self) -> None:
-        jpeg = self.service.snapshot()
+        jpeg = self.service.snapshot(max_age=_LIVE_FRAME_MAX_AGE)
         if jpeg is None:
             self._json({"error": "no frame yet"}, status=503)
             return
@@ -172,7 +176,7 @@ class _Handler(BaseHTTPRequestHandler):
                 body=False,
             )
         elif url.path == "/snapshot":
-            jpeg = self.service.snapshot()
+            jpeg = self.service.snapshot(max_age=_LIVE_FRAME_MAX_AGE)
             self.send_response(200 if jpeg else 503)
             self.send_header("Content-Type", "image/jpeg")
             self.send_header("Content-Length", str(len(jpeg) if jpeg else 0))
