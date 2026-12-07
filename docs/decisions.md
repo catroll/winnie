@@ -3,6 +3,28 @@
 Architecture and dependency choices that are not obvious from the code. Each
 entry records the alternative that was rejected and why.
 
+## Vikunja is replaced by `winnie-projects`, via a checklist (2026-12-07)
+
+**Decision.** The owner asked for the task board to move off the separately
+deployed Vikunja and into `winnie-projects`. The route is replacement, taken in
+two steps: a compatibility checklist first, code second. The checklist is
+[projects-vikunja-migration.md](./projects-vikunja-migration.md). Until it is
+accepted, Vikunja stays the board of record and `eqr-task` keeps writing to it;
+nothing dual-writes.
+
+`project_groups` stays the planning layer and stores no task state: a version
+row carries a goal, a target date and a ship state.
+
+**Why not the alternatives.** Integration (keep Vikunja as a backend behind the
+console) is cheaper, about 5–8 days, and was offered; the owner chose replacement
+to end up with one service. Automatic sync was rejected outright: two stores with
+no stable identity mapping, so neither side is authoritative. The measurement
+that makes replacement arguable at all is that the board uses a narrow surface —
+title, description, done, done_at, priority, due date, index, labels, comments —
+while attachments, assignees, relations, reminders, repeating tasks, time entries,
+filters, webhooks and sharing are all empty. The measured costs are 101 done
+tasks with no completion timestamp, which cannot be recovered.
+
 ## A group is a version when the project is software (2026-11-14)
 
 **Decision.** Projects, tasks and groups live in `winnie-projects`. A task

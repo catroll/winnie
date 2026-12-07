@@ -4,6 +4,12 @@ Status: the console and the HTTP API are implemented. The assistant cannot read
 or write projects yet; that is the next increment, recorded in
 [todo.md](./todo.md).
 
+This package is also the intended home of the task board that currently runs on
+Vikunja. That is a planned replacement, not a shipped one: the compatibility
+checklist, the measured data and the cutover gates are in
+[projects-vikunja-migration.md](./projects-vikunja-migration.md). Until that
+checklist is accepted, the board of record stays Vikunja and `eqr-task`.
+
 A project is one effort the owner is tracking. Winnie can hold several. Each
 project has tasks, and tasks can be gathered into groups. A software project
 uses a group as a version (`0.4`, `2026.11`); a general project uses the same
