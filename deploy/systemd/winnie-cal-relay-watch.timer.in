@@ -1,0 +1,15 @@
+# Every five minutes is the right scale: the tunnel reconnects on its own after
+# a blip, and the script needs three consecutive failures (~15 min) before it
+# calls an outage, so a shorter interval would only add noise.
+[Unit]
+Description=Check the public calendar relay every five minutes
+Documentation=file://@ROOT@/docs/schedule-calendar-sync.md
+
+[Timer]
+OnBootSec=2min
+OnUnitActiveSec=5min
+AccuracySec=30s
+Unit=winnie-cal-relay-watch.service
+
+[Install]
+WantedBy=timers.target

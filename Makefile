@@ -59,11 +59,11 @@ ANDROID_USER_HOME ?= $(ROOT)/.android-user
 JAVA_HOME ?= $(shell readlink -f "$$(command -v java)" 2>/dev/null | sed 's:/bin/java$$::')
 
 .DEFAULT_GOAL := help
-.PHONY: help audio-check api android android-kws admin admin-build start stop restart status watchdog watchdog-once news-fetch index-init index-dry index-build index-serve index-status index-search index-skill index-test index-eval cite-check schedule schedule-test schedule-skill calendar-test calendar-install calendar-check calendar-status calendar-relay senses senses-test senses-service senses-service-check stack-service stack-service-check stack-service-status
+.PHONY: help audio-check api android android-kws admin admin-build start stop restart status watchdog watchdog-once news-fetch index-init index-dry index-build index-serve index-status index-search index-skill index-test index-eval cite-check schedule schedule-test schedule-skill calendar-test calendar-install calendar-check calendar-status calendar-relay calendar-backup calendar-backup-check senses senses-test senses-service senses-service-check stack-service stack-service-check stack-service-status
 
 help: ## Show this help
 	@printf 'Winnie developer commands\n\n'
-	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-12s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
+	@awk 'BEGIN {FS = ":.*## "} /^[a-zA-Z0-9_-]+:.*## / {printf "  %-24s %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 	@printf '\nVariables:\n'
 	@printf '  API_HOST=%s API_PORT=%s API_RELOAD=%s\n' '$(API_HOST)' '$(API_PORT)' '$(API_RELOAD)'
 	@printf '  SERVICES=%s\n' '$(SERVICES)'
@@ -284,6 +284,12 @@ backup: ## Snapshot the application database now
 
 backup-restore-check: ## Restore the newest snapshot into a scratch dir and compare row counts
 	@bash '$(ROOT)/scripts/restore-check.sh'
+
+calendar-backup: ## Snapshot the Radicale store and the schedule-sync state
+	@bash '$(ROOT)/scripts/calendar-backup.sh'
+
+calendar-backup-check: ## Restore the newest calendar snapshot in a scratch dir and round-trip an event
+	@bash '$(ROOT)/scripts/calendar-restore-check.sh'
 
 backup-service: ## Install/refresh the daily snapshot systemd user units
 	@bash '$(ROOT)/scripts/backup-service.sh' install

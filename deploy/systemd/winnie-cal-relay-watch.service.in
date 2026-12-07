@@ -1,0 +1,18 @@
+# Probe the public CalDAV/CardDAV entry and alert the owner on a transition.
+#
+# The probe is the public URL, not the local unit: on 2026-12-05 the tunnel
+# restarted 619 times while `systemctl is-active` kept saying "active". A cloud
+# host, a DNS outage or an expired relay key all look the same from here.
+#
+# Oneshot so two probes cannot overlap; the timer below decides the cadence.
+[Unit]
+Description=Check the public calendar relay and alert on an outage
+Documentation=file://@ROOT@/docs/schedule-calendar-sync.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=/bin/bash @ROOT@/scripts/calendar-relay-watch.sh
+TimeoutStartSec=60
+Nice=10

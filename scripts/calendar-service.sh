@@ -4,6 +4,7 @@
 #   winnie-radicale.service      the loopback CalDAV/CardDAV store
 #   winnie-cal-tunnel.service    the reverse tunnel to the markjour relay
 #   winnie-schedule-sync.timer   one reconciliation cycle per minute
+#   winnie-cal-relay-watch.timer one public-path health probe every five minutes
 #
 # The tracked copies are deploy/radicale/config.in and deploy/systemd/*.in; this
 # script is the only writer of the installed files. Radicale itself is pinned in
@@ -31,7 +32,11 @@ RADICALE_VERSION=3.9.2
 UNIT_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user"
 ENV_FILE="$ROOT/apps/api/.env"
 SSH_KEY="$HOME/.ssh/winnie-cal-relay"
-UNITS=(winnie-radicale.service winnie-cal-tunnel.service winnie-schedule-sync.service winnie-schedule-sync.timer)
+# The public entry the clients use. `winnie-dav` is the neutral path that
+# discovers both services; `winnie-cal` is the calendar-only alias kept for
+# clients configured before the rename.
+PUBLIC_URL="${WINNIE_CALDAV_PUBLIC_URL:-https://www.markjour.com/winnie-dav/}"
+UNITS=(winnie-radicale.service winnie-cal-tunnel.service winnie-schedule-sync.service winnie-schedule-sync.timer winnie-cal-relay-watch.service winnie-cal-relay-watch.timer)
 
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
@@ -156,6 +161,11 @@ cmd_install() {
     fi
     systemctl --user enable winnie-schedule-sync.timer >/dev/null
     systemctl --user start winnie-schedule-sync.timer
+    # The relay watch is what turns a silent outage into a push notification;
+    # it starts even when the tunnel key is missing, because that is exactly a
+    # case the owner should hear about.
+    systemctl --user enable winnie-cal-relay-watch.timer >/dev/null
+    systemctl --user start winnie-cal-relay-watch.timer
     if [ -f "$SSH_KEY" ]; then
         systemctl --user enable winnie-cal-tunnel.service >/dev/null
         systemctl --user restart winnie-cal-tunnel.service
@@ -186,6 +196,24 @@ cmd_diff() {
     return "$rc"
 }
 
+# One authenticated PROPFIND, reported as a status code.
+#
+# The credential goes through a curl config on stdin rather than `-u`: an
+# argument is visible in `ps` to every local user, and the calendar password is
+# the only key to the public collection. A transport failure prints curl's exit
+# code instead of an HTTP status, which is how a dead tunnel differs from a 502.
+caldav_code() {
+    local password="$1" timeout="$2" url="$3" code rc
+    code="$(printf 'user = "winnie:%s"\n' "$password" |
+        curl -sS --config - -o /dev/null -m "$timeout" -w '%{http_code}' \
+            -X PROPFIND -H 'Depth: 0' "$url")" && rc=0 || rc=$?
+    if [ "$rc" -ne 0 ]; then
+        printf 'unreachable (curl exit %s)\n' "$rc"
+    else
+        printf '%s\n' "${code:-000}"
+    fi
+}
+
 cmd_status() {
     local name state password
     password="$(read_env_password)"
@@ -195,8 +223,9 @@ cmd_status() {
     done
     if [ -n "$password" ]; then
         printf 'radicale: '
-        curl -s -o /dev/null -m 3 -w '%{http_code}\n' -u "winnie:$password" \
-            -X PROPFIND -H 'Depth: 0' http://127.0.0.1:5232/ || true
+        caldav_code "$password" 3 http://127.0.0.1:5232/ || true
+        printf 'public:   '
+        caldav_code "$password" 8 "$PUBLIC_URL" || true
     else
         printf 'radicale: no password in %s\n' "$ENV_FILE"
     fi
@@ -205,8 +234,10 @@ cmd_status() {
 cmd_action() {
     local action="$1" name
     case "$action" in
-        start) systemctl --user start winnie-radicale.service winnie-schedule-sync.timer ;;
-        stop) systemctl --user stop winnie-schedule-sync.timer winnie-cal-tunnel.service winnie-radicale.service ;;
+        start) systemctl --user start winnie-radicale.service winnie-schedule-sync.timer \
+                  winnie-cal-relay-watch.timer ;;
+        stop) systemctl --user stop winnie-schedule-sync.timer winnie-cal-relay-watch.timer \
+                  winnie-cal-tunnel.service winnie-radicale.service ;;
         restart)
             systemctl --user restart winnie-radicale.service
             wait_radicale
@@ -219,7 +250,8 @@ cmd_action() {
 
 cmd_uninstall() {
     local name
-    systemctl --user disable --now winnie-schedule-sync.timer winnie-cal-tunnel.service winnie-radicale.service 2>/dev/null || true
+    systemctl --user disable --now winnie-schedule-sync.timer winnie-cal-relay-watch.timer \
+        winnie-cal-tunnel.service winnie-radicale.service 2>/dev/null || true
     for name in "${UNITS[@]}"; do
         rm -f "$UNIT_DIR/$name"
     done

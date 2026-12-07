@@ -1,7 +1,9 @@
 # Three-way schedule sync: Markdown, phone and Ubuntu
 
 Status: core CalDAV sync and the shared CalDAV/CardDAV relay are implemented and
-deployed; the phone and Ubuntu client setup is still manual. Last updated: 2026-11-18.
+deployed, including a daily backup with a restore rehearsal and a five-minute
+public-path check that pushes an alert on an outage. The phone account is still
+the manual step; the Ubuntu account reads the collection. Last updated: 2026-12-08.
 
 ## 1. Goal and decisions
 
@@ -206,9 +208,23 @@ written to `conflicts/<date>.jsonl`; there is no silent loss.
 - **Moves:** a date change moves the whole block (including nested lines) to the
   target week file. If the target week does not exist yet, the change is held;
   the bridge never invents a week skeleton.
-- **Tombstones are not implemented in v1.** A deleted item that a stale client
-  recreates becomes a new item and is visible. The trash and the guard cover the
-  accidental-deletion case.
+- **Tombstones are not implemented in v1 — accepted limitation (2026-12-08).**
+  A resource deleted on the server and re-uploaded by a client that has not
+  synced since becomes a new Markdown line. The bridge cannot tell that
+  re-upload from a genuine new event: without a tombstone table keyed by UID and
+  a deletion timestamp, "this resource is gone" and "this resource was never
+  seen" are the same observation.
+
+  The alternative is a `deleted` table plus a rule ("ignore a PUT whose UID was
+  deleted after the client's last sync"), which needs a per-client sync cursor
+  the bridge does not keep. The exposure is bounded and the cost of being wrong
+  is low: the owner sees a duplicated line and deletes it, nothing is lost, and
+  the line carries the same UID comment as the original so the duplicate is
+  recognisable. The accidental-deletion case — the one that actually loses data
+  — is covered by `trash/` and the volume guard.
+
+  Revisit if a stale client starts recreating deleted items in practice, or if
+  the collection gets a second writer whose sync cursor the bridge can read.
 
 ### Additions to `winnie-schedule`
 
@@ -245,6 +261,7 @@ https://www.markjour.com/winnie-dav/
 |---|---|---|
 | Radicale 3.9.2 | user unit `winnie-radicale.service`, loopback 5232 | `deploy/radicale/config.in`, `scripts/calendar-service.sh` |
 | Tunnel | user unit `winnie-cal-tunnel.service` | `deploy/systemd/winnie-cal-tunnel.service.in`, `scripts/calendar-relay.sh` |
+| Relay watch | user timer `winnie-cal-relay-watch.timer`, 5 min | `deploy/systemd/winnie-cal-relay-watch.*.in`, `scripts/calendar-relay-watch.sh` |
 | Sync | user timer `winnie-schedule-sync.timer`, 60 s | `deploy/systemd/winnie-schedule-sync.*.in`, `scripts/schedule-sync.py` |
 | Bridge package | Python | `packages/winnie-calendar-sync` |
 | Host config | `apps/api/config.yaml` `schedule_sync` | password in `apps/api/.env` (`WINNIE_CALDAV_PASSWORD`) |
@@ -261,8 +278,10 @@ The remote key is restricted with
 ```bash
 make calendar-install       # Radicale, credentials, units, timer
 make calendar-check         # diff installed units/config against git
-make calendar-status        # unit states and Radicale health
+make calendar-status        # unit states, loopback Radicale and the public path
 make calendar-relay ARGS=provision|check|test
+make calendar-backup        # snapshot Radicale + the bridge state
+make calendar-backup-check  # restore the newest snapshot in a scratch dir
 make calendar-test          # schedule + sync tests
 apps/api/.venv/bin/python scripts/schedule-sync.py --dry-run
 apps/api/.venv/bin/python scripts/schedule-sync.py --status
@@ -370,6 +389,7 @@ count and the guards.
 |---|---|---|
 | Radicale down | Bridge reports `unreachable`, changes nothing; clients get 502/connection error | `make calendar-status`, restart the unit |
 | Tunnel down | nginx 502; bridge still works locally | `systemctl --user status winnie-cal-tunnel`; `calendar-relay test` |
+| Relay watch | One push after three failed probes (~15 min), one on recovery | `scripts/calendar-relay-watch.sh --status` |
 | `401` | Bridge stops; alert | Fix/rotate `WINNIE_CALDAV_PASSWORD`, recreate htpasswd |
 | Week file missing | Event held; no skeleton invented | Run the WLB weekly generator |
 | Duplicate UID | First kept, duplicate reported | Inspect the week file |
@@ -382,6 +402,45 @@ count and the guards.
 
 Status command: last successful cycle, counts, linked items, collection
 reachability, state path. The timer's JSON log is in the user journal.
+`make calendar-status` prints the loopback answer and the public answer; the
+relay watch keeps the public one honest between manual checks.
+
+### Monitoring the public path
+
+`systemctl is-active winnie-cal-tunnel.service` is not a health signal. On
+2026-12-05 the unit restarted **619 times** during a DNS outage and reported
+`active` throughout, because each restart succeeded; only the far end knew. The
+watch therefore probes the public URL itself, every five minutes, and reports a
+transition rather than a tick:
+
+- `WINNIE_RELAY_FAILURES` (default 3) consecutive failures before an alert,
+  because the tunnel reconnects on its own after a blip;
+- one push on the way down and one on the way back, never one per probe;
+- the push is a durable row (`POST /api/v1/push/notify`), so an alert raised
+  while the phone is offline arrives on its next connect;
+- if the API is down there is nowhere to send: the failure goes to the journal
+  and the state file keeps `alerted=0`, so the next run retries.
+
+State lives in `~/.local/state/winnie/calendar-relay-watch.state` (0600) and is
+readable with `--status`; `--dry-run` probes without notifying.
+
+### Backups
+
+The database snapshot does not cover this feature. `data/winnie.db` holds the
+task board; the calendar lives in `~/.local/state/winnie/radicale`, and the
+pairing in `data/schedule-sync`, so a perfect database restore would leave an
+empty calendar.
+
+| Command | What it does |
+|---|---|
+| `make calendar-backup` | `<stamp>/calendar.tar.gz` plus `MANIFEST` under `~/.cache/winnie-backup/calendar/`, pruned after 30 days |
+| `make calendar-backup-check` | extracts the newest snapshot into a scratch dir, checks the bridge SQLite, starts a throwaway Radicale on a free port from the tracked config, and round-trips an event |
+
+The daily `winnie-backup.timer` runs both scripts. The archive excludes
+`.Radicale.lock` and `.Radicale.cache` (derived sync tokens; a client without
+them does one full resync). The CalDAV password is **not** in the archive — it
+stays in `apps/api/.env`, so a restore on a new host also needs the password or
+a fresh `make calendar-install`.
 
 ## 11. Tests
 
@@ -408,19 +467,21 @@ endpoint by `curl`.
 | CardDAV discovery, address book, vCard PUT/GET/DELETE | Verified |
 | One real WLB item end to end, byte-identical restore | Verified |
 | Phone DAVx⁵ account | **Manual step pending** |
-| Ubuntu GNOME/Evolution account | **Manual step pending** |
+| Ubuntu GNOME/Evolution account | Account added and reading (Evolution/GOA requests answer 207); the write round trip and turning GOA **Files** off are pending |
 | Two-client conflict scenario | Unit-tested; real-device run pending |
-| Backup/restore drill and long-run monitoring | Pending |
+| Backup and restore rehearsal | Done (2026-12-08): snapshot, scratch restore with a real item, event round trip |
+| Public relay check and outage alert | Done (2026-12-08): `make calendar-status`, `winnie-cal-relay-watch.timer`, push on transition |
+| Tombstone suppression | Decided 2026-12-08: not implemented, accepted limitation (§5) |
 
 ## 13. Remaining work
 
 1. Add the DAVx⁵ account on the phone and the CalDAV account on Ubuntu; run the
-   acceptance list (create, retitle, move, delete in each direction).
-2. Enable linger (`sudo loginctl enable-linger catroll`) so the user timer and
-   tunnel start before login; verify after a reboot.
-3. Add the `个人通讯录` address book to the phone and Ubuntu contacts if the
+   acceptance list (create, retitle, move, delete in each direction). The Ubuntu
+   account already reads the collection; the phone has never connected (no
+   DAVx⁵ request appears in 30 days of Radicale logs).
+2. Add the `个人通讯录` address book to the phone and Ubuntu contacts if the
    owner wants contact sync; CardDAV has no Markdown bridge.
-4. Add the public relay check to `make calendar-status` and a failure alert.
-5. Back up `~/.local/state/winnie/radicale` and `data/schedule-sync`, and run a
-   restore rehearsal.
-6. Decide whether to add tombstone suppression for stale-client recreations.
+
+Deliberately not done: linger. The owner's standing decision (2026-11-18) is
+that the user units run only while a login session exists on this host, so the
+timer and tunnel starting at login is the intended behaviour, not a gap.

@@ -158,9 +158,10 @@ Operational notes:
   restarts a crashed process with a 2-second delay, and the start limit turns a
   crash loop into a failed unit instead of an endless retry. The watchdog now
   refuses a service a unit owns.
-- A **user** unit starts at login, not at boot. On a headless or auto-login box,
-  run `sudo loginctl enable-linger catroll` once; `linger=no` stops the units
-  when the last session ends.
+- A **user** unit starts at login, not at boot. This host is deliberately
+  `linger=no` (the owner's decision, 2026-11-18): starting with a login session
+  and stopping with the last one is intended, not a gap, so do not enable linger
+  here. On a host where these must run before login, enable it there.
 - To go back to detached-PID management, `bash scripts/stack-service.sh stop`
   (or `uninstall` to also remove the units), then `make start`.
 
@@ -185,9 +186,10 @@ and `senses-service-check` reports drift (`diff` of the rendered unit).
 
 Operational notes:
 
-- A user unit starts at **login**, not at boot. For capture before anyone logs
-  in (a headless or auto-login box), run `sudo loginctl enable-linger catroll`
-  once; a `linger=no` system stops the unit when the last session ends.
+- A user unit starts at **login**, not at boot. This host stays `linger=no` by
+  the owner's decision (2026-11-18), so capture begins when a session opens and
+  stops with the last one; that is intended here. Enabling linger is only for a
+  headless host that must capture before anyone logs in.
 - The daemon logs to `data/camera/roomd.log` (`StandardOutput=append:` in the
   unit), so the history survives journald rotation. It logs **one line per
   camera-state change** — `camera running`, `camera error: …` — rather than one
@@ -256,16 +258,21 @@ gateway keys it holds a real secret that can log in to the owner's mail.
 - `~/.config/winnie-index/config.yaml` and the API venv for the index — run
   `make index-init` if the config is missing.
 
-## Database snapshots
+## Database and calendar snapshots
 
 The task board lives in `data/winnie.db`, so that file is the only copy of the
-cross-session task list. A daily snapshot is installed as a user unit:
+cross-session task list. The calendar is not in it: `~/.local/state/winnie/radicale`
+holds the CalDAV/CardDAV items and `data/schedule-sync` holds the bridge's
+pairing, so a database-only snapshot restores an empty calendar. Both are taken
+by the same daily unit:
 
 ```bash
-make backup                 # snapshot now
-make backup-restore-check   # restore the newest snapshot in a scratch dir and compare row counts
-make backup-service         # install/refresh the units and enable the timer
-make backup-service-check   # drift check against git
+make backup                  # snapshot the database now
+make backup-restore-check    # restore the newest database snapshot in a scratch dir and compare row counts
+make calendar-backup         # snapshot Radicale + the schedule-sync state
+make calendar-backup-check   # restore the newest calendar snapshot in a scratch dir and round-trip an event
+make backup-service          # install/refresh the units and enable the timer
+make backup-service-check    # drift check against git
 ```
 
 `scripts/backup-db.sh` uses SQLite's `.backup`, not a file copy: a copy taken
@@ -273,12 +280,24 @@ while the API has the database open can capture a torn write-ahead log and
 restore corrupt. Snapshots land in `~/.cache/winnie-backup/<timestamp>/` and are
 pruned after 30 days, newest kept.
 
+`scripts/calendar-backup.sh` writes `<stamp>/calendar.tar.gz` and a `MANIFEST`
+under `~/.cache/winnie-backup/calendar/`, pruned after 30 days. Radicale writes
+each item through `os.replace`, so the archive holds whole resources even while
+the service runs; `.Radicale.lock` and `.Radicale.cache` are excluded. The
+CalDAV password is deliberately not in the archive (it stays in
+`apps/api/.env`), so a restore onto another host also needs the password or a
+fresh `make calendar-install`.
+
 The timer fires at 03:10 with `Persistent=true`, so a missed run happens at the
 next login instead of being skipped. `restore-check.sh` is the gate that keeps
 this honest: it checks `PRAGMA integrity_check` and compares the row counts of
 `projects`, `project_tasks`, `project_labels`, `project_task_labels` and
 `project_task_comments` against the live database, exiting non-zero on a
-mismatch.
+mismatch. `scripts/calendar-restore-check.sh` does the same for the calendar:
+it extracts the newest snapshot into a scratch directory, checks the bridge's
+`PRAGMA integrity_check`, starts a throwaway Radicale on a free loopback port
+from the tracked config, and proves a `PUT`/`GET`/`DELETE` round trip plus a
+read of every restored item. It never touches the live store.
 
 ## Supervision and errors
 
