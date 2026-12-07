@@ -40,6 +40,8 @@ export function CameraPage() {
   const [statusError, setStatusError] = useState<string | null>(null);
   const [monitorBusy, setMonitorBusy] = useState(false);
   const [monitorError, setMonitorError] = useState<string | null>(null);
+  const [audioBusy, setAudioBusy] = useState(false);
+  const [audioError, setAudioError] = useState<string | null>(null);
 
   useEffect(() => {
     let cancelled = false;
@@ -98,6 +100,18 @@ export function CameraPage() {
       setMonitorError(describe(error));
     } finally {
       setMonitorBusy(false);
+    }
+  }
+
+  async function toggleAudio(on: boolean) {
+    setAudioBusy(true);
+    setAudioError(null);
+    try {
+      setStatus(await api.cameraAudio(on));
+    } catch (error) {
+      setAudioError(describe(error));
+    } finally {
+      setAudioBusy(false);
     }
   }
 
@@ -389,6 +403,43 @@ export function CameraPage() {
                   </button>
                   {monitorError ? (
                     <p className="text-danger small mt-2 mb-0">{monitorError}</p>
+                  ) : null}
+
+                  <div className="form-check form-switch mt-3">
+                    <input
+                      className="form-check-input"
+                      type="checkbox"
+                      role="switch"
+                      id="camera-audio"
+                      checked={status?.record_audio ?? false}
+                      onChange={(event) => void toggleAudio(event.target.checked)}
+                      disabled={audioBusy || !status}
+                    />
+                    <label className="form-check-label" htmlFor="camera-audio">
+                      {tr('Record audio')}
+                    </label>
+                  </div>
+                  <p className="small text-secondary mb-0">
+                    {audioBusy ? (
+                      <span
+                        className="spinner-border spinner-border-sm me-1"
+                        aria-hidden="true"
+                      />
+                    ) : status?.record_audio === false ? (
+                      <i className="bi bi-mic-mute me-1" aria-hidden="true" />
+                    ) : (
+                      <i className="bi bi-mic me-1" aria-hidden="true" />
+                    )}
+                    {status?.record_audio === false
+                      ? tr('Audio is off')
+                      : status?.audio === 'error'
+                        ? tr('The microphone is not available.')
+                        : status?.audio === 'recording'
+                          ? tr('Recording audio')
+                          : tr('Audio is recorded continuously while monitoring is on.')}
+                  </p>
+                  {audioError ? (
+                    <p className="text-danger small mt-2 mb-0">{audioError}</p>
                   ) : null}
 
                   <hr />

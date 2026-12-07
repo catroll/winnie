@@ -44,6 +44,19 @@ class RetentionTest(unittest.TestCase):
         with (self.root / "index.jsonl").open("a", encoding="utf-8") as handle:
             handle.write(json.dumps(entry) + "\n")
 
+    def test_audio_keeps_the_same_retention_window(self) -> None:
+        old = self.root / "audio" / "2026-10-01"
+        old.mkdir(parents=True)
+        (old / "1200.opus").write_bytes(b"a" * 30)
+        keep = self.root / "audio" / "2026-11-07"
+        keep.mkdir(parents=True)
+        (keep / "1200.opus").write_bytes(b"a" * 10)
+
+        stats = prune(self.root, 30, now=self.now)
+        self.assertEqual(stats["removed_audio_days"], ["2026-10-01"])
+        self.assertFalse(old.exists())
+        self.assertTrue(keep.exists())
+
     def test_removes_days_before_the_cutoff_and_prunes_the_index(self) -> None:
         stats = prune(self.root, 30, now=self.now)
         self.assertTrue(stats["enabled"])

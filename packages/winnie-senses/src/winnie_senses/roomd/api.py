@@ -149,6 +149,13 @@ class _Handler(BaseHTTPRequestHandler):
             self._clip((params.get("date") or [""])[0], (params.get("name") or [""])[0])
         elif url.path == "/snapshot":
             self._snapshot()
+        elif url.path == "/audio":
+            self._json(
+                {
+                    "service": "winnie-roomd",
+                    "audio": self.service.state().get("audio"),
+                }
+            )
         elif url.path == "/":
             self._json(
                 {
@@ -160,6 +167,7 @@ class _Handler(BaseHTTPRequestHandler):
                         "/days",
                         "/segments",
                         "/clip",
+                        "/audio",
                     ],
                 }
             )
@@ -191,6 +199,12 @@ class _Handler(BaseHTTPRequestHandler):
             self._json(self.service.release(seconds))
         elif url.path == "/resume":
             self._json(self.service.resume())
+        elif url.path == "/audio":
+            on = _bool_param(url.query, "on")
+            if on is None:
+                self._json({"error": "audio needs on=0 or on=1"}, status=400)
+                return
+            self._json(self.service.set_audio(on))
         else:
             self._not_found()
 
@@ -203,6 +217,13 @@ def _float_param(query: str, name: str) -> float | None:
         return float(values[0])
     except ValueError:
         return None
+
+
+def _bool_param(query: str, name: str) -> bool | None:
+    values = parse_qs(query).get(name)
+    if not values:
+        return None
+    return values[0].strip().lower() in {"1", "true", "on", "yes"}
 
 
 def _int_param(query: str, name: str, default: int, maximum: int) -> int:

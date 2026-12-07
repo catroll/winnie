@@ -102,6 +102,27 @@ def build_parser() -> argparse.ArgumentParser:
         metavar="X1,Y1,X2,Y2",
         help="normalised rectangle to ignore (repeatable; e.g. the bed)",
     )
+    parser.add_argument(
+        "--record-audio",
+        action=argparse.BooleanOptionalAction,
+        default=defaults.record_audio,
+        help="record the camera microphone continuously (default: on)",
+    )
+    parser.add_argument(
+        "--audio-source",
+        default=defaults.audio_source,
+        help="Pulse source name; default finds the camera microphone",
+    )
+    parser.add_argument(
+        "--audio-source-match",
+        default=defaults.audio_source_match,
+        help="substring of the source name to look for",
+    )
+    parser.add_argument(
+        "--audio-bitrate",
+        default=defaults.audio_bitrate,
+        help="Opus bitrate for the stored audio",
+    )
     parser.add_argument("--log-level", default="INFO")
     return parser
 
@@ -131,6 +152,10 @@ def main(argv: list[str] | None = None) -> int:
         detect_interval=args.detect_interval,
         detect_confidence=args.detect_confidence,
         masks=tuple(args.mask or ()),
+        record_audio=args.record_audio,
+        audio_source=args.audio_source,
+        audio_source_match=args.audio_source_match,
+        audio_bitrate=args.audio_bitrate,
     )
 
     service = RoomService(config)

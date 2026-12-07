@@ -23,6 +23,7 @@ def prune(root: Path, days: int, now: datetime | None = None) -> dict:
         return {
             "enabled": False,
             "removed_days": [],
+            "removed_audio_days": [],
             "removed_bytes": 0,
             "pruned_index": 0,
             "pruned_clips": 0,
@@ -48,6 +49,9 @@ def prune(root: Path, days: int, now: datetime | None = None) -> dict:
             removed.append(day.name)
 
     freed += _prune_failed(root / "failed", cutoff)
+    removed_audio = _prune_days(root / "audio", cutoff)
+    freed += removed_audio[1]
+    removed_audio_days = removed_audio[0]
     pruned = prune_index(root)
     # MP4s are a disposable cache; they are kept for a week, not for the whole
     # retention window, because a clip can be rebuilt from its Matroska source.
@@ -56,6 +60,7 @@ def prune(root: Path, days: int, now: datetime | None = None) -> dict:
         "enabled": True,
         "cutoff": cutoff.isoformat(),
         "removed_days": removed,
+        "removed_audio_days": removed_audio_days,
         "removed_bytes": freed,
         "pruned_index": pruned,
         "pruned_clips": pruned_clips,
@@ -77,6 +82,27 @@ def _prune_failed(failed: Path, cutoff: date) -> int:
         except OSError:
             continue
     return freed
+
+
+def _prune_days(folder: Path, cutoff: date) -> tuple[list[str], int]:
+    """Delete `YYYY-MM-DD` day directories older than the cutoff."""
+    removed: list[str] = []
+    freed = 0
+    if not folder.is_dir():
+        return removed, freed
+    for day in sorted(folder.iterdir()):
+        if not day.is_dir():
+            continue
+        try:
+            parsed = date.fromisoformat(day.name)
+        except ValueError:
+            continue
+        if parsed >= cutoff:
+            continue
+        freed += _size(day)
+        shutil.rmtree(day)
+        removed.append(day.name)
+    return removed, freed
 
 
 def _size(path: Path) -> int:

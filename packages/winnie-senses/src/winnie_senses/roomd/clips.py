@@ -38,11 +38,14 @@ import uuid
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
+from .audio import AudioSlice, slice_for
+
 CACHE_DIR = "clips"
 CACHE_DAYS = 7
-# v1 had no burned clock.  The tag is in the file name, so an MP4 produced by an
-# older daemon is never served for a newer format.
-CACHE_TAG = "t1"
+# v1 had no burned clock; v2 adds the recorded audio track.  The tag is in the
+# file name, so an MP4 produced by an older daemon is never served for a newer
+# format.
+CACHE_TAG = "t2"
 # A fixed font path rather than a fontconfig name: the daemon has no session and
 # a name would resolve differently under the systemd user unit.
 CLOCK_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
@@ -54,29 +57,57 @@ def cache_path(root: Path, source: Path) -> Path:
     return root / CACHE_DIR / day / f"{source.stem}.{CACHE_TAG}.mp4"
 
 
+def local_offset(start: float) -> float:
+    """The host's UTC offset at `start`, in seconds (handles a DST change)."""
+    moment = datetime.fromtimestamp(start).astimezone()
+    offset = moment.utcoffset()
+    return offset.total_seconds() if offset is not None else 0.0
+
+
 def clock_filter(start: float | None) -> str:
     """The filter chain: a constant 3 fps and, when possible, the wall clock.
 
     `fps` runs first, so every output frame has a presentation time on a clean
-    0-based timeline; `setpts` then shifts that timeline to the wall clock the
-    frame was captured at, and `drawtext`'s `localtime` renders it.  The clock
-    comes from the process timezone (`/etc/localtime` under systemd), which is
-    the same clock the segment's `first_frame` was written with.
+    0-based timeline; `setpts` then shifts that timeline onto the local wall
+    clock the frame was captured at, and `drawtext`'s `gmtime` renders it.
+
+    `gmtime`, not `localtime`: `localtime` is the time at which the *filter*
+    runs, so every frame of a clip built at 03:00 says 03:00.  `gmtime` renders
+    the frame's own timestamp, and the shift makes that timestamp local time
+    instead of UTC.  The second `setpts` puts the timestamps back, because a
+    clip whose presentation times start at the epoch reports a duration of
+    ~57 years and players seek to nowhere.
 
     Without a usable font the clip is still written, just without the clock: a
     missing font must not make the recordings unplayable.
     """
     if start is None or not Path(CLOCK_FONT).is_file():
         return "fps=3"
+    shifted = start + local_offset(start)
     return (
-        f"fps=3,setpts=PTS+{start:.6f}/TB,"
-        f"drawtext=fontfile={CLOCK_FONT}:text=%{{localtime}}:"
-        "x=w-tw-16:y=12:fontsize=24:fontcolor=white:box=1:boxcolor=black@0.55"
+        f"fps=3,setpts=PTS+{shifted:.6f}/TB,"
+        f"drawtext=fontfile={CLOCK_FONT}:text=%{{gmtime}}:"
+        "x=w-tw-16:y=12:fontsize=24:fontcolor=white:box=1:boxcolor=black@0.55,"
+        f"setpts=PTS-{shifted:.6f}/TB"
     )
 
 
-def remux_command(source: Path, output: Path, start: float | None = None) -> list[str]:
-    return [
+def remux_command(
+    source: Path,
+    output: Path,
+    start: float | None = None,
+    audio: AudioSlice | None = None,
+    duration: float | None = None,
+) -> list[str]:
+    """ffmpeg invocation for one minute.
+
+    The audio length is an *input* option, never an output `-t`: the clock burn
+    shifts the video's presentation times onto the wall clock, so an output
+    duration of 60 s would be measured against epoch timestamps and cut every
+    video frame, leaving an audio-only file.  `duration` is the segment's own
+    length (≤ 60 s), which also caps the audio for a partial minute.
+    """
+    command = [
         "ffmpeg",
         "-nostdin",
         "-hide_banner",
@@ -84,6 +115,24 @@ def remux_command(source: Path, output: Path, start: float | None = None) -> lis
         "error",
         "-i",
         str(source),
+    ]
+    if audio is not None:
+        # The slice is taken on the audio input's own clock.  A negative offset
+        # means the recording started after the minute did (the recorder was
+        # restarting): delay it rather than moving it, so the sound stays under
+        # the moment it was made.
+        if audio.offset >= 0:
+            command += ["-ss", f"{audio.offset:.3f}"]
+        else:
+            command += ["-itsoffset", f"{-audio.offset:.3f}"]
+        limit = 60.0 if duration is None else min(60.0, max(0.0, duration))
+        # A recording that started inside the minute is delayed by |offset|, so
+        # it has that much less room before the clip ends.
+        audio_seconds = max(0.0, limit - max(0.0, -audio.offset))
+        if audio_seconds > 0:
+            command += ["-t", f"{audio_seconds:.3f}"]
+        command += ["-i", str(audio.path)]
+    command += [
         # The fps filter, not `-r`: with a sparse minute the last frame's
         # timestamp is 60 s but its decode timestamp is seconds earlier, and
         # `-r` stops there.  The filter fills by presentation time and yields
@@ -98,6 +147,26 @@ def remux_command(source: Path, output: Path, start: float | None = None) -> lis
         "26",
         "-pix_fmt",
         "yuv420p",
+    ]
+    if audio is not None:
+        command += [
+            "-map",
+            "0:v:0",
+            # `?` keeps a minute playable when the slice turns out empty, which
+            # happens when a restart left a hole in the recording.
+            "-map",
+            "1:a:0?",
+            "-c:a",
+            "aac",
+            # AAC in MP4, because that is what phones and browsers agree on;
+            # the stored Opus stays the master.
+            "-b:a",
+            "64k",
+            "-ac",
+            "1",
+        ]
+    # Everything above is an output option; the path must stay last.
+    command += [
         "-movflags",
         "+faststart",
         "-f",
@@ -105,9 +174,51 @@ def remux_command(source: Path, output: Path, start: float | None = None) -> lis
         "-y",
         str(output),
     ]
+    return command
 
 
-def remux(source: Path, root: Path, start: float | None = None) -> Path:
+_DURATION_CACHE: dict[tuple[str, int, int], float] = {}
+
+
+def video_seconds(source: Path) -> float | None:
+    """Length of a stored minute, for capping the audio to its video.
+
+    A minute the daemon joined late is shorter than 60 s; without this the clip
+    would keep playing sound after its picture had stopped.
+    """
+    try:
+        stat = source.stat()
+        key = (str(source), stat.st_mtime_ns, stat.st_size)
+        if key in _DURATION_CACHE:
+            return _DURATION_CACHE[key]
+        probe = subprocess.run(
+            [
+                "ffprobe",
+                "-v",
+                "error",
+                "-show_entries",
+                "format=duration",
+                "-of",
+                "csv=p=0",
+                str(source),
+            ],
+            capture_output=True,
+            text=True,
+            timeout=20,
+        )
+        seconds = float(probe.stdout.strip())
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return None
+    _DURATION_CACHE[key] = seconds
+    return seconds
+
+
+def remux(
+    source: Path,
+    root: Path,
+    start: float | None = None,
+    with_audio: bool = True,
+) -> Path:
     """Write `source` as a constant-rate MP4, reusing the cache when current."""
     if not source.is_file():
         raise FileNotFoundError(source)
@@ -122,10 +233,12 @@ def remux(source: Path, root: Path, start: float | None = None) -> Path:
         return cached
 
     cached.parent.mkdir(parents=True, exist_ok=True)
+    audio = slice_for(root, start) if (start is not None and with_audio) else None
+    duration = video_seconds(source) if audio is not None else None
     # A unique temp name: two viewers can ask for the same minute at once, and
     # a half-written file must never be handed to a player.
     tmp = cached.with_name(f".{cached.stem}-{uuid.uuid4().hex[:6]}.tmp.mp4")
-    command = remux_command(source, tmp, start)
+    command = remux_command(source, tmp, start, audio, duration)
     try:
         proc = subprocess.run(command, capture_output=True, timeout=120)
         if proc.returncode != 0:

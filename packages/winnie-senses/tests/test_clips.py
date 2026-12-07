@@ -11,6 +11,7 @@ import unittest
 from pathlib import Path
 
 from winnie_senses.roomd import clips
+from winnie_senses.roomd.audio import AudioSlice
 from winnie_senses.roomd.segment import Frame, MinuteSegment
 
 from . import jpeg_bytes
@@ -85,13 +86,19 @@ class RemuxTest(unittest.TestCase):
 
     def test_the_frame_time_is_burned_into_the_clip(self) -> None:
         # The base is a wall clock, not a relative offset: the clip's PTS starts
-        # at 0, so only the base makes the picture say what the file says.
+        # at 0, so only the base makes the picture say what the file says.  It is
+        # `gmtime` on a locally-shifted timeline: `localtime` would print the
+        # time the clip was built on every frame instead of the frame's own time.
         start = dt.datetime(2026, 11, 7, 16, 25, 38).timestamp()
         command = clips.remux_command(Path("in.mkv"), Path("out.mp4"), start=start)
         chain = command[command.index("-vf") + 1]
         self.assertIn("drawtext", chain)
-        self.assertIn("localtime", chain)
-        self.assertIn(f"setpts=PTS+{start:.6f}/TB", chain)
+        self.assertIn("gmtime", chain)
+        self.assertNotIn("localtime", chain)
+        shifted = start + clips.local_offset(start)
+        self.assertIn(f"setpts=PTS+{shifted:.6f}/TB", chain)
+        # ...and back, so the MP4 does not report a duration of ~57 years.
+        self.assertIn(f"setpts=PTS-{shifted:.6f}/TB", chain)
         self.assertTrue(chain.startswith("fps=3"))
 
     def test_without_a_base_the_clip_is_only_retimed(self) -> None:
@@ -103,6 +110,25 @@ class RemuxTest(unittest.TestCase):
     def test_the_cache_name_carries_the_format_tag(self) -> None:
         source = self.root / "segments" / "2026-11-07" / "1625.mkv"
         self.assertIn(clips.CACHE_TAG, clips.cache_path(self.root, source).name)
+
+    def test_a_clip_takes_the_audio_slice_for_its_minute(self) -> None:
+        start = dt.datetime(2026, 11, 7, 16, 25).timestamp()
+        slice_ = AudioSlice(self.root / "audio" / "162500.opus", 12.5)
+        command = clips.remux_command(Path("in.mkv"), Path("out.mp4"), start, slice_)
+        self.assertEqual(command[command.index("-ss") + 1], "12.500")
+        self.assertIn("1:a:0?", command)
+        self.assertIn("aac", command)
+        # The output path must stay last: everything after it would be ignored.
+        self.assertEqual(command[-1], "out.mp4")
+
+    def test_a_recording_that_started_late_is_delayed_not_shifted(self) -> None:
+        # A negative offset means the minute began before the file did.  Seeking
+        # negative is impossible; the sound is delayed by the difference so it
+        # still sits under the moment it was made.
+        slice_ = AudioSlice(self.root / "audio" / "162500.opus", -4.0)
+        command = clips.remux_command(Path("in.mkv"), Path("out.mp4"), 0.0, slice_)
+        self.assertEqual(command[command.index("-itsoffset") + 1], "4.000")
+        self.assertNotIn("-ss", command)
 
     @unittest.skipUnless(HAS_FFMPEG, "ffmpeg is required to remux a clip")
     def test_a_pre_clock_cache_file_is_dropped(self) -> None:

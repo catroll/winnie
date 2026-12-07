@@ -49,6 +49,17 @@ class Config:
     # Normalised (x1, y1, x2, y2) rectangles where detections are ignored; the
     # bed is the first one.  A detection counts as inside when its centre is.
     masks: tuple[tuple[float, float, float, float], ...] = ()
+    # Audio (default on).  The camera's microphone records continuously while
+    # monitoring is on; the playback clip gets the 60 s slice for its minute.
+    # Turned off by a persisted `audio-off` flag or the console switch, never
+    # by voice-activity gating: a minute either has audio or it does not.
+    record_audio: bool = True
+    # Explicit Pulse source; None means "find the camera microphone by name".
+    audio_source: str | None = None
+    audio_source_match: str = "2K USB Camera"
+    # 24 kbit/s mono Opus is about 0.26 GB/day — the owner accepted the storage.
+    audio_bitrate: str = "24k"
+    audio_rate: int = 16000
 
     def __post_init__(self) -> None:
         for name in ("width", "height"):
@@ -90,4 +101,9 @@ class Config:
             "detect_interval": self.detect_interval,
             "detect_confidence": self.detect_confidence,
             "masks": [list(mask) for mask in self.masks],
+            "record_audio": self.record_audio,
+            "audio_source": self.audio_source,
+            "audio_source_match": self.audio_source_match,
+            "audio_bitrate": self.audio_bitrate,
+            "audio_rate": self.audio_rate,
         }

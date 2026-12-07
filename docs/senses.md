@@ -2,9 +2,9 @@
 
 Status: **proposal for the full layer; P0 and a first P1 slice are implemented**
 in [`packages/winnie-senses`](../packages/winnie-senses) — capture and retention,
-person/object detection with masks, and replay through the console and the
-Android client. Zones, pose, audio and the state signals are still open. Last
-updated: 2026-11-08.
+person/object detection with masks, continuous camera audio with a switch, and
+replay through the console and the Android client. Zones, pose, wake-word audio
+and the state signals are still open. Last updated: 2026-12-08.
 
 The owner wants cameras and microphones in the rooms as Winnie's eyes and ears,
 and contact that does not stop when the phone is in a pocket. This document is
@@ -122,6 +122,22 @@ changes the placement rather than ruling the camera out:
 Audio is the harder half. A far-field mic in a room picks up everything,
 including people who did not agree to be recorded, so the default is
 **local processing, gated release**:
+
+### The camera microphone (implemented 2026-12-07)
+
+The owner asked for continuous sound on the recording, and accepted the storage.
+The camera's own microphone is recorded as one Opus file per recorder session
+(`data/camera/audio/<day>/<HHMMSS>.opus`, 24 kbit/s mono 16 kHz, ~0.1–0.3 GB/day)
+while monitoring is on; the playback clip takes the 60-second slice and encodes
+it as AAC. A switch in the console turns it off, persisted as
+`data/camera/audio-off`, and `POST /release` stops it with the camera. Nothing
+leaves the host, retention follows the segments (30 days), and a gap is left as
+a gap rather than filled with silence. Details:
+[`packages/winnie-senses/README.md`](../packages/winnie-senses/README.md#audio).
+
+The rest of this section is the still-open wake-word layer, which is a different
+job: it answers "winnie" and holds a conversation, and it must not be confused
+with the recorder above.
 
 | Node | ≈ Price | Wake word | Speaker | Fit |
 |---|---|---|---|---|

@@ -7,9 +7,9 @@ version of this problem was a `Device or resource busy` from every program that
 was not the one holding the device.
 
 This is **P0 + the first P1 slice** of the plan in
-[`docs/senses.md`](../../docs/senses.md): capture and retention are done, and a
-local detector now answers "is someone in the room, and where". Zones, pose and
-"what are they doing" are still open.
+[`docs/senses.md`](../../docs/senses.md): capture, retention and continuous
+audio are done, and a local detector now answers "is someone in the room, and
+where". Zones, pose and "what are they doing" are still open.
 
 ## What it does
 
@@ -95,10 +95,42 @@ Output lands in `data/camera/` (gitignored):
 data/camera/
   segments/2026-11-07/1625.mkv   # one per minute: motion or placeholder
   index.jsonl                    # one line per saved minute
+  audio/2026-11-07/162533.opus   # one per recorder session: continuous sound
   clips/2026-11-07/1625.mp4      # playback cache, rebuilt from the segment
   tmp/                           # frame staging, removed after mux
   failed/                        # frames kept when a mux fails
 ```
+
+## Audio
+
+The camera's microphone records **continuously** while monitoring is on: there
+is no voice-activity gate and no per-event clip, because the owner asked for
+audio that is never chopped into pieces. The storage is accepted: Opus mono at
+24 kbit/s is ~0.26 GB/day of speech, and a quiet room measures around 8 kbit/s
+(~0.09 GB/day) because Opus spends fewer bits on silence.
+
+It is a separate timeline from the video on purpose. A minute file holds only the
+frames that changed, so it cannot carry a continuous track itself; the recorder
+writes one Opus file per session (`audio/<day>/<HHMMSS>.opus`) and the clip
+muxer takes the 60-second slice that matches the minute being played. The
+playback MP4 gets **AAC 64 kbit/s**, because that is what phones and browsers
+agree on; the Opus file stays the master and is retained with the segments.
+
+- **The microphone stops with monitoring.** `POST /release` stops it before it
+  answers, for the same reason the camera is dropped: off means off.
+- **The switch is persisted.** `POST /audio?on=0|1` (or the console's *Record
+  audio* switch) writes `data/camera/audio-off`; the default is on, and a restart
+  keeps the choice.
+- **Gaps stay gaps.** A recorder restart produces a second file; a minute that
+  falls in the hole gets no audio track rather than silence, so a quiet-looking
+  minute can never be one that was not recorded.
+- **The source is found by name.** `pactl` lists the sources, the camera's
+  microphone is picked by product string, and its monitor is never used. Open
+  the raw ALSA device instead and the desktop's own level meter already holds
+  it. `--audio-source` overrides the lookup.
+- **Flushed as it goes.** `-flush_packets 1` keeps the Opus file readable while
+  it is being written; without it the Ogg muxer buffers tens of seconds and a
+  crash loses them.
 
 ## Retention
 
@@ -264,6 +296,7 @@ rebuilt only when the source is newer, and pruned after 7 days.
 | `GET /clip?date=YYYY-MM-DD&name=HHMM.mkv` | that minute as MP4 (`video/mp4`, `Range` supported, `HEAD` allowed) |
 | `POST /release?seconds=1800` | close the device so a video call can use it; auto-resume after N seconds (omit `seconds` to stay paused) |
 | `POST /resume` | take the device back now |
+| `POST /audio?on=0\|1` | turn continuous microphone recording off or on; persisted as `data/camera/audio-off` |
 
 `release` is the answer to the exclusivity problem: when you open a meeting, the
 daemon must let go, and it must come back by itself. The console and the phone
@@ -292,6 +325,10 @@ such field and read as `0`.
 | `--detect-confidence` | `0.5` | minimum confidence for a detection |
 | `--detect-interval` | `1.0` | seconds between detector runs |
 | `--detect-model` | `data/models/nanodet.onnx` | ONNX weights |
+| `--record-audio` / `--no-record-audio` | on | record the microphone continuously |
+| `--audio-source` | auto | Pulse source name; default finds the camera microphone |
+| `--audio-source-match` | `2K USB Camera` | product string used by the lookup |
+| `--audio-bitrate` | `24k` | Opus bitrate for the stored audio |
 | `--duration` | `0` | stop after N seconds, for a bounded test |
 
 If the room records too much, raise the threshold (4–5) or lower `--target-fps`.

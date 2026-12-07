@@ -152,6 +152,34 @@ class MinutePolicyTest(unittest.TestCase):
         self.service.resume()
         self.assertFalse((self.root / "paused").exists())
 
+    def test_audio_off_survives_a_restart(self) -> None:
+        # The microphone is a privacy switch: a restart must not turn it back on.
+        self.service.set_audio(False)
+        self.assertTrue((self.root / "audio-off").exists())
+        self.assertFalse(self.service.state()["record_audio"])
+
+        restarted = RoomService(
+            Config(
+                out_dir=self.root,
+                width=64,
+                height=48,
+                store_width=0,
+                store_height=0,
+            )
+        )
+        self.assertTrue(restarted._adopt_audio_flag())
+        self.assertFalse(restarted.state()["record_audio"])
+
+    def test_audio_is_on_by_default(self) -> None:
+        self.assertTrue(self.service.state()["record_audio"])
+        self.assertFalse(self.service._adopt_audio_flag())
+
+    def test_audio_can_be_turned_back_on(self) -> None:
+        self.service.set_audio(False)
+        self.service.set_audio(True)
+        self.assertFalse((self.root / "audio-off").exists())
+        self.assertTrue(self.service.state()["record_audio"])
+
     def test_the_state_reports_the_recorded_size_not_the_capture_size(self) -> None:
         state = self.service.state()
         self.assertEqual(state["resolution"], "64x48")

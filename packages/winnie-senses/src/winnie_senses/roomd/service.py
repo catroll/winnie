@@ -19,6 +19,7 @@ from datetime import datetime
 from pathlib import Path
 
 from . import change
+from .audio import AudioRecorder, slice_for
 from .config import Config
 from .detect import activity
 from .frames import CaptureStalled, FfmpegCapture, jpeg_size
@@ -50,6 +51,7 @@ class RoomService:
         self._capture: FfmpegCapture | None = None
 
         self._capture_thread: threading.Thread | None = None
+        self._audio_thread: threading.Thread | None = None
         self._mux_thread: threading.Thread | None = None
         self._retention_thread: threading.Thread | None = None
         self._detect_thread: threading.Thread | None = None
@@ -75,6 +77,12 @@ class RoomService:
         self._last_signature = None
         self._last_eval = 0.0
         self._started_at = time.time()
+
+        # Audio: on by default, off when the persisted flag says so, and tied to
+        # monitoring — turning the camera off must also stop the microphone.
+        self._audio_enabled = config.record_audio
+        self._recorder: AudioRecorder | None = None
+        self._audio_status: str | None = None
 
         self._state: dict = {
             "camera": "starting",
@@ -111,6 +119,11 @@ class RoomService:
             "last_saved": None,
             "last_error": None,
             "paused_until": None,
+            "audio": "off",
+            "audio_source": None,
+            "audio_file": None,
+            "audio_error": None,
+            "record_audio": config.record_audio,
             "started_at": datetime.fromtimestamp(self._started_at).isoformat(),
         }
 
@@ -119,10 +132,15 @@ class RoomService:
     def start(self) -> None:
         self.cfg.out_dir.mkdir(parents=True, exist_ok=True)
         self._adopt_paused_flag()
+        self._adopt_audio_flag()
         self._capture_thread = threading.Thread(
             target=self._capture_loop, name="roomd-capture", daemon=True
         )
         self._capture_thread.start()
+        self._audio_thread = threading.Thread(
+            target=self._audio_loop, name="roomd-audio", daemon=True
+        )
+        self._audio_thread.start()
         self._mux_thread = threading.Thread(
             target=self._mux_loop, name="roomd-mux", daemon=True
         )
@@ -150,6 +168,10 @@ class RoomService:
         self._stop.set()
         self._release_requested = True
         self._wake.set()
+        if self._audio_thread is not None:
+            self._audio_thread.join(timeout=5)
+            self._audio_thread = None
+        self._stop_recorder()
         capture = self._capture
         if capture is not None:
             capture.stop()
@@ -191,6 +213,122 @@ class RoomService:
         log.info("monitoring is off: paused flag present")
         return True
 
+    # ---- audio ---------------------------------------------------------
+
+    def _audio_flag(self) -> Path:
+        return self.cfg.out_dir / "audio-off"
+
+    def _adopt_audio_flag(self) -> bool:
+        """Resume "recording off" after a restart.
+
+        Whether the microphone is recorded is a privacy decision the owner
+        made, so it has to outlive the process for the same reason the paused
+        flag does.  Absence of the flag means on: recording is the default.
+        """
+        if not self._audio_flag().exists():
+            return False
+        self._audio_enabled = False
+        with self._lock:
+            self._state["record_audio"] = False
+            self._state["audio"] = "off"
+        log.info("audio recording is off: audio-off flag present")
+        return True
+
+    def set_audio(self, enabled: bool) -> dict:
+        """Turn continuous audio recording on or off, now and after a restart."""
+        self._audio_enabled = bool(enabled)
+        with self._lock:
+            self._state["record_audio"] = self._audio_enabled
+        try:
+            if self._audio_enabled:
+                self._audio_flag().unlink(missing_ok=True)
+            else:
+                self.cfg.out_dir.mkdir(parents=True, exist_ok=True)
+                self._audio_flag().touch()
+        except OSError as exc:
+            log.warning("cannot persist the audio flag: %s", exc)
+        if not self._audio_enabled:
+            self._stop_recorder()
+        log.info("audio recording %s", "on" if self._audio_enabled else "off")
+        return self.state()
+
+    def audio_slice(self, moment: float):
+        """The recorded audio covering `moment`, or None when there is none."""
+        return slice_for(self.cfg.out_dir, moment)
+
+    def _audio_loop(self) -> None:
+        """Keep one continuous recording alive while monitoring is on.
+
+        Continuous is the requirement: there is no voice-activity gate and no
+        per-event clip here.  What is *not* invented is silence — a gap caused
+        by a restart stays a gap and is reported, because a minute that was not
+        recorded must not play back as a quiet room.
+        """
+        while not self._stop.is_set():
+            paused = self._pause_remaining() is not None
+            if paused or not self._audio_enabled:
+                self._stop_recorder()
+                self._set_audio("off")
+                self._stop.wait(0.5)
+                continue
+            try:
+                recorder = self._ensure_recorder()
+            except Exception as exc:  # no microphone, no permission, ...
+                self._set_audio("error", error=str(exc))
+                self._stop_recorder()
+                self._stop.wait(5.0)
+                continue
+            if not recorder.running:
+                self._set_audio("error", error="recorder exited")
+                self._stop_recorder()
+                self._stop.wait(self.cfg.retry_seconds)
+                continue
+            self._set_audio("recording")
+            self._stop.wait(1.0)
+
+    def _ensure_recorder(self) -> AudioRecorder:
+        recorder = self._recorder
+        if recorder is None or not recorder.running:
+            recorder = AudioRecorder(
+                self.cfg.out_dir,
+                source=self.cfg.audio_source,
+                bitrate=self.cfg.audio_bitrate,
+                rate=self.cfg.audio_rate,
+            )
+            recorder.start()
+            self._recorder = recorder
+        return recorder
+
+    def _stop_recorder(self) -> None:
+        recorder, self._recorder = self._recorder, None
+        if recorder is not None:
+            recorder.stop()
+
+    def _set_audio(self, status: str, error: str | None = None) -> None:
+        with self._lock:
+            changed = self._audio_status != (status, error)
+            self._audio_status = (status, error)
+            self._state["audio"] = status
+            if status == "recording":
+                self._state["audio_error"] = None
+            elif error is not None:
+                self._state["audio_error"] = error
+            recorder = self._recorder
+            if recorder is not None and recorder.path is not None:
+                self._state["audio_source"] = recorder.source
+                try:
+                    self._state["audio_file"] = str(
+                        recorder.path.relative_to(self.cfg.out_dir)
+                    )
+                except ValueError:
+                    self._state["audio_file"] = str(recorder.path)
+        if not changed:
+            return
+        if status == "error":
+            log.warning("audio error: %s", error or "unknown")
+        else:
+            log.info("audio %s", status)
+
     def release(self, seconds: float | None = None) -> dict:
         """Let go of the device so another application can use the camera.
 
@@ -221,6 +359,8 @@ class RoomService:
         # coming, or for the process to be stopped.
         self._release_requested = True
         self._wake.set()
+        # The microphone is a privacy switch too: drop it before answering.
+        self._stop_recorder()
         capture = self._capture
         if capture is not None:
             # Sets the cancellation the frame stream waits on and kills ffmpeg,

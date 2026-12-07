@@ -135,6 +135,18 @@ async def senses_resume(request: Request) -> dict[str, Any]:
     return {"ok": True, **state}
 
 
+@router.post("/audio")
+async def senses_audio(request: Request, on: bool = True) -> dict[str, Any]:
+    """Turn continuous microphone recording on or off.
+
+    Independent of monitoring: a camera can be off while the room is still
+    listened to, and audio can be off while the camera records.  The choice is
+    persisted by the daemon, so it survives a restart.
+    """
+    state = await _post_json(request, f"/audio?on={1 if on else 0}")
+    return {"ok": True, **state}
+
+
 @router.get("/days")
 async def senses_days(request: Request) -> dict[str, Any]:
     return await _get_json(request, "/days")
