@@ -38,7 +38,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "packages" / "winnie-projects" / "src"))
 
-from winnie_projects.cli import TaskError, api_ok, call, find_project  # noqa: E402
+from winnie_projects.cli import TaskError, api_ok, find_project  # noqa: E402
 from winnie_projects.richtext import html_to_markdown  # noqa: E402
 
 DEFAULT_SOURCE = Path(
@@ -203,8 +203,12 @@ def import_board(projects: list[dict]) -> None:
             print(f"skip {project['name']!r}: no identifier and no tasks")
             continue
         target = _ensure_project(project, created)
-        for task in project["tasks"]:
-            if task["alias"] and _alias_exists(task["alias"]):
+        # Numbers are allocated in source order, so the Nth task of a project
+        # is N. That is the resume key: an older alias cannot be used, because
+        # two projects legitimately hold the same one (ST-005 exists twice).
+        existing = _task_numbers(target["id"])
+        for position, task in enumerate(project["tasks"], start=1):
+            if position in existing:
                 created["skipped"] += 1
                 continue
             body = {
@@ -267,9 +271,11 @@ def _ensure_project(project: dict, created: dict) -> dict:
     return row
 
 
-def _alias_exists(alias: str) -> bool:
-    status, _ = call("GET", f"/api/v1/tasks/{alias}")
-    return status == 200
+def _task_numbers(project_id: str) -> set[int]:
+    board = api_ok("GET", f"/api/v1/projects/{project_id}")
+    rows = [task for group in board["groups"] for task in group["tasks"]]
+    rows += board["backlog"]
+    return {task["number"] for task in rows}
 
 
 def verify(projects: list[dict]) -> bool:

@@ -3,6 +3,29 @@
 Architecture and dependency choices that are not obvious from the code. Each
 entry records the alternative that was rejected and why.
 
+## The task board runs on `winnie-projects` (2026-12-08)
+
+**Decision.** The cross-session task board moved off the separately deployed
+Vikunja and into `winnie-projects`. The cutover happened in one session: the
+live database was migrated, the data imported by `scripts/import-vikunja.py`,
+`eqr-task` re-pointed, and `~/.agents/AGENTS.md` plus the `eqr-task` skill
+updated to match. Vikunja keeps running, read-only, for 30 days as the rollback.
+
+**Why.** The owner wanted one service instead of two. The checklist in
+[projects-vikunja-migration.md](./projects-vikunja-migration.md) measured what
+the board actually used and closed the eleven gaps that mattered — keys, labels,
+comments, search, trash, a machine token, console rendering and a backup — while
+leaving the features nobody used (Gantt, attachments, assignees, reminders) out.
+
+**What it cost.** 101 of the 222 done tasks carried no completion date; they
+land with a null one rather than a fabricated timestamp. Two projects still hold
+the same older id (`ST-005`), which is why older ids are unique per project and
+the prefix picks one. The import is resumable by task position, not by alias,
+for the same reason.
+
+**Rejected.** Automatic sync between the two stores: no stable identity mapping,
+so neither side would be authoritative.
+
 ## Vikunja is replaced by `winnie-projects`, via a checklist (2026-12-07)
 
 **Decision.** The owner asked for the task board to move off the separately

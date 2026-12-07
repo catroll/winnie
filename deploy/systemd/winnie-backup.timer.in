@@ -1,0 +1,12 @@
+[Unit]
+Description=Daily Winnie database snapshot
+Documentation=file://@ROOT@/docs/operations.md
+
+[Timer]
+OnCalendar=*-*-* 03:10:00
+Persistent=true
+AccuracySec=1min
+Unit=winnie-backup.service
+
+[Install]
+WantedBy=timers.target

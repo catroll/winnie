@@ -279,6 +279,24 @@ senses-service-check: ## Report drift between the roomd unit in git and the inst
 # API, index and admin as systemd user units. Do not run `make start`/`stop`
 # while these units are active: scripts/services.sh refuses to manage a
 # service systemd owns.
+backup: ## Snapshot the application database now
+	@bash '$(ROOT)/scripts/backup-db.sh'
+
+backup-restore-check: ## Restore the newest snapshot into a scratch dir and compare row counts
+	@bash '$(ROOT)/scripts/restore-check.sh'
+
+backup-service: ## Install/refresh the daily snapshot systemd user units
+	@bash '$(ROOT)/scripts/backup-service.sh' install
+
+backup-service-check: ## Report drift between the backup units in git and the installed ones
+	@bash '$(ROOT)/scripts/backup-service.sh' diff
+
+eqr-task-install: ## Install the eqr-task task-board client onto PATH
+	@bash '$(ROOT)/scripts/eqr-task-install.sh' install
+
+eqr-task-check: ## Report drift between the eqr-task client in git and the installed one
+	@bash '$(ROOT)/scripts/eqr-task-install.sh' diff
+
 stack-service: ## Install/refresh the API, index and admin systemd user units (autostart on login)
 	@bash '$(ROOT)/scripts/stack-service.sh' install
 

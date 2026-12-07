@@ -1,11 +1,14 @@
 # Replacing Vikunja with `winnie-projects`: compatibility checklist
 
-Status: the store and the console are built. G1–G9 are implemented and tested
-(2026-12-08): priority, labels, comments, keys with aliases, search, trash, the
-machine token, and the console's markdown rendering and board view all live in
-`winnie-projects` now. G10 (the re-pointed CLI) and G11 (the import and the
-backup rehearsal) are still open, so Vikunja remains the board of record and
-nothing is cut over yet.
+Status: **cut over on 2026-12-08.** All eleven gaps are closed, the data is in
+`winnie-projects`, `eqr-task` points at it, and the agent contract in
+`~/.agents/AGENTS.md` plus the `eqr-task` skill were updated in the same session.
+Vikunja is still running and untouched, kept read-only for 30 days as the
+rollback; nothing writes to it any more.
+
+The measured counts moved between the checklist and the cutover because the
+board is live: the import moved 18 projects, 287 tasks, 57 labels, 317
+label links, 8 comments and 280 older ids.
 
 The owner's instruction on 2026-12-07 was "按替换路线做，但要先给兼容清单" — the
 replacement path, with the checklist first.
@@ -127,8 +130,8 @@ treats them as states. They migrate as labels first; folding `dropped` into
 | G7 | Long-lived machine token | **Built** | `test_a_machine_token_reads_and_a_read_token_cannot_write` |
 | G8 | Markdown rendering in the console | **Built** | Notes render through `Markdown.tsx` when the editor is closed; a live task stored `<script>alert(1)</script>` verbatim and the renderer never inserts HTML |
 | G9 | Board view in the console | **Built** | List/Board toggle over one response, with the task count above it; columns are todo/doing/done |
-| G10 | `eqr-task` re-pointed | Open | The CLI's own test suite passes against the new backend unchanged |
-| G11 | Scheduled backup + restore rehearsal | Open | `restore` from a real snapshot in a scratch directory reproduces the counts |
+| G10 | `eqr-task` re-pointed | **Built** | `make eqr-task-install`; `eqr-task projects`, `list`, `show H-038`, `done --note` all exercised against the live API |
+| G11 | Scheduled backup + restore rehearsal | **Built** | `make backup-service` (daily 03:10); `make backup-restore-check` reproduced 18/287/57/317/8 from a real snapshot with `integrity_check: ok` |
 
 The store half is verified against the real suite: `apps/api` reports 625 tests
 passing, including the eleven new ones. The migration is
@@ -164,6 +167,14 @@ request.
 8. **Update the contract**: `~/.agents/AGENTS.md`, the `eqr-task` skill and this
    repository's notes, on the day the CLI moves — not later.
 9. **Retire** the unit and the tinyauth client only after the 30-day window.
+
+What actually happened on 2026-12-08, in order: the live database was moved from
+`alembic 1e9c3d5a7b42` (a `create_all` schema that had never been stamped) to
+`c3f8a1d7e420`, rehearsed first on a copy; the API was restarted; the import ran
+into a clean board and every per-project open/total count matched; a second run
+skipped all 287 rows, proving idempotency; `~/.local/bin/eqr-task` was replaced
+from `deploy/bin/eqr-task.in`; the contract and skill were updated; the snapshot
+timer was installed and its first run restored cleanly.
 
 Rollback is: restart `vikunja.service`, restore the previous `eqr-task` base
 URL. Because step 1 forbids dual writes, no reconciliation is ever needed.
@@ -232,11 +243,14 @@ onto code this repository owns.
 That is the honest number for parity with what the owner actually uses. It is
 not parity with Vikunja; it is parity with this board's contract.
 
-## 10. What this document does not decide
+## 10. Decisions taken during the build
 
-- Whether `dropped` becomes a status or stays a label (§3).
-- Whether `Inbox` is migrated or skipped (§5).
-- Whether the console needs a Gantt or Table view.
-- The date of the cutover.
-
-Each is a one-line decision that can be recorded when it is made.
+- **`dropped` stays a label.** Folding it into `status: dropped` would change
+  what `--open` returns for the four affected tasks; that is a separate call.
+- **`Inbox` was skipped.** It has no identifier and no tasks, so importing it
+  would have added an empty project with an ambiguous key.
+- **All migrated projects are `kind: general`.** The source has no version
+  object, so calling any of them `software` would claim versions that do not
+  exist. `project_groups` stays available for the owner to define one.
+- **No Gantt or Table view.** Nothing used them; the console has List and Board.
+- **Cutover 2026-12-08**, Vikunja read-only for 30 days.

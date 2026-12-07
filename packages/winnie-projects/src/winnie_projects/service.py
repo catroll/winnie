@@ -406,9 +406,10 @@ class ProjectService:
                 status=payload.status,
                 priority=payload.priority,
                 due_on=payload.due_on,
-                completed_at=(
-                    self._naive_utc(payload.completed_at) or now if done else None
-                ),
+                # Only an explicit time is kept. A task imported as done
+                # without one stays null: inventing "now" would claim it
+                # finished at import time, which is a fabricated fact.
+                completed_at=self._naive_utc(payload.completed_at) if done else None,
                 number=await self._next_task_number(session, project.id),
                 position=await self._next_task_position(
                     session, project.id, payload.group_id

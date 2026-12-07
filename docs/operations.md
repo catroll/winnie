@@ -253,6 +253,30 @@ gateway keys it holds a real secret that can log in to the owner's mail.
 - `~/.config/winnie-index/config.yaml` and the API venv for the index — run
   `make index-init` if the config is missing.
 
+## Database snapshots
+
+The task board lives in `data/winnie.db`, so that file is the only copy of the
+cross-session task list. A daily snapshot is installed as a user unit:
+
+```bash
+make backup                 # snapshot now
+make backup-restore-check   # restore the newest snapshot in a scratch dir and compare row counts
+make backup-service         # install/refresh the units and enable the timer
+make backup-service-check   # drift check against git
+```
+
+`scripts/backup-db.sh` uses SQLite's `.backup`, not a file copy: a copy taken
+while the API has the database open can capture a torn write-ahead log and
+restore corrupt. Snapshots land in `~/.cache/winnie-backup/<timestamp>/` and are
+pruned after 30 days, newest kept.
+
+The timer fires at 03:10 with `Persistent=true`, so a missed run happens at the
+next login instead of being skipped. `restore-check.sh` is the gate that keeps
+this honest: it checks `PRAGMA integrity_check` and compares the row counts of
+`projects`, `project_tasks`, `project_labels`, `project_task_labels` and
+`project_task_comments` against the live database, exiting non-zero on a
+mismatch.
+
 ## Supervision and errors
 
 The API records what it sees itself; a separate process covers the rest.

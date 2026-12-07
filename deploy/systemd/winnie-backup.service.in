@@ -1,0 +1,17 @@
+# Snapshot the application database once a day. Started by the timer below.
+#
+# Oneshot: two runs cannot overlap, and a failed run is visible in the unit
+# state rather than being retried silently.
+[Unit]
+Description=Snapshot the Winnie database (task board, accounts, settings)
+Documentation=file://@ROOT@/docs/operations.md
+
+[Service]
+Type=oneshot
+WorkingDirectory=@ROOT@
+Environment=WINNIE_DB=@ROOT@/data/winnie.db
+Environment=WINNIE_BACKUP_DIR=%h/.cache/winnie-backup
+Environment=WINNIE_BACKUP_KEEP_DAYS=30
+ExecStart=/bin/bash @ROOT@/scripts/backup-db.sh
+TimeoutStartSec=300
+Nice=10

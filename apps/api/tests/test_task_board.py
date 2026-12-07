@@ -286,6 +286,37 @@ async def test_open_means_not_done_and_includes_dropped(
     assert row["done_tasks"] == 1
 
 
+async def test_importing_a_done_task_does_not_invent_a_completion_time(
+    client: httpx.AsyncClient, auth: dict[str, str]
+) -> None:
+    """102 of the source's done tasks had no date; "now" would be a lie."""
+    project_id = await _project(client, auth)
+    board = (
+        await client.post(
+            f"/api/v1/projects/{project_id}/tasks",
+            json={"title": "Was done elsewhere", "status": "done"},
+            headers=auth,
+        )
+    ).json()
+    task = board["backlog"][0]
+    assert task["status"] == "done"
+    assert task["completed_at"] == ""
+
+    dated = (
+        await client.post(
+            f"/api/v1/projects/{project_id}/tasks",
+            json={
+                "title": "Was done on a known day",
+                "status": "done",
+                "completed_at": "2026-12-03T10:11:12Z",
+            },
+            headers=auth,
+        )
+    ).json()
+    carried = next(t for t in dated["backlog"] if t["title"].startswith("Was done on"))
+    assert carried["completed_at"] == "2026-12-03T10:11:12Z"
+
+
 # -- G6: trash ------------------------------------------------------------
 
 
