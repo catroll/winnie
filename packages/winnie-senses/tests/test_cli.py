@@ -16,6 +16,8 @@ class CliDefaultsTest(unittest.TestCase):
         self.assertEqual(args.target_fps, defaults.target_fps)
         self.assertEqual(args.width, defaults.width)
         self.assertEqual(args.height, defaults.height)
+        self.assertEqual(args.store_width, defaults.store_width)
+        self.assertEqual(args.store_height, defaults.store_height)
         self.assertEqual(args.port, defaults.port)
         self.assertEqual(args.frame_timeout, defaults.frame_timeout)
         self.assertEqual(args.retention_days, defaults.retention_days)

@@ -102,6 +102,23 @@ def capture_command(device: str, width: int, height: int) -> list[str]:
     ]
 
 
+def jpeg_size(jpeg: bytes) -> tuple[int, int] | None:
+    """(width, height) from a JPEG's header, without decoding the pixels.
+
+    Used to ask the device what it actually delivered: ffmpeg's `-video_size`
+    is a request, and the V4L2 driver answers with the mode it likes best.
+    """
+    try:
+        from io import BytesIO
+
+        from PIL import Image
+
+        with Image.open(BytesIO(jpeg)) as image:
+            return image.size
+    except Exception:  # a truncated or non-JPEG frame is not worth an error
+        return None
+
+
 class FfmpegCapture:
     """One ffmpeg process that owns the camera and yields `(ts, jpeg)`."""
 

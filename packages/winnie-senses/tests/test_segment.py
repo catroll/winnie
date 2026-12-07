@@ -57,6 +57,34 @@ class SegmentMuxTest(unittest.TestCase):
         self.assertIsNone(segment.finalize())
         self.assertFalse((self.root / "segments").exists())
 
+    def test_a_stored_size_downscales_the_file(self) -> None:
+        import datetime as dt
+
+        start = dt.datetime(2026, 11, 7, 16, 25)
+        segment = MinuteSegment(start, self.root, store_width=96, store_height=72)
+        segment.add(Frame(start.timestamp(), jpeg_bytes(10), 0.0))
+        segment.add(Frame(start.timestamp() + 5, jpeg_bytes(40), 6.0))
+        entry = segment.finalize()
+        self.assertIsNotNone(entry)
+        self.assertEqual((entry["width"], entry["height"]), (96, 72))
+        probe = subprocess.run(
+            [
+                "ffprobe", "-v", "error", "-select_streams", "v:0",
+                "-show_entries", "stream=width,height", "-of", "csv=p=0",
+                str(self.root / entry["file"]),
+            ],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(probe.stdout.strip(), "96,72")
+
+    def test_without_a_stored_size_the_muxer_does_not_scale(self) -> None:
+        import datetime as dt
+
+        segment = MinuteSegment(dt.datetime(2026, 11, 7, 16, 25), self.root)
+        command = segment.mux_command(Path("list.txt"), Path("out.mkv"))
+        self.assertNotIn("-vf", command)
+
     def test_changed_minute_becomes_a_video(self) -> None:
         import datetime as dt
         import time

@@ -49,6 +49,11 @@ class MinuteSegment:
     # on the segment so a history row can say "2 people" without re-running
     # detection over the file.
     people: int = 0
+    # Recorded size, downscaled from the capture frame at mux time.  Both 0
+    # keeps the capture size, which is what a segment built before the split
+    # existed (and every test that does not care about it) gets.
+    store_width: int = 0
+    store_height: int = 0
 
     @property
     def empty(self) -> bool:
@@ -79,7 +84,7 @@ class MinuteSegment:
         return path.with_name(f"{path.stem}-{uuid.uuid4().hex[:4]}{path.suffix}")
 
     def mux_command(self, list_file: Path, out_file: Path) -> list[str]:
-        return [
+        command = [
             "ffmpeg",
             "-nostdin",
             "-hide_banner",
@@ -93,6 +98,12 @@ class MinuteSegment:
             str(list_file),
             "-fps_mode",
             "vfr",
+        ]
+        if self.store_width and self.store_height:
+            # Lanczos over the default bicubic: this is a one-off downscale of
+            # a security-camera frame, where edge detail is what is being kept.
+            command += ["-vf", f"scale={self.store_width}:{self.store_height}:flags=lanczos"]
+        command += [
             "-c:v",
             "libx264",
             "-preset",
@@ -104,6 +115,7 @@ class MinuteSegment:
             "-y",
             str(out_file),
         ]
+        return command
 
     def finalize(self, complete: bool = True, static: bool = False) -> dict | None:
         """Write the minute to disk; `None` when the minute never changed.
@@ -168,6 +180,11 @@ class MinuteSegment:
                 "complete": complete,
                 "static": static,
             }
+            if self.store_width and self.store_height:
+                # Per-file, so a day recorded before and after a resolution
+                # change says which size each minute is.
+                entry["width"] = self.store_width
+                entry["height"] = self.store_height
             with _INDEX_LOCK:
                 with (self.root / "index.jsonl").open("a", encoding="utf-8") as handle:
                     handle.write(json.dumps(entry, ensure_ascii=False) + "\n")

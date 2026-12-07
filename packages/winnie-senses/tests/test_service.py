@@ -20,7 +20,15 @@ class MinutePolicyTest(unittest.TestCase):
         self._tmp = tempfile.TemporaryDirectory()
         self.root = Path(self._tmp.name)
         self.service = RoomService(
-            Config(out_dir=self.root, target_fps=3.0, change_threshold=3.0)
+            Config(
+                out_dir=self.root,
+                width=64,
+                height=48,
+                store_width=0,
+                store_height=0,
+                target_fps=3.0,
+                change_threshold=3.0,
+            )
         )
         self.t0 = dt.datetime(2026, 11, 7, 16, 0, 0).timestamp()
 
@@ -121,7 +129,15 @@ class MinutePolicyTest(unittest.TestCase):
         # A fresh service over the same directory adopts the flag, so a crash
         # or a unit restart cannot silently start recording again.
         restarted = RoomService(
-            Config(out_dir=self.root, target_fps=3.0, change_threshold=3.0)
+            Config(
+                out_dir=self.root,
+                width=64,
+                height=48,
+                store_width=0,
+                store_height=0,
+                target_fps=3.0,
+                change_threshold=3.0,
+            )
         )
         self.assertTrue(restarted._adopt_paused_flag())
         self.assertIsNotNone(restarted._paused_until)
@@ -132,6 +148,33 @@ class MinutePolicyTest(unittest.TestCase):
         self.assertTrue((self.root / "paused").exists())
         self.service.resume()
         self.assertFalse((self.root / "paused").exists())
+
+    def test_the_state_reports_the_recorded_size_not_the_capture_size(self) -> None:
+        state = self.service.state()
+        self.assertEqual(state["resolution"], "64x48")
+        self.assertEqual(state["capture_resolution"], "64x48")
+
+    def test_a_silently_substituted_mode_is_reported(self) -> None:
+        # The fixture is 64x48 but the config asks for 1280x960, which is what
+        # the driver answering with its own nearest mode looks like.
+        service = RoomService(
+            Config(
+                out_dir=self.root,
+                width=1280,
+                height=960,
+                store_width=960,
+                store_height=720,
+            )
+        )
+        self.assertEqual(service.state()["resolution"], "960x720")
+        with self.assertLogs("winnie_senses.roomd", level="WARNING") as logs:
+            service._on_frame(self.t0, jpeg_bytes(128))
+        self.assertIn("delivered 64x48", "\n".join(logs.output))
+        self.assertEqual(service.state()["capture_resolution_actual"], "64x48")
+
+    def test_a_matching_mode_logs_no_warning(self) -> None:
+        with self.assertNoLogs("winnie_senses.roomd", level="WARNING"):
+            self.service._on_frame(self.t0, jpeg_bytes(128))
 
     def test_first_frame_is_a_baseline_not_an_event(self) -> None:
         self.feed(0, 1, jpeg_bytes(128))

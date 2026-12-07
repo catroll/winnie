@@ -11,6 +11,7 @@ from winnie_senses.roomd.frames import (
     FfmpegCapture,
     MjpegSplitter,
     capture_command,
+    jpeg_size,
 )
 
 from . import jpeg_bytes
@@ -115,3 +116,15 @@ class FfmpegCaptureTest(unittest.TestCase):
         with self.assertRaisesRegex(CaptureStalled, "reopening the device"):
             list(capture.frames())
         stream.release.set()
+
+
+class JpegSizeTest(unittest.TestCase):
+    def test_reports_the_encoded_size(self) -> None:
+        self.assertEqual(jpeg_size(jpeg_bytes(size=(1280, 960))), (1280, 960))
+
+    def test_a_non_jpeg_frame_is_not_an_error(self) -> None:
+        self.assertIsNone(jpeg_size(b"not a jpeg"))
+
+
+if __name__ == "__main__":
+    unittest.main()

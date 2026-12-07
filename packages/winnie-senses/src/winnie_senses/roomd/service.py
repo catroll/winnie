@@ -19,7 +19,7 @@ from datetime import datetime
 from . import change
 from .config import Config
 from .detect import activity
-from .frames import CaptureStalled, FfmpegCapture
+from .frames import CaptureStalled, FfmpegCapture, jpeg_size
 from .retention import prune
 from .segment import (
     Frame,
@@ -50,6 +50,10 @@ class RoomService:
         self._latest_jpeg: bytes | None = None
         self._segment: MinuteSegment | None = None
         self._minute: datetime | None = None
+        # Whether the first frame of the current capture session was compared
+        # with the requested size; ffmpeg reports no error when the driver
+        # picks a different mode, so the frame itself is the only witness.
+        self._size_checked = False
         # First evaluated frame of the current minute: written as the segment's
         # anchor so a file starts at :00 even when the first change is later.
         self._minute_anchor: tuple[datetime, float, bytes] | None = None
@@ -67,7 +71,12 @@ class RoomService:
         self._state: dict = {
             "camera": "starting",
             "device": config.device,
-            "resolution": f"{config.width}x{config.height}",
+            # What the recorded files are; the console shows this.
+            "resolution": f"{config.store_size[0]}x{config.store_size[1]}",
+            # What is asked of the camera, and what it actually delivers once
+            # a frame has arrived (the two differ when the driver substitutes).
+            "capture_resolution": f"{config.width}x{config.height}",
+            "capture_resolution_actual": None,
             "target_fps": config.target_fps,
             "change_threshold": config.change_threshold,
             "frames_seen": 0,
@@ -119,10 +128,11 @@ class RoomService:
         )
         self._detect_thread.start()
         log.info(
-            "capturing %s at %dx%d, %s fps, threshold %.1f, out %s",
+            "capturing %s at %dx%d, recording at %dx%d, %s fps, threshold %.1f, out %s",
             self.cfg.device,
             self.cfg.width,
             self.cfg.height,
+            *self.cfg.store_size,
             self.cfg.target_fps,
             self.cfg.change_threshold,
             self.cfg.out_dir,
@@ -268,6 +278,7 @@ class RoomService:
             self._stop.wait(self.cfg.retry_seconds)
             return
         self._saw_frames = False
+        self._size_checked = False
         stalled = False
         try:
             for ts, jpeg in capture.frames():
@@ -306,6 +317,9 @@ class RoomService:
         if not self._saw_frames:
             self._saw_frames = True
             self._set_camera("running")
+        if not self._size_checked:
+            self._size_checked = True
+            self._check_capture_size(jpeg)
         self._inc("frames_seen")
         self._set(last_frame_at=datetime.fromtimestamp(ts).isoformat())
 
@@ -357,7 +371,13 @@ class RoomService:
             return
         segment = self._segment
         if segment is None:
-            segment = MinuteSegment(minute, self.cfg.out_dir, period)
+            segment = MinuteSegment(
+                minute,
+                self.cfg.out_dir,
+                period,
+                store_width=self.cfg.store_size[0],
+                store_height=self.cfg.store_size[1],
+            )
             anchor = self._minute_anchor
             if anchor is not None and anchor[0] == minute and anchor[1] < ts:
                 segment.add(Frame(anchor[1], anchor[2], 0.0))
@@ -365,6 +385,29 @@ class RoomService:
         segment.add(Frame(ts, jpeg, current))
         self._last_signature = signature
         self._inc("frames_kept")
+
+    def _check_capture_size(self, jpeg: bytes) -> None:
+        """Record the size the device delivered, and complain when it differs.
+
+        `-video_size` is a request.  This camera answers 960x720 with
+        1280x720 — a 16:9 frame, though 960x720 is 4:3, which also shifts
+        every normalised mask.  Nothing in ffmpeg's output says so, so the
+        first frame is measured instead.
+        """
+        size = jpeg_size(jpeg)
+        if size is None:
+            return
+        width, height = size
+        self._set(capture_resolution_actual=f"{width}x{height}")
+        if (width, height) != (self.cfg.width, self.cfg.height):
+            log.warning(
+                "camera delivered %dx%d, not the requested %dx%d: the driver "
+                "picked the nearest mode it supports",
+                width,
+                height,
+                self.cfg.width,
+                self.cfg.height,
+            )
 
     def _close_minute(self, complete: bool = True) -> None:
         segment, self._segment = self._segment, None
@@ -385,6 +428,8 @@ class RoomService:
                     self.cfg.out_dir,
                     1.0 / self.cfg.target_fps,
                     people=self._minute_people,
+                    store_width=self.cfg.store_size[0],
+                    store_height=self.cfg.store_size[1],
                 )
                 placeholder.add(Frame(anchor[1], anchor[2], 0.0))
                 self._mux_queue.put((placeholder, True, True))

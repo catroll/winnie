@@ -9,8 +9,21 @@ from pathlib import Path
 @dataclass(frozen=True)
 class Config:
     device: str = "/dev/video0"
-    width: int = 640
-    height: int = 480
+    # Capture size: what is asked of the camera, not what it must return.  The
+    # V4L2 driver answers with the nearest mode it supports and says nothing,
+    # so the service compares the first frame with this request and warns on a
+    # mismatch.  That is how a 960x720 request silently became 1280x720 — a
+    # 16:9 picture where the normalised masks assume 4:3.  1280x960 is this
+    # camera's native 4:3 mode and the sharpest frame it produces.
+    width: int = 1280
+    height: int = 960
+    # Recorded size: the muxer downscales the capture frame to this.  Recording
+    # above it keeps real sensor detail, while storing at 960x720 (2.25x the
+    # pixels of the old 640x480, and still 4:3) costs ~2.4x the bytes instead
+    # of the ~5.5x that recording 1280x960 whole would.  Both 0 means "store
+    # the capture size unchanged".
+    store_width: int = 960
+    store_height: int = 720
     # Frames considered per second; the device itself may run faster.
     target_fps: float = 3.0
     # Mean absolute difference (0..255) at which a frame counts as a change.
@@ -37,11 +50,34 @@ class Config:
     # bed is the first one.  A detection counts as inside when its centre is.
     masks: tuple[tuple[float, float, float, float], ...] = ()
 
+    def __post_init__(self) -> None:
+        for name in ("width", "height"):
+            value = getattr(self, name)
+            if value <= 0:
+                raise ValueError(f"{name} must be positive, got {value}")
+        if bool(self.store_width) != bool(self.store_height):
+            raise ValueError("store_width and store_height must both be set or both be 0")
+        if self.store_width:
+            # The stored frames are encoded as yuv420p, which needs even sides.
+            for name in ("store_width", "store_height"):
+                value = getattr(self, name)
+                if value % 2:
+                    raise ValueError(f"{name} must be even for yuv420p, got {value}")
+
+    @property
+    def store_size(self) -> tuple[int, int]:
+        """The recorded frame size; the capture size when it is not set."""
+        if not self.store_width:
+            return (self.width, self.height)
+        return (self.store_width, self.store_height)
+
     def as_dict(self) -> dict:
         return {
             "device": self.device,
             "width": self.width,
             "height": self.height,
+            "store_width": self.store_width,
+            "store_height": self.store_height,
             "target_fps": self.target_fps,
             "change_threshold": self.change_threshold,
             "out_dir": str(self.out_dir),

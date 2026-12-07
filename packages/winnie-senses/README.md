@@ -13,8 +13,10 @@ local detector now answers "is someone in the room, and where". Zones, pose and
 
 ## What it does
 
-- captures **640×480 MJPEG at the device rate** (25–30 fps) and evaluates
-  **3 frames per second**;
+- captures **1280×960 MJPEG at the device rate** (25–30 fps), evaluates
+  **3 frames per second**, and **records each kept frame at 960×720** —
+  captured above the stored size so the downscale starts from real sensor
+  detail, stored below it so 30 days fit in ~21 GB rather than ~50 GB;
 - compares each evaluated frame with the last one it kept, on a 160×120
   grayscale signature (mean absolute difference, 0–255);
 - **skips frames below the threshold** — a static room costs one frame per minute;
@@ -87,8 +89,9 @@ data/camera/
 
 ## Retention
 
-Thirty days is the default, chosen from the measured write volume (~400 MB/day
-of motion plus ~25 MB/day of placeholders, so ~13 GB/month). The pruner treats a
+Thirty days is the default, chosen from the measured write volume: this room
+wrote 180 MB/day (median of 14 full days) at 640×480, so ~5.4 GB/month; at the
+current 960×720 it is ~0.4–0.6 GB/day, ~13–18 GB/month. The pruner treats a
 segment directory named `YYYY-MM-DD` as the age of everything inside it and
 deletes whole days older than the cutoff — the oldest kept day is
 `today - 29`, so exactly 30 calendar days survive. `prune_index` then drops
@@ -103,7 +106,7 @@ The first slice is deliberately small: no zones, no pose, no identity.
 | Piece | Choice |
 |---|---|
 | Model | NanoDet-Plus-m-416, COCO 80 classes, exported by the OpenCV Zoo (Apache-2.0), 3.8 MB |
-| Runtime | onnxruntime CPU, 2 threads, **~17 ms per 640×480 frame** on this 6900HX |
+| Runtime | onnxruntime CPU, 2 threads, **~19 ms per 1280×960 frame** (14 ms at 640×480) on this 6900HX |
 | Cadence | one detection a second (`--detect-interval`), independent of the 3 fps capture |
 | Reported | `person`, plus `bottle cup chair couch bed dining table tv laptop mouse remote keyboard cell phone book clock` |
 | Masks | normalised rectangles (`--mask x1,y1,x2,y2`, repeatable) whose detections are dropped; the bed is the first one in this room |
@@ -137,6 +140,42 @@ make senses ARGS="--mask 0,0.28,0.55,1"
 
 A detection is dropped when the *centre* of its box falls inside a mask. The
 same rectangles are the basis for the zone work (desk / bed / sofa).
+
+## Resolution: capture size is a request, recorded size is a choice
+
+The two are separate flags because they are separate facts.
+
+- `--width/--height` (default **1280×960**) is what is *asked of the camera*.
+- `--store-width/--store-height` (default **960×720**, `0` for both = no
+  scaling) is what the muxer *writes*, downscaling each kept frame with Lanczos.
+
+The camera's own modes are 640×480, 640×360, 1280×720, 1280×960, 1920×1080 and
+2560×1440 — **there is no 960×720 mode.** `-video_size` is a request: asking
+this device for 960×720 returns a **1280×720** frame, which is 16:9 while
+960×720 is 4:3, so the picture is silently reframed and every normalised mask
+shifts. Neither ffmpeg nor the driver reports the substitution. The daemon
+therefore measures the first frame of each capture session and logs a warning
+when it differs from the request; `/state` reports `capture_resolution`
+(requested), `capture_resolution_actual` (delivered) and `resolution`
+(recorded).
+
+Capturing at 1280×960 (the native 4:3 mode) and recording at 960×720 keeps 4:3
+framing, so masks stay valid, and gives a real downscale instead of an upscale
+of a smaller frame. Measured on this camera:
+
+| Recorded | Bytes/kept frame | Volume | 30 days |
+|---|---|---|---|
+| 640×480 (old default) | 13 KB | 180 MB/day (14 full days on disk) | ~5.4 GB |
+| **960×720 (default)** | **31 KB** | ~0.4–0.6 GB/day (est.) | **~13–18 GB** |
+| 1280×960 whole | ~54 KB (est.) | ~0.9 GB/day (est.) | ~26 GB |
+
+The 960×720 row is an estimate: the per-frame ratio (13.1 → 30.6 KB) was
+measured on the same room before and after the change, and the frame count per
+minute rises slightly because more pixels cross the change threshold. Recheck
+`data/camera/segments/<day>/` after a full day before trusting the ceiling.
+
+The `/snapshot` route serves the *capture* frame (1280×960), not the recorded
+one: it is a live view and this is the sharpest frame the device gives.
 
 ## Watching it (console and phone)
 

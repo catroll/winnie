@@ -3072,3 +3072,47 @@ forwarded client address that is not loopback (the condition that broke it):
 the dashboard loads as `admin` with no login form and the dashboard's own API
 calls succeed; a forged `Remote-User` without a session is rejected; the same
 header plus a bogus bearer token reaches the API as a 401, not as that user.
+
+## The room camera records at 960×720, captured at 1280×960 (2026-12-07)
+
+**Decision.** `winnie-roomd` asks the device for **1280×960** and writes each
+kept frame at **960×720**. Two flags, not one: `--width/--height` is the capture
+request, `--store-width/--store-height` is what the muxer writes (Lanczos
+downscale; `0` = no scaling). `/state` reports `capture_resolution`,
+`capture_resolution_actual` and `resolution` separately.
+
+**Why not simply ask for 960×720?** This camera has no such mode. Its MJPEG
+modes are 640×480, 640×360, 1280×720, 1280×960, 1920×1080 and 2560×1440.
+`-video_size` is a *request*: asking for 960×720 returned a **1280×720** frame
+— verified with `ffmpeg -f v4l2 -video_size 960x720` plus `ffprobe`, which
+reported `1280,720`. That is 16:9 where 960×720 is 4:3, so the picture is
+reframed and every normalised mask (`--mask 0,0.28,0.55,1`, the bed) shifts.
+Neither ffmpeg nor the driver says anything. So the daemon now measures the
+first frame of each capture session and warns when it differs from the request
+— the failure mode was silent, which is the part worth fixing permanently.
+
+**Rejected: capture 1280×720 and store it whole.** It is the device's other
+"HD" mode, but it is 16:9, so the framing changes and the existing masks stop
+meaning what they meant.
+
+**Rejected: record 1280×960 whole.** It keeps the 4:3 framing and is the
+sharpest option (~54 KB per kept frame, ~26 GB/month), but the owner asked for
+960×720, and the files a phone plays are the ones that cost disk. Storing at
+960×720 with the capture above it costs ~31 KB per kept frame (~13–18 GB/month)
+and, because the downscale starts from the native mode, is a real downscale
+rather than an upscale of a 640×480 frame.
+
+**Measured, not assumed.** Same room, same camera: 13.1 KB per kept frame at
+640×480 versus 30.6 KB at 960×720 (2.34×); 14 full days on disk at 640×480
+median 180 MB/day. Detection went from ~14 ms to ~19 ms per frame at 1 Hz;
+change scoring from ~2.7 ms to ~4.6 ms at 3 Hz — both irrelevant against the
+CPU budget. The change-score noise floor was re-measured at 1280×960 (p95 0.44,
+max 0.53) and stays far below the 3.0 threshold, so the threshold did not need
+to move.
+
+**Cost and residual risk.** Storage triples for the same motion; the 30-day
+retention now budgets ~13–18 GB instead of ~5.4 GB, against 228 GB free. The
+960×720 figure is an estimate from a three-minute sample, so the first full day
+must be checked against it. `/snapshot` deliberately still serves the capture
+frame (1280×960): it is a live view and the sharpest frame available, at no
+encode cost.

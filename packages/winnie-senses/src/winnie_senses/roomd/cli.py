@@ -33,6 +33,18 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--width", type=int, default=defaults.width)
     parser.add_argument("--height", type=int, default=defaults.height)
     parser.add_argument(
+        "--store-width",
+        type=int,
+        default=defaults.store_width,
+        help="recorded width, downscaled from the capture frame (0 = no scaling)",
+    )
+    parser.add_argument(
+        "--store-height",
+        type=int,
+        default=defaults.store_height,
+        help="recorded height, downscaled from the capture frame (0 = no scaling)",
+    )
+    parser.add_argument(
         "--target-fps",
         type=float,
         default=defaults.target_fps,
@@ -105,6 +117,8 @@ def main(argv: list[str] | None = None) -> int:
         device=args.device,
         width=args.width,
         height=args.height,
+        store_width=args.store_width,
+        store_height=args.store_height,
         target_fps=args.target_fps,
         change_threshold=args.change_threshold,
         out_dir=args.out_dir,
