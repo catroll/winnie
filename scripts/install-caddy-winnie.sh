@@ -66,10 +66,34 @@ install_console() {
     printf 'copied %s -> %s\n' "$DIST" "$WEBROOT"
 }
 
+# Copy the build into the web root without replacing the directory itself.
+#
+# ``install`` above removes and recreates $WEBROOT, which needs write access to
+# its parent (root-owned). This action only writes inside it, so a checkout that
+# built the console can deploy it when the directory is writable, and no Caddy
+# config is touched.
+install_dist() {
+    [ -f "$DIST/index.html" ] || die "no build at $DIST; run: make admin-build"
+    [ -d "$WEBROOT" ] || die "$WEBROOT does not exist; run: sudo $0 install"
+    [ -w "$WEBROOT" ] || die "$WEBROOT is not writable; run: sudo $0 install"
+    cp -a "$DIST/." "$WEBROOT/"
+    chmod -R a+rX "$WEBROOT"
+    # Drop files this build no longer ships (old hashed bundles), so the root
+    # cannot accumulate a copy of every console ever built.
+    ( cd "$WEBROOT" && find . -type f -printf '%P\n' ) | while IFS= read -r rel; do
+        [ -e "$DIST/$rel" ] || rm -f -- "$WEBROOT/$rel"
+    done
+    printf 'copied %s -> %s\n' "$DIST" "$WEBROOT"
+}
+
 action="${1:-install}"
 action="${action#--}"
 
 case "$action" in
+    dist)
+        install_dist
+        exit 0
+        ;;
     check)
         [ -f "$CONF" ] || die "missing Caddyfile: $CONF"
         # awk 1 guarantees a trailing newline on both sides, so a file that

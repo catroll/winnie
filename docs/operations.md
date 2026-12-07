@@ -76,7 +76,10 @@ Notes:
   PID. The unit is tracked in git; see [Room camera daemon](#room-camera-daemon).
 - In production the admin console is built once (`make admin-build`) and served
   as static files by the reverse proxy; the Vite server on 5173 is development
-  only.
+  only. Caddy serves a *copy* at `/usr/share/caddy/winnie`, so a build is not
+  live until it is copied: `make web-dist`. That needs no root because the
+  directory is owned by the service account, and `make web-dist-check` compares
+  the two so "I rebuilt it" cannot be mistaken for "it is deployed".
 
 ## Local lifecycle
 
@@ -379,9 +382,11 @@ restores the backup if validation or the reload fails. `/etc/caddy` is
 root-owned, so installing needs sudo:
 
 ```bash
-make admin-build                 # rebuild apps/admin/dist first
+make admin-build                 # rebuild apps/admin/dist
+make web-dist                    # copy the build into Caddy's web root
+make web-dist-check              # does the served copy match the build?
 sudo bash scripts/install-caddy-winnie.sh      # or: sudo make web-service
-make web-service-check           # drift check; no root needed
+make web-service-check           # Caddy config drift; no root needed
 ```
 
 The console is then `https://eqr.hosts.d3v.cn/` and the phone page

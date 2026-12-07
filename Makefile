@@ -308,6 +308,14 @@ stack-service-status: ## Show the stack units' state, port and health
 
 # Public TLS front: Caddy on :443 serves the built console and proxies /api to
 # the loopback API. /etc/caddy is root-owned, so installing needs sudo.
+WEBROOT ?= /usr/share/caddy/winnie
+
+web-dist: ## Copy the built console into Caddy's web root (no root needed)
+	@WEBROOT='$(WEBROOT)' bash '$(ROOT)/scripts/install-caddy-winnie.sh' dist
+
+web-dist-check: ## Report drift between the built console and the files Caddy serves
+	@diff -rq '$(ROOT)/apps/admin/dist' '$(WEBROOT)' && echo 'console deployed: $(WEBROOT) matches the build'
+
 web-service: ## Install/refresh the Caddy TLS site (console + API); run with sudo
 	@bash '$(ROOT)/scripts/install-caddy-winnie.sh' install
 
