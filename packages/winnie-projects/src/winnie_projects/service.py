@@ -117,16 +117,18 @@ def _comment_view(row: TaskComment) -> CommentView:
 def _task_view(
     row: Task,
     *,
-    identifier: str | None,
+    project: Project,
     labels: list[LabelView] | None = None,
     comment_count: int = 0,
 ) -> TaskView:
     return TaskView(
         id=str(row.id),
         project_id=str(row.project_id),
+        project_name=project.name,
+        project_identifier=project.identifier or "",
         group_id=None if row.group_id is None else str(row.group_id),
         number=row.number,
-        key=task_key(identifier, row.number),
+        key=task_key(project.identifier, row.number),
         title=row.title,
         notes=row.notes,
         status=row.status,
@@ -510,7 +512,7 @@ class ProjectService:
             )
             return TrashPage(
                 tasks=[
-                    _task_view(row, identifier=project.identifier) for row in rows
+                    _task_view(row, project=project) for row in rows
                 ],
                 retention_days=TRASH_RETENTION_DAYS,
             )
@@ -604,7 +606,7 @@ class ProjectService:
         return TaskDetail(
             **_task_view(
                 row,
-                identifier=project.identifier,
+                project=project,
                 labels=labels.get(row.id, []),
                 comment_count=len(comments),
             ).model_dump(),
@@ -732,7 +734,7 @@ class ProjectService:
                 tasks=[
                     _task_view(
                         task,
-                        identifier=project.identifier,
+                        project=project,
                         labels=label_map.get(task.id, []),
                         comment_count=counts.get(task.id, 0),
                     )
@@ -922,7 +924,7 @@ class ProjectService:
         for task in tasks:
             view = _task_view(
                 task,
-                identifier=project.identifier,
+                project=project,
                 labels=label_map.get(task.id, []),
                 comment_count=counts.get(task.id, 0),
             )

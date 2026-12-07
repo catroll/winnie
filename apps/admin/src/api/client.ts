@@ -83,6 +83,7 @@ import type {
   ProjectLabel,
   ProjectList,
   ProjectTaskDetail,
+  ProjectTaskPage,
   ProjectTrash,
   ProjectTaskInput,
   Readiness,
@@ -391,6 +392,13 @@ export const api = {
   /** Turn monitoring back on and take the camera again. */
   cameraResume(): Promise<CameraStatus> {
     return request<CameraStatus>('/api/v1/senses/resume', { method: 'POST' });
+  },
+
+  /** Record the camera microphone continuously, or stop doing so. */
+  cameraAudio(on: boolean): Promise<CameraStatus> {
+    return request<CameraStatus>(`/api/v1/senses/audio?on=${on ? 1 : 0}`, {
+      method: 'POST',
+    });
   },
 
   cameraDays(): Promise<CameraDayList> {
@@ -1535,6 +1543,20 @@ export const api = {
       `/api/v1/projects/${projectId}/tasks/${taskId}/comments`,
       { method: 'POST', body: { body } },
     );
+  },
+
+  allProjectTasks(
+    params: {
+      project?: string;
+      status?: 'open' | 'done' | 'all';
+      label?: string[];
+      priority?: string;
+      due_before?: string;
+      search?: string;
+      limit?: number;
+    } = {},
+  ): Promise<ProjectTaskPage> {
+    return request<ProjectTaskPage>(`/api/v1/tasks${queryString(params)}`);
   },
 
   projectLabels(): Promise<{ labels: ProjectLabel[] }> {

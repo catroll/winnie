@@ -123,7 +123,7 @@ on). Without it the routes answer 503.
 | GET | `/projects/{id}/tasks/{task_id}/comments` | The evidence trail. |
 | POST | `/projects/{id}/tasks/{task_id}/comments` | Append a comment. |
 | POST | `/projects/{id}/tasks/reorder` | Body: `group_id` (null for the backlog) and `ids`. |
-| GET | `/tasks` | Filter across projects: `project`, `status` (`open`/`done`/`all`), `label` (repeatable, AND), `priority`, `due_before`, `search`, `limit`. |
+| GET | `/tasks` | Filter across projects: `project`, `status` (`open`/`done`/`all`), `label` (repeatable, AND), `priority`, `due_before`, `search`, `limit`. Each row carries `project_name` and `project_identifier`, so the slice is readable without a second lookup. |
 | GET | `/tasks/{ref}` | One task by UUID, key (`H-27`) or older alias (`H-038`). |
 | GET | `/labels` | The owner's label vocabulary. |
 | POST | `/labels` | Create a label. |
@@ -150,6 +150,14 @@ The List/Board toggle switches between the grouped layout and three columns by
 status. Both render the same tasks from the same response, so the count above
 the toggle matches either view. The trash card appears only when a project has
 deleted tasks and offers a restore.
+
+Workspace → All tasks is the aggregate view: every project's tasks in one table,
+filtered on the server by project, state, priority, label and free text. The
+count above it is the server's total, not the number of rows rendered, and each
+row links back to its project.
+
+A project summary is Markdown too, and is rendered through the same component as
+a task description.
 
 The page is for the signed-in account, not only administrators.
 

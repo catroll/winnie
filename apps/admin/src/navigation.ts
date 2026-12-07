@@ -25,6 +25,7 @@ export const NAVIGATION: readonly NavigationItem[] = [
   { to: '/chat', label: 'Chat', icon: 'bi-chat-dots', end: false, group: 'workspace', adminOnly: false },
   { to: '/meetings', label: 'Meetings', icon: 'bi-camera-video', end: false, group: 'workspace', adminOnly: false },
   { to: '/projects', label: 'Projects', icon: 'bi-kanban', end: false, group: 'workspace', adminOnly: false },
+  { to: '/all-tasks', label: 'All tasks', icon: 'bi-list-task', end: false, group: 'workspace', adminOnly: false },
   { to: '/phone', label: 'Phone data', icon: 'bi-phone', end: false, group: 'workspace', adminOnly: false },
   { to: '/camera', label: 'Camera', icon: 'bi-webcam', end: false, group: 'workspace', adminOnly: false },
   { to: '/tasks', label: 'Scheduled tasks', icon: 'bi-alarm', end: false, group: 'workspace', adminOnly: false },

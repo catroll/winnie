@@ -317,6 +317,10 @@ class CommentView(BaseModel):
 class TaskView(BaseModel):
     id: str
     project_id: str
+    # Copied in so an aggregate list is readable on its own: a key (``H-27``)
+    # is meaningless without knowing the project it belongs to.
+    project_name: str = ""
+    project_identifier: str = ""
     group_id: str | None
     number: int
     key: str

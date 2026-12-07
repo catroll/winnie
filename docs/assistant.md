@@ -377,6 +377,7 @@ Skills are named bundles of tools, prompt instructions, permissions and policy.
 | `documents` | `search_documents`, `read_document` | the `winnie-index` daemon |
 | `memory` | `remember` | `profile/*.md` |
 | `tasks` | `schedule_task`, `list_tasks`, `cancel_task` | `tasks/tasks.json`; chat only |
+| `projects` | `list_projects`, `list_project_tasks`, `read_project_task` | `winnie-projects`; read-only, so no confirmation gate |
 | `local` | `list_files`, `read_file`, `write_file`, `run_command`, `confirm_action` | `winnie-local`, with review, whitelist, confirmation and audit; chat only |
 | `phone` | `phone_status`, `phone_search`, `phone_calendar`, `phone_calls`, `phone_messages`, `phone_notifications`, `phone_location`, `phone_apps` | `winnie-phone` queries over the copy the owner's phone uploaded |
 | `phone_write` | `phone_calendar_create`, `phone_calendar_update`, `phone_calendar_delete`, `phone_sms_send`, `phone_confirm`, `phone_cancel` | a `winnie-phone` command queue; the phone executes after a confirmation; chat only |

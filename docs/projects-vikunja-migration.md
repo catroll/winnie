@@ -249,8 +249,9 @@ not parity with Vikunja; it is parity with this board's contract.
   what `--open` returns for the four affected tasks; that is a separate call.
 - **`Inbox` was skipped.** It has no identifier and no tasks, so importing it
   would have added an empty project with an ambiguous key.
-- **All migrated projects are `kind: general`.** The source has no version
-  object, so calling any of them `software` would claim versions that do not
-  exist. `project_groups` stays available for the owner to define one.
+- **Every migrated project is `kind: software`.** They were imported as
+  `general` because the source has no version object to copy; the owner
+  corrected that on 2026-12-08 — every project on this board is a software
+  project. `project_groups` stays empty until a version is actually planned.
 - **No Gantt or Table view.** Nothing used them; the console has List and Board.
 - **Cutover 2026-12-08**, Vikunja read-only for 30 days.

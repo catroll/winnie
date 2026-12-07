@@ -19,6 +19,7 @@ import { MeetingsPage } from './pages/MeetingsPage';
 import { NewsPage } from './pages/NewsPage';
 import { PhonePage } from './pages/PhonePage';
 import { ProjectPage } from './pages/ProjectPage';
+import { AllTasksPage } from './pages/AllTasksPage';
 import { ProjectsPage } from './pages/ProjectsPage';
 import { MailPage } from './pages/MailPage';
 import { NotFoundPage } from './pages/NotFoundPage';
@@ -57,6 +58,7 @@ export function App() {
             <Route path="/meetings" element={<MeetingsPage />} />
             <Route path="/meetings/:meetingId" element={<MeetingDetailPage />} />
             <Route path="/projects" element={<ProjectsPage />} />
+            <Route path="/all-tasks" element={<AllTasksPage />} />
             <Route path="/projects/:projectId" element={<ProjectPage />} />
             <Route path="/tasks" element={<TasksPage />} />
             <Route path="/skills" element={<SkillsPage />} />

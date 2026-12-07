@@ -16,9 +16,10 @@ import json
 import logging
 import re
 import socket
-from collections.abc import Callable
+import uuid
+from collections.abc import Awaitable, Callable
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, Protocol
 from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -58,6 +59,12 @@ from winnie_assistant.weather import WeatherError, WeatherService
 logger = logging.getLogger(__name__)
 
 MAX_FETCH_BYTES = 2_000_000
+
+# Read-only views of the owner's task board. Separate from the scheduled-task
+# tools above, which manage the assistant's own jobs.
+PROJECT_TOOLS = frozenset(
+    {"list_projects", "list_project_tasks", "read_project_task"}
+)
 MAX_REDIRECTS = 3
 FETCH_USER_AGENT = "Mozilla/5.0 (compatible; Winnie/0.1; personal assistant)"
 
@@ -74,6 +81,23 @@ LOCAL_TOOLS = LOCAL_FILE_TOOLS | LOCAL_COMMAND_TOOLS | {"confirm_action"}
 NEWS_TOOLS = frozenset(
     {"news_status", "news_run", "news_run_status", "news_drafts", "news_read_draft"}
 )
+
+
+class ProjectBoard(Protocol):
+    """What the assistant needs from the projects capability.
+
+    A Protocol rather than an import: capability packages must not depend on
+    each other, so the seam is the three calls the tools make. The host injects
+    the real ``ProjectService``.
+    """
+
+    async def list_projects(
+        self, user_id: str, *, include_archived: bool = ...
+    ) -> Any: ...
+
+    async def list_tasks(self, user_id: str, **kwargs: Any) -> Any: ...
+
+    async def resolve_task(self, user_id: str, ref: str) -> Any: ...
 
 
 class ToolError(RuntimeError):
@@ -285,6 +309,83 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     "id": {"type": "string", "description": "Task id from list_tasks."}
                 },
                 "required": ["id"],
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_projects",
+            "description": (
+                "List the owner's projects with their key prefix, kind, status "
+                "and open/done task counts. Start here when the question is "
+                "about the owner's own work rather than the assistant's jobs."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_project_tasks",
+            "description": (
+                "List tasks across every project, or inside one. Filters: "
+                "project (key prefix like H, or a name), state, priority, label "
+                "and free text. Returns one line per task with its key."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "project": {
+                        "type": "string",
+                        "description": "Key prefix (H) or project name. Omit for all projects.",
+                    },
+                    "state": {
+                        "type": "string",
+                        "enum": ["open", "done", "all"],
+                        "description": "Default open: unfinished work.",
+                    },
+                    "priority": {
+                        "type": "string",
+                        "enum": ["P0", "P1", "P2", "P3", "none"],
+                    },
+                    "label": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "Every listed label must be present.",
+                    },
+                    "search": {
+                        "type": "string",
+                        "description": "Substring of the title or description.",
+                    },
+                    "limit": {"type": "integer", "minimum": 1, "maximum": 200},
+                },
+                "additionalProperties": False,
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_project_task",
+            "description": (
+                "Read one task by key (H-27), older id (H-038) or id, including "
+                "its Markdown description and its comment trail."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "ref": {
+                        "type": "string",
+                        "description": "Task key, older id, or id.",
+                    }
+                },
+                "required": ["ref"],
                 "additionalProperties": False,
             },
         },
@@ -647,6 +748,8 @@ class ToolBox(PhoneToolMixin, MailToolMixin):
         gold: GoldWatch | None = None,
         phone: PhoneGateway | None = None,
         mail: MailGateway | None = None,
+        projects: ProjectBoard | None = None,
+        projects_owner: Callable[[], Awaitable[str]] | None = None,
         notifier: Notifier | None = None,
         timezone: ZoneInfo | None = None,
         clock: Callable[[], datetime] | None = None,
@@ -665,6 +768,8 @@ class ToolBox(PhoneToolMixin, MailToolMixin):
         self.gold = gold
         self.phone = phone
         self.mail = mail
+        self.projects = projects
+        self.projects_owner = projects_owner
         self.notifier = notifier
         self.timezone = timezone or ZoneInfo("UTC")
         # `timezone` here is the ZoneInfo argument above, not the
@@ -715,6 +820,12 @@ class ToolBox(PhoneToolMixin, MailToolMixin):
                     for schema in selected
                     if schema["function"]["name"] not in LOCAL_COMMAND_TOOLS
                 ]
+        if self.projects is None or self.projects_owner is None:
+            selected = [
+                schema
+                for schema in selected
+                if schema["function"]["name"] not in PROJECT_TOOLS
+            ]
         return selected
 
     def begin_turn(self, conversation_id: str, user_message: str) -> None:
@@ -765,6 +876,12 @@ class ToolBox(PhoneToolMixin, MailToolMixin):
                 output = self._list_tasks()
             elif name == "cancel_task":
                 output = await self._cancel_task(arguments)
+            elif name == "list_projects":
+                output = await self._list_projects()
+            elif name == "list_project_tasks":
+                output = await self._list_project_tasks(arguments)
+            elif name == "read_project_task":
+                output = await self._read_project_task(arguments)
             elif name in NEWS_TOOLS:
                 output = await self._news_tool(name, arguments)
             elif name == "list_files":
@@ -1094,6 +1211,112 @@ class ToolBox(PhoneToolMixin, MailToolMixin):
                 f" · next {state.get('next_run') or 'disabled'}"
                 f" · last {state.get('last_status') or 'never'}"
             )
+        return "\n".join(lines)
+
+    # -- the owner's task board -----------------------------------------
+
+    async def _project_owner(self) -> str:
+        if self.projects is None or self.projects_owner is None:
+            raise ToolError("project tools are disabled")
+        return await self.projects_owner()
+
+    @staticmethod
+    def _match_project(rows: list[Any], ref: str) -> Any:
+        wanted = ref.strip().lower()
+        for row in rows:
+            if (row.identifier or "").lower() == wanted:
+                return row
+        for row in rows:
+            if row.name.lower() == wanted:
+                return row
+        liked = [row for row in rows if wanted in row.name.lower()]
+        if len(liked) == 1:
+            return liked[0]
+        if not liked:
+            known = ", ".join(f"{r.identifier or '-'} ({r.name})" for r in rows)
+            raise ToolError(f"no project matches {ref!r}; known: {known}")
+        raise ToolError(
+            "project name is ambiguous: " + ", ".join(r.name for r in liked)
+        )
+
+    async def _list_projects(self) -> str:
+        owner = await self._project_owner()
+        rows = (await self.projects.list_projects(owner)).projects
+        if not rows:
+            return "No projects."
+        lines = [f"{len(rows)} projects"]
+        for row in sorted(rows, key=lambda r: ((r.identifier or "zz"), r.name)):
+            lines.append(
+                f"{row.identifier or '-':>6}  {row.name}  "
+                f"[{row.kind}, {row.status}]  "
+                f"open {row.open_tasks}  done {row.done_tasks}"
+            )
+        return "\n".join(lines)
+
+    async def _list_project_tasks(self, arguments: dict[str, Any]) -> str:
+        owner = await self._project_owner()
+        state = str(arguments.get("state") or "open").lower()
+        if state not in {"open", "done", "all"}:
+            raise ToolError("state must be open, done or all")
+        limit = int(arguments.get("limit") or 50)
+        limit = max(1, min(limit, 200))
+        project_id = None
+        project_ref = str(arguments.get("project") or "").strip()
+        if project_ref:
+            rows = (await self.projects.list_projects(owner, include_archived=True)).projects
+            # ProjectView.id is a string; the service is typed on UUID.
+            project_id = uuid.UUID(self._match_project(rows, project_ref).id)
+        priority = arguments.get("priority") or None
+        labels = [str(item) for item in (arguments.get("label") or [])]
+        search = arguments.get("search") or None
+        page = await self.projects.list_tasks(
+            owner,
+            project_id=project_id,
+            open_only=state == "open",
+            done_only=state == "done",
+            labels=labels,
+            priority=priority,
+            search=search,
+            limit=limit,
+        )
+        if not page.tasks:
+            return "No matching tasks."
+        lines = [f"{page.total} matching tasks, showing {len(page.tasks)}"]
+        for task in page.tasks:
+            line = f"{task.key:<8} {task.status:<6} "
+            if task.priority != "none":
+                line += f"[{task.priority}] "
+            line += task.title
+            if not project_ref:
+                line += f"  ({task.project_name})"
+            if task.labels:
+                line += "  +" + " +".join(label.name for label in task.labels)
+            if task.due_on and task.status != "done":
+                line += f"  (due {task.due_on})"
+            lines.append(line)
+        return "\n".join(lines)
+
+    async def _read_project_task(self, arguments: dict[str, Any]) -> str:
+        owner = await self._project_owner()
+        ref = str(arguments.get("ref") or "").strip()
+        if not ref:
+            raise ToolError("read_project_task requires a ref")
+        task = await self.projects.resolve_task(owner, ref)
+        lines = [
+            f"{task.key}  {task.title}",
+            f"project: {task.project_name} ({task.project_identifier or '-'})",
+            f"status: {task.status}  priority: {task.priority}",
+        ]
+        if task.due_on:
+            lines.append(f"due: {task.due_on}")
+        if task.completed_at:
+            lines.append(f"completed: {task.completed_at}")
+        if task.labels:
+            lines.append("labels: " + ", ".join(label.name for label in task.labels))
+        if task.notes:
+            lines.extend(["", task.notes])
+        for comment in task.comments:
+            lines.extend(["", f"--- {comment.created_at}", comment.body])
         return "\n".join(lines)
 
     async def _cancel_task(self, arguments: dict[str, Any]) -> str:

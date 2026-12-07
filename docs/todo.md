@@ -236,11 +236,12 @@ testable alone.
 
 ## P2 — projects the assistant can read
 
-The console and `/api/v1/projects` are in place ([projects.md](./projects.md)).
-The assistant still cannot see them.
+The console, `/api/v1/projects` and the read-only `projects` skill are in place
+([projects.md](./projects.md)).
 
-- [ ] A read-only `projects` skill: list the owner's open projects and the open
-      tasks in one of them, including which group (version) a task sits in.
+- [x] A read-only `projects` skill: `list_projects`, `list_project_tasks`
+      (filters: project, state, priority, label, search) and `read_project_task`
+      with the Markdown description and comment trail.
 - [ ] A write that files or completes a task only after the confirmation gate.
       The gate is the executor policy, not a sentence in the prompt.
 

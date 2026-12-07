@@ -1160,6 +1160,12 @@
   "Recording and detection are on.": "正在录像并检测。",
   "The camera is released and nothing is recorded.": "摄像头已释放，不再录像。",
   "The camera is not available.": "摄像头当前不可用。",
+  "Record audio": "录音",
+  "Audio is recorded continuously while monitoring is on.": "监控开启时连续录制声音，不按动静剪断。",
+  "Audio is off": "录音已关闭",
+  "Recording audio": "录音中",
+  "Recording audio…": "正在开始录音…",
+  "The microphone is not available.": "麦克风当前不可用。",
   "Select a minute from the list": "从右侧列表选择一分钟",
   "Download": "下载",
   "Detector": "检测器",
@@ -1231,5 +1237,9 @@
   "Add a comment": "添加评论",
   "None": "无",
   "Deleted tasks can be restored for {{days}} days.": "删除的任务可在 {{days}} 天内恢复。",
-  "Move this task to the trash? It can be restored for 30 days.": "把这条任务移到回收站？30 天内可以恢复。"
+  "Move this task to the trash? It can be restored for 30 days.": "把这条任务移到回收站？30 天内可以恢复。",
+  "All projects": "全部项目",
+  "Every task from every project, filtered by the server.": "所有项目的全部任务，筛选在服务端完成。",
+  "Title or description text": "标题或描述文本",
+  "{{count}} matching tasks": "匹配 {{count}} 个任务"
 }

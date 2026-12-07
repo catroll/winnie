@@ -57,6 +57,8 @@ def build_assistant_service(
     news: NewsGateway | None = None,
     phone: PhoneGateway | None = None,
     mail: MailGateway | None = None,
+    projects=None,
+    projects_owner=None,
     notifier: Notifier | None = None,
 ) -> AssistantService:
     timezone = _timezone(config.timezone)
@@ -199,6 +201,8 @@ def build_assistant_service(
         gold=gold_watch,
         phone=phone,
         mail=mail,
+        projects=projects,
+        projects_owner=projects_owner,
         notifier=notifier,
         timezone=timezone,
         clock=clock,

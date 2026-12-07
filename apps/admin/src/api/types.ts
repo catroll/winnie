@@ -1457,6 +1457,13 @@ export interface CameraStatus {
   last_error?: string | null;
   /** Wall clock of the newest delivered frame; the live view labels the image. */
   last_frame_at?: string | null;
+  /** "recording" | "off" | "error"; continuous microphone capture. */
+  audio?: string;
+  audio_source?: string | null;
+  audio_file?: string | null;
+  audio_error?: string | null;
+  /** Whether the persisted switch says audio should be recorded. */
+  record_audio?: boolean;
 }
 
 /** One recorded day: what the date picker shows without listing every file. */
@@ -1530,6 +1537,9 @@ export interface ProjectLabel {
 export interface ProjectTask {
   id: string;
   project_id: string;
+  /** Copied in so an aggregate list is readable without a second lookup. */
+  project_name: string;
+  project_identifier: string;
   group_id: string | null;
   /** Per-project counter, never reused. Forms the key. */
   number: number;
@@ -1578,6 +1588,11 @@ export interface ProjectBoard {
   groups: ProjectGroup[];
   backlog: ProjectTask[];
   trash_count: number;
+}
+
+export interface ProjectTaskPage {
+  tasks: ProjectTask[];
+  total: number;
 }
 
 export interface ProjectTrash {

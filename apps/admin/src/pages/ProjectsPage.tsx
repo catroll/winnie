@@ -5,6 +5,7 @@ import { Link } from 'react-router-dom';
 import { ApiError, api } from '../api/client';
 import type { ProjectKind, ProjectList, ProjectStatus } from '../api/types';
 import { EmptyState, ErrorBlock, LoadingBlock } from '../components/AsyncContent';
+import { Markdown } from '../components/Markdown';
 import { PageHeader } from '../components/PageHeader';
 import { tr } from '../i18n';
 import { useApi } from '../lib/hooks';
@@ -189,7 +190,10 @@ export function ProjectsPage() {
                         <Link to={`/projects/${project.id}`}>{project.name}</Link>
                       </h2>
                       {project.summary ? (
-                        <p className="text-secondary mb-2">{project.summary}</p>
+                        // A project's description is Markdown, like a task's.
+                        <div className="text-secondary mb-2">
+                          <Markdown source={project.summary} />
+                        </div>
                       ) : null}
                       <p className="mb-0 small text-secondary">
                         {tr('{{open}} open, {{doing}} doing', {

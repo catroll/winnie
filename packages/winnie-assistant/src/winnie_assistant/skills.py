@@ -134,6 +134,35 @@ prompt on every turn, while the other categories are only reachable by search.""
     scheduled_safe=True,
 )
 
+PROJECTS = SkillManifest(
+    name="projects",
+    title="Projects and tasks",
+    description=(
+        "Read the owner's own work board: projects, their tasks, and one task "
+        "in full."
+    ),
+    instructions="""\
+Use list_projects when the question is about the owner's own work — what they
+are building, what is open, what is next. It is not the assistant's schedule:
+that is list_tasks.
+
+Call list_project_tasks with `state: open` by default, and narrow with
+`project`, `priority`, `label` or `search` rather than listing everything.
+Every task has a key like `H-27`; quote that key when you report a task, because
+it is what the owner will look up. `P0` is the most urgent. A task labelled
+`dropped` is abandoned but still counts as open, so say so if it appears.
+
+Use read_project_task for the description and the comment trail before
+answering anything about what a task means or what was already tried.
+
+These tools are read-only. You cannot file, edit, close or delete a task; if the
+owner asks for that, say it is done in the console's Projects page and do not
+claim you did it.""",
+    tools=("list_projects", "list_project_tasks", "read_project_task"),
+    permissions=(),
+    scheduled_safe=True,
+)
+
 TASKS = SkillManifest(
     name="tasks",
     title="Scheduled tasks",
@@ -419,6 +448,12 @@ def build_skills(toolbox: ToolBox) -> list[ToolboxSkill]:
             available=toolbox.scheduler is not None and toolbox.tasks_enabled,
             unavailable_reason="scheduled tasks are disabled",
             allow_task_management=True,
+        ),
+        ToolboxSkill(
+            PROJECTS,
+            toolbox,
+            available=toolbox.projects is not None and toolbox.projects_owner is not None,
+            unavailable_reason="the task board is disabled",
         ),
         ToolboxSkill(
             local_manifest,

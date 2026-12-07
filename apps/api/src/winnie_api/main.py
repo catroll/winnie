@@ -426,6 +426,8 @@ def create_app(
                         if app.state.mail_service is not None
                         else None
                     ),
+                    projects=getattr(app.state, "project_service", None),
+                    projects_owner=resolve_owner,
                     phone=(
                         PhoneGatewayAdapter(
                             runtime.phone_service,
