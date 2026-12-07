@@ -23,6 +23,7 @@ from winnie_core.auth.dependencies import get_user_id
 from winnie_push.schemas import (
     PushEventRead,
     PushList,
+    PushNotifyRequest,
     PushStatusRead,
     PushTestRequest,
 )
@@ -191,5 +192,29 @@ async def test_notification(
         body=payload.body,
         kind="notification",
         data={"test": True},
+    )
+    return PushEventRead.model_validate(event)
+
+
+@router.post("/notify", response_model=PushEventRead, status_code=201)
+async def notify(
+    payload: PushNotifyRequest,
+    service: PushService = Depends(get_service),
+    user_id: str = Depends(get_user_id),
+) -> PushEventRead:
+    """Publish an operational alert to the caller's devices.
+
+    Separate from ``/test`` because the phone shows them differently: a test
+    proves the connection, an alert carries a fact about a check that runs
+    outside this process (``scripts/calendar-relay-watch.sh`` and anything
+    added later). Both write a durable row first, so an alert raised while the
+    phone is offline is delivered on its next connect instead of being lost.
+    """
+    event = await service.publish(
+        user_id,
+        title=payload.title,
+        body=payload.body,
+        kind="notification",
+        data={"source": payload.source} if payload.source else {},
     )
     return PushEventRead.model_validate(event)

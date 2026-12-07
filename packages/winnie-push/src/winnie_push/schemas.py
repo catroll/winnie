@@ -44,3 +44,17 @@ class PushTestRequest(BaseModel):
         default="If you can see this, the background connection works.",
         max_length=4000,
     )
+
+
+class PushNotifyRequest(BaseModel):
+    """An operational notification, not a delivery test.
+
+    ``source`` names the check that raised it (``calendar-relay``), so a phone
+    showing two alerts can tell them apart without reading the body.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(default="", max_length=4000)
+    source: str = Field(default="", max_length=64)

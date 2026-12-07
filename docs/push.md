@@ -110,6 +110,7 @@ events for the authenticated user, and only the ones addressed to the device id
 GET  /api/v1/push/notifications?after_seq=&device_id=&limit=
 GET  /api/v1/push/status
 POST /api/v1/push/test            {"title": "...", "body": "..."}
+POST /api/v1/push/notify          {"title": "...", "body": "...", "source": "..."}
 ```
 
 `/notifications` returns the same backlog as the socket. It exists for the
@@ -120,6 +121,13 @@ events before the present instead of replaying the whole retention window as
 notifications. `/test` publishes a notification to the caller; the app's "Send
 test notification" button uses it as the end-to-end check.
 
+`/notify` is for an alert raised by a check that runs outside the API, so the
+phone can tell it from a delivery test: the body is free text and `source` names
+the check (`calendar-relay`). It writes the same durable row, so an alert raised
+while the phone is offline is delivered when it reconnects. The first user is
+`scripts/calendar-relay-watch.sh`; any later watcher should reuse it instead of
+`/test`.
+
 ## 6. Where events come from
 
 | Source | Kind | What it does |
@@ -129,6 +137,7 @@ test notification" button uses it as the end-to-end check.
 | Phone command approved | `sync` | Wakes the phone to claim and execute the command now, instead of waiting for the periodic sync |
 | Phone command result | `phone_command` | Tells the owner that the calendar change or SMS finished, or why it failed |
 | Gold price watch | `notification` | A move past the hourly or daily threshold, with the price and percentage |
+| Calendar relay watch | `notification` | The public CalDAV entry stopped answering, or recovered; one per transition |
 
 The assistant's `notify` skill is available in scheduled task runs (a brief is
 useless if nobody sees it) but the write tools of `phone_write` are not. The

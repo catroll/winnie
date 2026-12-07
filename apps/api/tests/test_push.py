@@ -61,6 +61,41 @@ async def test_publish_and_read_the_backlog(push_client: httpx.AsyncClient) -> N
     assert status["connected"] == 0
 
 
+@pytest.mark.asyncio
+async def test_operational_notify_is_not_a_delivery_test(
+    push_client: httpx.AsyncClient,
+) -> None:
+    """An alert must be distinguishable from a "can you hear me" test.
+
+    Both land in the same backlog, so the difference has to be in the payload:
+    a phone that shows ``data.test`` differently from ``data.source`` is the
+    contract this pins down.
+    """
+    published = await push_client.post(
+        "/api/v1/push/notify",
+        json={
+            "title": "Calendar relay unreachable",
+            "body": "PROPFIND returned 502",
+            "source": "calendar-relay",
+        },
+    )
+    assert published.status_code == 201, published.text
+    event = published.json()
+    assert event["kind"] == "notification"
+    assert event["data"] == {"source": "calendar-relay"}
+
+    # No source means no empty key cluttering the payload.
+    plain = await push_client.post(
+        "/api/v1/push/notify", json={"title": "Plain", "body": "no source"}
+    )
+    assert plain.status_code == 201, plain.text
+    assert plain.json()["data"] == {}
+
+    # An empty title is a bug in the caller, not a notification.
+    rejected = await push_client.post("/api/v1/push/notify", json={"title": ""})
+    assert rejected.status_code == 422, rejected.text
+
+
 def test_websocket_sends_backlog_then_live_events(push_settings: Settings) -> None:
     client = app_for(push_settings)
     try:
