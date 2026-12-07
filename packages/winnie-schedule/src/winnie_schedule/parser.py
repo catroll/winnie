@@ -163,6 +163,7 @@ def parse_week(path: Path, text: str) -> Week:
 
     _close(week, section, day, len(lines))
     _assign_ids(week)
+    _warn_long_text(week)
     return week
 
 
@@ -218,6 +219,29 @@ def _check_event_date(week: Week, day: Day, event: Event) -> None:
 
 def _warn(week: Week, message: str) -> None:
     week.warnings.append(message)
+
+
+SUMMARY_LIMIT = 120
+
+
+def _warn_long_text(week: Week) -> None:
+    """One aggregated warning when items carry a work log instead of a summary.
+
+    A single line as long as a paragraph cannot be scanned, and it hides the
+    structure the reader wants: one line per project per day, detail in the
+    indented block. Reported once per file, not per event, so a week that is
+    already verbose still prints a readable header.
+    """
+    long_events = [event for event in week.all_events() if len(event.text) > SUMMARY_LIMIT]
+    if not long_events:
+        return
+    longest = max(long_events, key=lambda event: len(event.text))
+    _warn(
+        week,
+        f"{len(long_events)} event(s) have a text longer than {SUMMARY_LIMIT} characters "
+        f"(longest {len(longest.text)} at line {longest.line_start + 1}): keep the line to a "
+        "one-sentence summary and move the detail into the indented block or a linked note",
+    )
 
 
 def _assign_ids(week: Week) -> None:

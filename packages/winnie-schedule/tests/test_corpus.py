@@ -113,3 +113,22 @@ def test_a_real_note_block_is_read_as_markdown() -> None:
     assert event.note.endswith("对所有价格、额度、计费信息做了批量订正。")
     # The file keeps the indent; only the note view loses it.
     assert "    总结：" in event.lines
+
+
+@needs_wlb
+def test_a_verbose_week_is_flagged_once_with_the_real_count(corpus: list[Path]) -> None:
+    """The length rule is enforced as a warning, not as a hard gate.
+
+    Old week files do contain paragraph-long item lines; each file must report
+    them once, with the same count the events actually have.
+    """
+    total = 0
+    for path in corpus:
+        week = parse_file(path)
+        long_events = [event for event in week.all_events() if len(event.text) > 120]
+        flagged = [warning for warning in week.warnings if "longer than" in warning]
+        assert len(flagged) == (1 if long_events else 0), path
+        if long_events:
+            assert f"{len(long_events)} event(s)" in flagged[0], path
+        total += len(long_events)
+    assert total > 0

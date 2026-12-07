@@ -88,7 +88,7 @@ def test_add_multiline_text_indents_the_continuation(week) -> None:
     result = add_event(week, text="标题\n\n- 要点一\n- 要点二", day=date(2026, 10, 7))
     assert result.event.lines[0] == "-   [ ] `10/07` 标题"
     assert result.event.lines[1] == ""
-    assert result.event.lines[2] == "      - 要点一"
+    assert result.event.lines[2] == "    - 要点一"
     assert len(result.event.lines) == 4
 
 
@@ -144,8 +144,8 @@ def test_update_adds_and_removes_tags(week) -> None:
 
 def test_update_appends_a_note(week) -> None:
     result = update_event(week, "202610-05-11#10/06#1", note="补充说明\n第二行")
-    assert result.event.lines[1] == "      补充说明"
-    assert result.event.lines[2] == "      第二行"
+    assert result.event.lines[1] == "    补充说明"
+    assert result.event.lines[2] == "    第二行"
 
 
 def test_update_moves_the_event_and_fixes_the_weekday(week) -> None:
@@ -330,3 +330,83 @@ def test_move_event_to_another_week(schedule_root: Path, week) -> None:
     assert "winnie:uid=0f3c1e5a-6b2d-4c9e-8a71-2d4f6b8c0a11" in target_text
     assert moved.event is not None and moved.event.day == date(2026, 10, 13)
     assert removed.changed
+
+
+def test_add_writes_summary_and_detail_in_one_command(week, week_path: Path) -> None:
+    """The reason this option exists: a one-sentence line plus its evidence.
+
+    Before ``--note`` the only content channel was ``text``, so a completed
+    feature arrived as one paragraph on the checkbox line.
+    """
+    result = add_event(
+        week,
+        text="家用账簿支持特别预算",
+        day=date(2026, 10, 5),
+        done=True,
+        tags=("money",),
+        note="预算表单可按分类标记\n月尺可排除特别预算",
+    )
+    event = result.event
+    assert event is not None
+    assert event.text == "家用账簿支持特别预算"
+    assert event.tags == ("money",)
+    assert event.note == "预算表单可按分类标记\n月尺可排除特别预算"
+    # The block sits under the line, indented like the block above it (this
+    # fixture writes four spaces).
+    assert "    预算表单可按分类标记" in week_path.read_text(encoding="utf-8")
+
+
+SIX_SPACE_WEEK = """# 周安排 05 - 11
+
+## 工作事项
+
+-   [ ] 周级事项
+
+### 10/05 周一
+
+-   [ ] `10/05` 有明细的事项
+      -   六空格分点
+
+### 10/06 周二
+
+### 10/07 周三
+
+### 10/08 周四
+
+### 10/09 周五
+
+### 10/10 周六
+
+### 10/11 周日
+"""
+
+
+def test_add_note_follows_the_indent_the_file_already_uses(schedule_root: Path) -> None:
+    path = write_week(schedule_root, SIX_SPACE_WEEK, date(2026, 10, 5))
+    week = parse_file(path)
+    add_event(week, text="六空格文件", day=date(2026, 10, 6), note="明细")
+    assert "      明细" in path.read_text(encoding="utf-8")
+
+
+def test_add_note_falls_back_to_four_spaces(week, week_path: Path) -> None:
+    """A day with no continuation line still gets the corpus width."""
+    add_event(week, text="第一条明细", day=date(2026, 10, 7), note="明细")
+    assert "    明细" in week_path.read_text(encoding="utf-8")
+
+
+def test_replace_note_replaces_instead_of_appending(week) -> None:
+    """``--note`` appends, which cannot turn a paragraph into a list."""
+    event = next(item for item in week.all_events() if item.text.startswith("已完成事项"))
+    result = update_event(week, event.id, note_replace="- 第一点\n- 第二点")
+    assert result.event is not None
+    assert result.event.note == "- 第一点\n- 第二点"
+    assert result.after is not None
+    assert "子条目属于上一行" not in result.after
+
+
+def test_append_note_still_appends(week) -> None:
+    event = next(item for item in week.all_events() if item.text.startswith("已完成事项"))
+    result = update_event(week, event.id, note="追加一行")
+    assert result.event is not None
+    assert result.event.note.startswith("-   子条目属于上一行")
+    assert result.event.note.endswith("追加一行")

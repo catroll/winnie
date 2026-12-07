@@ -10,7 +10,7 @@ import pytest
 from winnie_schedule.model import DAY_SCOPE, WEEK_SCOPE
 from winnie_schedule.parser import ParseError, parse_file, parse_week
 
-from .conftest import WEEK_TEXT
+from .conftest import WEEK_TEXT, write_week
 
 
 def test_week_header_and_days(week) -> None:
@@ -214,3 +214,20 @@ def test_a_comment_that_is_not_at_the_end_is_not_a_uid(week_path: Path) -> None:
     event = parse_file(week_path).day(date(2026, 10, 6)).events[0]
     assert event.uid is None
     assert "winnie:uid" in event.text
+
+
+def test_a_line_as_long_as_a_paragraph_is_reported_once(schedule_root: Path) -> None:
+    long_text = "很长的正文" * 30
+    text = WEEK_TEXT.replace(
+        "-   [x] `10/05` 已完成事项 [记录](20261005-notes.md)",
+        f"-   [x] `10/05` {long_text}",
+    )
+    week = parse_file(write_week(schedule_root, text, date(2026, 10, 5)))
+    long_warnings = [warning for warning in week.warnings if "longer than" in warning]
+    assert len(long_warnings) == 1
+    assert "1 event(s)" in long_warnings[0]
+    assert str(len(long_text)) in long_warnings[0]
+
+
+def test_a_short_summary_raises_no_length_warning(week) -> None:
+    assert not [warning for warning in week.warnings if "longer than" in warning]

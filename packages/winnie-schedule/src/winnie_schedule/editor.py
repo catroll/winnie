@@ -33,7 +33,7 @@ from .parser import UID_RE, parse_file, parse_week
 
 TIME_RE = re.compile(r"^(?P<start>\d{1,2}):(?P<start_min>\d{2})(?:[~-](?P<end>\d{1,2}):(?P<end_min>\d{2}))?$")
 WEEK_ITEM_SECTION = "工作事项"
-CONTINUATION_INDENT = " " * 6
+DEFAULT_CONTINUATION_INDENT = " " * 4
 UNSET: object = object()
 
 
@@ -163,10 +163,32 @@ def format_event_line(
     return line
 
 
-def _split_text(text: str) -> list[str]:
+def _continuation_indent(week: Week) -> str:
+    """Return the indent this file already uses for continuation lines.
+
+    Four spaces is the corpus convention. A file that consistently indents its
+    blocks another way keeps that width, so a detail block written by this tool
+    does not stand out from the blocks a human wrote around it.
+    """
+    widths = [
+        len(line) - len(line.lstrip(" "))
+        for event in week.all_events()
+        for line in event.continuations
+        if line.strip()
+    ]
+    widths = [width for width in widths if width > 0]
+    if not widths:
+        return DEFAULT_CONTINUATION_INDENT
+    smallest = min(widths)
+    if not 2 <= smallest <= 8:
+        return DEFAULT_CONTINUATION_INDENT
+    return " " * smallest
+
+
+def _split_text(text: str, indent: str) -> list[str]:
     """Split user text into the event line and indented continuation lines."""
     lines = text.split("\n")
-    return [lines[0].strip()] + [f"{CONTINUATION_INDENT}{line.rstrip()}" if line.strip() else "" for line in lines[1:]]
+    return [lines[0].strip()] + [f"{indent}{line.rstrip()}" if line.strip() else "" for line in lines[1:]]
 
 
 def _weekday_of(day: date) -> str:
@@ -305,6 +327,7 @@ def add_event(
     tags: tuple[str, ...] = (),
     done: bool = False,
     uid: str | None = None,
+    note: str | None = None,
     after: str | None = None,
     at_top: bool = False,
     dry_run: bool = False,
@@ -315,10 +338,15 @@ def add_event(
     ``MM/DD`` tag; without it the event is week-scoped and goes into
     ``## 工作事项``. ``after`` is an event id in the same block; otherwise the
     event is appended to the block unless ``at_top`` is set.
+
+    ``note`` becomes the event's indented block, so a summary and its detail
+    can be written in one command instead of forcing the detail into the
+    summary line.
     """
     _require_editable(week)
     before = week.render()
     bullet, gap = _style(week)
+    indent = _continuation_indent(week)
 
     if day is None:
         section = _section(week, WEEK_ITEM_SECTION)
@@ -348,7 +376,9 @@ def add_event(
         text=text,
         uid=uid,
     )
-    new_lines = _split_text(rendered)
+    new_lines = _split_text(rendered, indent)
+    if note is not None and note.strip():
+        new_lines.extend(_note_lines(note, indent))
     if after is not None:
         anchor = week.event(after)
         if anchor is None:
@@ -443,10 +473,11 @@ def update_event(
     )
     block = list(event.lines)
     block[0] = rebuilt
+    indent = _continuation_indent(week)
     if note_replace is not None:
-        block = [rebuilt] + (_note_lines(note_replace) if note_replace.strip() else [])
+        block = [rebuilt] + (_note_lines(note_replace, indent) if note_replace.strip() else [])
     elif note:
-        block.extend(_note_lines(note))
+        block.extend(_note_lines(note, indent))
 
     if move_to is not None and event.day != move_to:
         del week.lines[event.line_start:event.line_end]
@@ -477,7 +508,7 @@ def set_event_note(week: Week, event_id: str, note: str, *, dry_run: bool = Fals
     event = select_event(week, event_id)
     block = [event.lines[0]]
     if note.strip():
-        block.extend(_note_lines(note))
+        block.extend(_note_lines(note, _continuation_indent(week)))
     week.lines[event.line_start : event.line_end] = block
     return _finish(week, before, dry_run=dry_run, line=event.line_start, message="updated note")
 
@@ -573,8 +604,8 @@ def move_event_to_week(
     )
 
 
-def _note_lines(note: str) -> list[str]:
-    return [f"{CONTINUATION_INDENT}{line.rstrip()}" if line.strip() else "" for line in note.split("\n")]
+def _note_lines(note: str, indent: str) -> list[str]:
+    return [f"{indent}{line.rstrip()}" if line.strip() else "" for line in note.split("\n")]
 
 
 def delete_event(week: Week, event_id: str, *, dry_run: bool = False) -> EditResult:

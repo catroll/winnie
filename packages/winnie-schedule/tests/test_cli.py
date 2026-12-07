@@ -199,3 +199,52 @@ def test_parse_puts_the_note_in_json(schedule_root: Path, capsys) -> None:
     assert code == 0
     event = json.loads(out)["days"][0]["events"][1]
     assert event["note"].startswith("-   子条目属于上一行")
+
+
+def test_add_note_writes_the_detail_block(schedule_root: Path, capsys) -> None:
+    code, _, _ = run(
+        capsys,
+        "--root",
+        str(schedule_root),
+        "add",
+        "2026-10-07",
+        "一句简述",
+        "--done",
+        "--note",
+        "- 第一点\n- 第二点",
+    )
+    assert code == 0
+    text = (schedule_root / "work/2026/Q4/10/202610-05-11.md").read_text(encoding="utf-8")
+    assert "-   [x] `10/07` 一句简述\n    - 第一点\n    - 第二点\n" in text
+
+
+def test_replace_note_turns_a_paragraph_into_a_list(schedule_root: Path, capsys) -> None:
+    code, _, _ = run(
+        capsys,
+        "--root",
+        str(schedule_root),
+        "update",
+        "202610-05-11#10/05#2",
+        "--replace-note",
+        "- 只剩这一条",
+    )
+    assert code == 0
+    text = (schedule_root / "work/2026/Q4/10/202610-05-11.md").read_text(encoding="utf-8")
+    assert "    - 只剩这一条" in text
+    assert "子条目属于上一行" not in text
+
+
+def test_note_and_replace_note_together_is_rejected(schedule_root: Path, capsys) -> None:
+    code, _, err = run(
+        capsys,
+        "--root",
+        str(schedule_root),
+        "update",
+        "202610-05-11#10/05#2",
+        "--note",
+        "追加",
+        "--replace-note",
+        "替换",
+    )
+    assert code == 1
+    assert "not both" in err

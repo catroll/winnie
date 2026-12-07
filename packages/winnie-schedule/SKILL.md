@@ -141,6 +141,18 @@ WLB/work/<YYYY>/Q<季度>/<MM>/<YYYYMM>-<DD>-<DD>.md
 写完之后回看：如果某一行正文超过一两句话、或者同一天同一个项目出现第二条 checkbox，
 就说明该合并或该把细节下沉到缩进列表。
 
+这条粒度可以用工具一次写出来，不必先加一行再补：
+
+```bash
+sc add 2026-12-07 "家用账簿支持特别预算" --tag money --done \
+    --note $'- `budgets.special`，`user_version` 5→6\n- `node --test` 31 passed'
+```
+
+- `--note` 写在事项下面，缩进**跟随该文件已有的续行宽度**（多数文件是 4 空格），没有续行时按 4 空格。
+- `--note` 是**追加**；要把一整块换掉（比如把长段落改成分点）用 `update --replace-note`。
+- `sc list` / `sc show` / `parse` 会对正文超过 120 字符的文件发一条汇总 warning，
+  提示该拆成「简述 + 分点」。它只是提示，不阻止保存。
+
 ### 3.2 同步到手机/Ubuntu 日历的事项
 
 只有带 `[日程]` 标签的日事项会进入日历；其他任务（包括 `[每天]`、`[周X]` 和 `## 工作事项`）
@@ -193,6 +205,7 @@ sc() { PYTHONPATH="$WS/src" python3 -m winnie_schedule --root ~/Projects/Mine/WL
 | 机器可读 | `sc parse 2026-10-05 --no-lines` |
 | 只看标题、不带正文 | `sc list today --no-note` |
 | 加普通事项 | `sc add 2026-10-07 "评审邮件模板" --time 14:00~15:00` |
+| 加事项 + 分点明细 | `sc add 2026-10-07 "一句简述" --done --note $'- 第一点\n- 第二点'` |
 | 加每周固定事项 | `sc add 2026-10-07 "周会" --time 11:00 --weekday` |
 | 加每天固定事项 | `sc add 2026-10-07 "值班巡检" --every` |
 | 加带标签的 | `sc add 2026-10-07 "补 IPv6 健康检查" --tag newapi --done` |
@@ -202,6 +215,7 @@ sc() { PYTHONPATH="$WS/src" python3 -m winnie_schedule --root ~/Projects/Mine/WL
 | 改时间 | `sc update 202610-05-11#10/05#1 --time 10:00~11:00` |
 | 改文字 | `sc update 202610-05-11#10/05#1 --text "新的描述"` |
 | 补一段说明 | `sc update 202610-05-11#10/06#1 --note $'第一行\n第二行'` |
+| 整块替换说明 | `sc update 202610-05-11#10/06#1 --replace-note $'- 只剩这一条'` |
 | 挪到别的天 | `sc update 202610-05-11#10/07#1 --move 10/09` |
 | 按文字改（唯一命中） | `sc update --week 2026-10-05 --match "ip2region" --done` |
 | 删事项 | `sc delete 202610-05-11#10/11#1` |
@@ -213,6 +227,7 @@ sc() { PYTHONPATH="$WS/src" python3 -m winnie_schedule --root ~/Projects/Mine/WL
 - **id 是位置编号**：`<周文件 stem>#<MM/DD>#<当天第几条>`，周级事项是 `#week#<第几条>`。
   增删之后同一天后面的编号会顺移，所以改完重新 `list` 取新 id，或者用 `--match`。
 - 多行内容用 bash 的 `$'...\n...'` 传真实换行（`"--note a\nb"` 传进去的是字面反斜杠）。
+- `add --note` 与 `update --note` 追加、`update --replace-note` 整块替换；两个一起传会被拒绝。
 - 拿不准就 `--dry-run`：只打印 unified diff，不落盘。
 - 退出码：`0` 成功，`1` 用法/解析错误，`2` 找不到事项或日期，`3` `--match` 命中多条，`4` 只读文件。
 - `--json` 用于脚本：`parse` 输出整个周的结构（含每条的 `links`，外链文件一目了然），

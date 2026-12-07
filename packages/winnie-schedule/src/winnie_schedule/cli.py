@@ -314,6 +314,7 @@ def cmd_add(args: argparse.Namespace) -> int:
         every=args.every,
         tags=tuple(args.tag),
         done=args.done,
+        note=args.note,
         after=args.after,
         at_top=args.top,
         dry_run=args.dry_run,
@@ -325,6 +326,8 @@ def cmd_add(args: argparse.Namespace) -> int:
 def cmd_update(args: argparse.Namespace) -> int:
     if args.done and args.undone:
         raise ScheduleError("pass --done or --undone, not both")
+    if args.note is not None and args.replace_note is not None:
+        raise ScheduleError("pass --note or --replace-note, not both")
     week, event_id = _target(args)
     assert event_id is not None
     start: object = editor.UNSET
@@ -354,6 +357,7 @@ def cmd_update(args: argparse.Namespace) -> int:
         tags_remove=tuple(args.untag),
         done=done,
         note=args.note,
+        note_replace=args.replace_note,
         move_to=resolve_day(week, args.move) if args.move else None,
         dry_run=args.dry_run,
     )
@@ -442,6 +446,10 @@ def build_parser() -> argparse.ArgumentParser:
     add.add_argument("--weekday", action="store_true", help="include the [周X] tag")
     add.add_argument("--every", action="store_true", help="include the [每天] tag")
     add.add_argument("--done", action="store_true", help="insert as already checked")
+    add.add_argument(
+        "--note",
+        help="indented detail block under the new event; pass real newlines with $'a\\nb'",
+    )
     add.add_argument("--after", help="insert after this event id")
     add.add_argument("--top", action="store_true", help="insert before the other events of the block")
     add.add_argument("--dry-run", action="store_true", help="print the diff, change nothing")
@@ -461,6 +469,10 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument("--tag", action="append", default=[], help="add a [tag]")
     update.add_argument("--untag", action="append", default=[], help="remove a [tag]")
     update.add_argument("--note", help="append indented lines to the event; pass real newlines with $'a\\nb'")
+    update.add_argument(
+        "--replace-note",
+        help="replace the whole indented block instead of appending; pass real newlines with $'a\\nb'",
+    )
     update.add_argument("--move", help="move the event to another day of the week")
     update.add_argument("--every", action="store_true", help="add the [每天] marker")
     update.add_argument("--no-every", action="store_true", help="remove the [每天] marker")
