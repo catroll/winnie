@@ -86,19 +86,19 @@ class RemuxTest(unittest.TestCase):
 
     def test_the_frame_time_is_burned_into_the_clip(self) -> None:
         # The base is a wall clock, not a relative offset: the clip's PTS starts
-        # at 0, so only the base makes the picture say what the file says.  It is
-        # `gmtime` on a locally-shifted timeline: `localtime` would print the
-        # time the clip was built on every frame instead of the frame's own time.
+        # at 0, so only the base makes the picture say what the file says.
+        # `pts:localtime` is the frame's own time; `localtime` and `gmtime` would
+        # both print the time the clip was built on every frame.
         start = dt.datetime(2026, 11, 7, 16, 25, 38).timestamp()
         command = clips.remux_command(Path("in.mkv"), Path("out.mp4"), start=start)
         chain = command[command.index("-vf") + 1]
         self.assertIn("drawtext", chain)
-        self.assertIn("gmtime", chain)
-        self.assertNotIn("localtime", chain)
-        shifted = start + clips.local_offset(start)
-        self.assertIn(f"setpts=PTS+{shifted:.6f}/TB", chain)
+        self.assertIn("pts\\:localtime", chain)
+        self.assertNotIn("gmtime", chain)
+        self.assertNotIn("%{localtime}", chain)
+        self.assertIn(f"setpts=PTS+{start:.6f}/TB", chain)
         # ...and back, so the MP4 does not report a duration of ~57 years.
-        self.assertIn(f"setpts=PTS-{shifted:.6f}/TB", chain)
+        self.assertIn(f"setpts=PTS-{start:.6f}/TB", chain)
         self.assertTrue(chain.startswith("fps=3"))
 
     def test_without_a_base_the_clip_is_only_retimed(self) -> None:

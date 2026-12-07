@@ -42,10 +42,10 @@ from .audio import AudioSlice, slice_for
 
 CACHE_DIR = "clips"
 CACHE_DAYS = 7
-# v1 had no burned clock; v2 adds the recorded audio track.  The tag is in the
-# file name, so an MP4 produced by an older daemon is never served for a newer
-# format.
-CACHE_TAG = "t2"
+# v1 had no burned clock; v2 adds the recorded audio track; v3 renders the
+# frame's own time instead of the build time.  The tag is in the file name, so
+# an MP4 produced by an older daemon is never served for a newer format.
+CACHE_TAG = "t3"
 # A fixed font path rather than a fontconfig name: the daemon has no session and
 # a name would resolve differently under the systemd user unit.
 CLOCK_FONT = "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"
@@ -57,36 +57,31 @@ def cache_path(root: Path, source: Path) -> Path:
     return root / CACHE_DIR / day / f"{source.stem}.{CACHE_TAG}.mp4"
 
 
-def local_offset(start: float) -> float:
-    """The host's UTC offset at `start`, in seconds (handles a DST change)."""
-    moment = datetime.fromtimestamp(start).astimezone()
-    offset = moment.utcoffset()
-    return offset.total_seconds() if offset is not None else 0.0
-
-
 def clock_filter(start: float | None) -> str:
     """The filter chain: a constant 3 fps and, when possible, the wall clock.
 
     `fps` runs first, so every output frame has a presentation time on a clean
-    0-based timeline; `setpts` then shifts that timeline onto the local wall
-    clock the frame was captured at, and `drawtext`'s `gmtime` renders it.
+    0-based timeline; `setpts` shifts it to the frame's Unix time; `drawtext`
+    renders that timestamp in local time with `pts:localtime`.
 
-    `gmtime`, not `localtime`: `localtime` is the time at which the *filter*
-    runs, so every frame of a clip built at 03:00 says 03:00.  `gmtime` renders
-    the frame's own timestamp, and the shift makes that timestamp local time
-    instead of UTC.  The second `setpts` puts the timestamps back, because a
-    clip whose presentation times start at the epoch reports a duration of
-    ~57 years and players seek to nowhere.
+    Not `localtime` or `gmtime`: both are the time at which the *filter* runs,
+    so every frame of a clip built at 03:00 would say 03:00.  Only `pts` reads
+    the frame, and `pts:localtime` is what turns the Unix timestamp back into
+    the wall clock this host writes its timestamps with.  The second `setpts`
+    restores the 0-based timeline, because a clip whose presentation times start
+    at the epoch reports a duration of ~57 years and players seek to nowhere.
 
     Without a usable font the clip is still written, just without the clock: a
     missing font must not make the recordings unplayable.
     """
     if start is None or not Path(CLOCK_FONT).is_file():
         return "fps=3"
-    shifted = start + local_offset(start)
+    shifted = start
+    # `\:` is ffmpeg's escape for the colon inside the expansion function, and
+    # it must survive into the argument list as a literal backslash.
     return (
         f"fps=3,setpts=PTS+{shifted:.6f}/TB,"
-        f"drawtext=fontfile={CLOCK_FONT}:text=%{{gmtime}}:"
+        f"drawtext=fontfile={CLOCK_FONT}:text='%{{pts\\:localtime}}':"
         "x=w-tw-16:y=12:fontsize=24:fontcolor=white:box=1:boxcolor=black@0.55,"
         f"setpts=PTS-{shifted:.6f}/TB"
     )
