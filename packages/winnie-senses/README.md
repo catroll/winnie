@@ -202,14 +202,41 @@ host:
 
 | Client | Shows |
 |---|---|
-| Console, **Camera** page | live frame (a polled JPEG at 2 fps), a day picker and the minutes of that day; a click plays the MP4 in the page |
-| Android, **Camera** tab | the same live frame, the days of the last 30 days, and a minute played from a cached MP4 in a dialog |
+| Console, **Camera** page | live frame (a polled JPEG at 2 fps) with the frame's clock, a day picker and the minutes of that day; a click plays the MP4 in the page |
+| Android, **Camera** tab | the same live frame with its clock, the days of the last 30 days, and a minute played from a cached MP4 in a dialog |
 
 "Live" is a polled JPEG rather than MJPEG or HLS on purpose: the source is 3 fps,
 so a frame every 400–500 ms carries the same information, and there is no stream
 to leak when a tab closes or a phone sleeps. Clips are fetched as bytes because
 `<img>`/`<video>` cannot send a bearer header; the console turns them into an
 object URL and the phone writes one to its cache directory.
+
+### The clock in the picture
+
+Every playable minute carries a burned-in `YYYY-MM-DD HH:MM:SS` (top right):
+a label beside the player does not travel with a downloaded or screenshotted
+clip, and an outage that freezes a frame is easier to trust when the clock in
+the image stops with it. The live view gets the same time **overlaid by the
+client**, never burned server-side, because the snapshot is polled and stamping
+it would cost a re-encode per request.
+
+The time is the frame's own wall clock, not the file name: `clips.remux` takes
+the base from the index entry's `first_frame`, so a minute the daemon joined
+late is labelled when its first frame really arrived rather than at `HHMM:00`.
+The burn happens in the existing 3 fps rewrite (`fps=3,setpts=...,drawtext`), so
+it costs ~0.02 s per rebuilt clip and ~0.1 % of its size.
+
+Two consequences worth knowing:
+
+- A quiet minute is one frame held for 60 s, so its clock stands still for that
+  minute. That is the truth: no frames were captured in between.
+- The clock comes from the process timezone (`/etc/localtime` under systemd),
+  the same source as the segment's `first_frame`. If the host clock jumps, the
+  burned time jumps with it while the file order stays correct — check the host
+  clock, not the recording, when the two disagree.
+
+Cached MP4s are format-tagged (`<HHMM>.t1.mp4`); a pre-clock file is never
+served and is reclaimed on the first open or by the hourly pruner.
 
 Remote access is the same problem as the rest of the API, and a camera raises
 the stakes: the bearer token is the only gate, and over plain HTTP it protects

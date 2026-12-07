@@ -83,21 +83,72 @@ class RemuxTest(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             clips.remux(self.root / "segments" / "2026-11-07" / "0000.mkv", self.root)
 
+    def test_the_frame_time_is_burned_into_the_clip(self) -> None:
+        # The base is a wall clock, not a relative offset: the clip's PTS starts
+        # at 0, so only the base makes the picture say what the file says.
+        start = dt.datetime(2026, 11, 7, 16, 25, 38).timestamp()
+        command = clips.remux_command(Path("in.mkv"), Path("out.mp4"), start=start)
+        chain = command[command.index("-vf") + 1]
+        self.assertIn("drawtext", chain)
+        self.assertIn("localtime", chain)
+        self.assertIn(f"setpts=PTS+{start:.6f}/TB", chain)
+        self.assertTrue(chain.startswith("fps=3"))
+
+    def test_without_a_base_the_clip_is_only_retimed(self) -> None:
+        # A file the index cannot place still plays; guessing a clock would be
+        # worse than no clock.
+        command = clips.remux_command(Path("in.mkv"), Path("out.mp4"), start=None)
+        self.assertEqual(command[command.index("-vf") + 1], "fps=3")
+
+    def test_the_cache_name_carries_the_format_tag(self) -> None:
+        source = self.root / "segments" / "2026-11-07" / "1625.mkv"
+        self.assertIn(clips.CACHE_TAG, clips.cache_path(self.root, source).name)
+
+    @unittest.skipUnless(HAS_FFMPEG, "ffmpeg is required to remux a clip")
+    def test_a_pre_clock_cache_file_is_dropped(self) -> None:
+        source = self._segment()
+        legacy = self.root / "clips" / "2026-11-07" / "1625.mp4"
+        legacy.parent.mkdir(parents=True, exist_ok=True)
+        legacy.write_bytes(b"old format")
+        clips.remux(source, self.root, start=source.stat().st_mtime)
+        self.assertFalse(legacy.exists())
+
 
 class CachePruneTest(unittest.TestCase):
     def test_days_older_than_the_window_are_removed(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
-            for day in ("2026-10-31", "2026-11-05", "2026-11-07"):
+            old = root / "clips" / "2026-10-31"
+            old.mkdir(parents=True)
+            (old / "1200.mp4").write_bytes(b"x" * 10)
+            for day in ("2026-11-05", "2026-11-07"):
                 folder = root / "clips" / day
                 folder.mkdir(parents=True)
-                (folder / "1200.mp4").write_bytes(b"x" * 10)
+                (folder / f"1200.{clips.CACHE_TAG}.mp4").write_bytes(b"x" * 10)
 
             removed = clips.prune(root, days=7, now=dt.datetime(2026, 11, 7, 12, 0))
             self.assertEqual(removed, 1)
             self.assertFalse((root / "clips" / "2026-10-31").exists())
             self.assertTrue((root / "clips" / "2026-11-05").exists())
             self.assertTrue((root / "clips" / "2026-11-07").exists())
+
+    def test_a_pre_clock_cache_file_is_reclaimed_without_dropping_the_day(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            folder = root / "clips" / "2026-11-07"
+            folder.mkdir(parents=True)
+            legacy = folder / "1200.mp4"
+            current = folder / f"1200.{clips.CACHE_TAG}.mp4"
+            in_flight = folder / ".1200-ab12cd.tmp.mp4"
+            legacy.write_bytes(b"old")
+            current.write_bytes(b"new")
+            in_flight.write_bytes(b"partial")
+
+            removed = clips.prune(root, days=7, now=dt.datetime(2026, 11, 7, 12, 0))
+            self.assertEqual(removed, 1)
+            self.assertFalse(legacy.exists())
+            self.assertTrue(current.exists())
+            self.assertTrue(in_flight.exists(), "an in-flight rewrite must survive")
 
     def test_zero_days_keeps_the_cache(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

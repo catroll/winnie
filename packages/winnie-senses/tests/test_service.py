@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import json
 import threading
 import tempfile
 import unittest
@@ -218,6 +219,30 @@ class MinutePolicyTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 self.service._capture_once()
             self.assertIsNone(self.service._capture)
+
+    def test_segment_start_prefers_the_first_frame_over_the_file_name(self) -> None:
+        # A daemon that started mid-minute wrote 1625.mkv whose first frame is
+        # at 16:25:38; labelling the clip 16:25:00 would be a 38 s lie.
+        entry = {
+            "file": "segments/2026-11-07/1625.mkv",
+            "start": "2026-11-07T16:25:00",
+            "first_frame": "2026-11-07T16:25:38",
+            "last_frame": "2026-11-07T16:25:52",
+        }
+        (self.root / "index.jsonl").write_text(
+            dt.datetime(2026, 11, 7, 12, 0).isoformat() + "\n"
+            + json.dumps(entry) + "\n",
+            encoding="utf-8",
+        )
+        start = self.service.segment_start("2026-11-07", "1625.mkv")
+        expected = dt.datetime.fromisoformat(entry["first_frame"]).timestamp()
+        self.assertAlmostEqual(start, expected, delta=0.001)
+
+    def test_segment_start_falls_back_to_the_minute_in_the_name(self) -> None:
+        # A hand-copied file has no index entry; minute accuracy is still better
+        # than no clock, and the clip says so by starting at :00.
+        start = self.service.segment_start("2026-11-07", "1625.mkv")
+        self.assertAlmostEqual(start, dt.datetime(2026, 11, 7, 16, 25).timestamp(), delta=0.001)
 
 
 if __name__ == "__main__":

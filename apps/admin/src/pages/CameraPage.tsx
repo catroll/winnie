@@ -333,6 +333,15 @@ export function CameraPage() {
                         {status?.people ?? 0} · {tr(status?.activity ?? 'away')}
                       </span>
                     ) : null}
+                    {cameraState === 'running' && frame && status?.last_frame_at ? (
+                      // The frame's own capture time, not `new Date()`: a clock
+                      // that keeps ticking over a frozen image is the bug this
+                      // label exists to make impossible.
+                      <span className="badge text-bg-dark position-absolute top-0 end-0 m-2 font-monospace">
+                        <i className="bi bi-clock" aria-hidden="true" />{' '}
+                        {status.last_frame_at.slice(11, 19)}
+                      </span>
+                    ) : null}
                   </div>
                   {liveError ? (
                     <p className="text-danger small mt-2 mb-0">{liveError}</p>

@@ -68,7 +68,7 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"error": "no such clip", "date": day, "name": name}, status=404)
             return
         try:
-            mp4 = clips.remux(source, root)
+            mp4 = clips.remux(source, root, start=self.service.segment_start(day, name))
         except Exception as exc:  # a broken minute must not take the daemon down
             self._json({"error": f"cannot remux clip: {exc}"}, status=500)
             return

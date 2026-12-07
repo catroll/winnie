@@ -22,6 +22,8 @@ data class CameraStatus(
     @SerialName("detect_error") val detectError: String? = null,
     @SerialName("disk_free_bytes") val diskFreeBytes: Long? = null,
     @SerialName("minutes_saved") val minutesSaved: Int? = null,
+    /** Wall clock of the newest delivered frame, local time without an offset. */
+    @SerialName("last_frame_at") val lastFrameAt: String? = null,
 )
 
 @Serializable

@@ -184,6 +184,7 @@ fun CameraScreen(
                     LiveFrame(
                         frame = state.frame,
                         people = state.status?.people ?: 0,
+                        frameTime = state.status?.lastFrameAt?.let(::clockOf),
                         paused = state.status?.camera == "paused",
                         unavailable = state.status?.camera == "error",
                     )
@@ -288,6 +289,7 @@ private fun StatusCard(
 private fun LiveFrame(
     frame: ImageBitmap?,
     people: Int,
+    frameTime: String?,
     paused: Boolean,
     unavailable: Boolean,
 ) {
@@ -327,6 +329,22 @@ private fun LiveFrame(
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
                     )
                 }
+                if (frameTime != null) {
+                    Surface(
+                        color = Color.Black.copy(alpha = 0.55f),
+                        contentColor = Color.White,
+                        shape = RoundedCornerShape(50),
+                        modifier = Modifier
+                            .align(Alignment.TopEnd)
+                            .padding(8.dp),
+                    ) {
+                        Text(
+                            text = frameTime,
+                            style = MaterialTheme.typography.labelSmall,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp),
+                        )
+                    }
+                }
             }
             else -> Text(
                 text = stringResource(
@@ -341,3 +359,13 @@ private fun LiveFrame(
 
 private fun formatGigabytes(bytes: Long): String =
     String.format(Locale.getDefault(), "%.1f GB", bytes / (1024.0 * 1024 * 1024))
+
+/**
+ * HH:mm:ss from the daemon's local-time ISO string (`2026-12-07T20:41:54`).
+ *
+ * The live view shows the *frame's* time, not the phone's clock: the two drift
+ * apart the moment the camera stops, and a ticking clock over a frozen picture
+ * would claim the room is still being watched.
+ */
+private fun clockOf(timestamp: String): String? =
+    if (timestamp.length >= 19) timestamp.substring(11, 19) else null

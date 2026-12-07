@@ -33,6 +33,9 @@ class _Stub:
     def snapshot(self, max_age: float | None = None) -> bytes:
         return jpeg_bytes()
 
+    def segment_start(self, day: str, name: str) -> float | None:
+        return None
+
     def days(self) -> list[dict]:
         return [{"date": "2026-11-07", "segments": 1, "bytes": 10, "static": 0}]
 

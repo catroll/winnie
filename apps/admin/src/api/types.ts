@@ -1455,6 +1455,8 @@ export interface CameraStatus {
   minutes_static?: number;
   last_prune?: Record<string, unknown> | null;
   last_error?: string | null;
+  /** Wall clock of the newest delivered frame; the live view labels the image. */
+  last_frame_at?: string | null;
 }
 
 /** One recorded day: what the date picker shows without listing every file. */

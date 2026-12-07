@@ -8,6 +8,7 @@ capture, and a failed encode parks its frames instead of losing them.
 from __future__ import annotations
 
 import io
+import json
 import logging
 import os
 import queue
@@ -15,6 +16,7 @@ import shutil
 import threading
 import time
 from datetime import datetime
+from pathlib import Path
 
 from . import change
 from .config import Config
@@ -287,6 +289,42 @@ class RoomService:
         if day:
             return entries_for_day(self.cfg.out_dir, day, limit)
         return read_index(self.cfg.out_dir, limit)
+
+    def segment_start(self, day: str, name: str) -> float | None:
+        """Wall clock of a segment's first frame, for the burned clip clock.
+
+        The index is the only place that says *when* the first frame happened:
+        a daemon that started mid-minute writes `HHMM.mkv` whose first frame can
+        be up to 59 s later than the name says.  The scan runs backwards because
+        the index is append-only, so today's clips are found in a few lines.
+        A file the index does not know still gets a minute-accurate clock from
+        its name rather than none.
+        """
+        index = self.cfg.out_dir / "index.jsonl"
+        if index.exists():
+            for line in reversed(index.read_text(encoding="utf-8").splitlines()):
+                if not line.strip():
+                    continue
+                try:
+                    entry = json.loads(line)
+                except json.JSONDecodeError:
+                    continue
+                if Path(str(entry.get("file", ""))).name != name:
+                    continue
+                for key in ("first_frame", "start"):
+                    value = entry.get(key)
+                    if not value:
+                        continue
+                    try:
+                        return datetime.fromisoformat(str(value)).timestamp()
+                    except ValueError:
+                        continue
+                break
+        try:
+            moment = datetime.strptime(f"{day} {Path(name).stem[:4]}", "%Y-%m-%d %H%M")
+        except ValueError:
+            return None
+        return moment.timestamp()
 
     def days(self) -> list[dict]:
         return day_summaries(self.cfg.out_dir)
