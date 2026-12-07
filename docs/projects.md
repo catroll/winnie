@@ -138,11 +138,22 @@ board, so the console can replace its copy without a second read. Dates are
 
 ## 4. Console
 
-Workspace → Projects. The list hides archived projects until "Show archived".
-A project page edits the name, summary, kind and status, then shows the backlog
-and each group. Tasks move between groups with the "Move to" control. Up and
-down reorder within the current bucket. The page is for the signed-in account,
-not only administrators.
+Workspace → Projects. The list hides archived projects until "Show archived",
+and each card shows the key prefix. A project page edits the name, summary, key
+prefix, kind and status, then shows the backlog and each group.
+
+A task row shows its key, and lets the owner change status, priority, due date
+and group, attach labels (comma separated, created on first use) and open the
+comment trail. Notes are edited in a textarea and rendered as markdown when the
+editor is closed — through `Markdown.tsx`, which never inserts HTML, so a
+`<script>` in an imported description is displayed as text rather than run.
+
+The List/Board toggle switches between the grouped layout and three columns by
+status. Both render the same tasks from the same response, so the count above
+the toggle matches either view. The trash card appears only when a project has
+deleted tasks and offers a restore.
+
+The page is for the signed-in account, not only administrators.
 
 ## 5. Out of scope
 

@@ -1494,7 +1494,9 @@ export type ProjectKind = 'general' | 'software';
 export type ProjectStatus = 'active' | 'paused' | 'done' | 'archived';
 export type ProjectGroupStatus = 'open' | 'shipped' | 'dropped';
 export type ProjectTaskStatus = 'todo' | 'doing' | 'done' | 'dropped';
-export type ProjectTaskPriority = 'low' | 'normal' | 'high';
+// P0 is the most urgent. "none" is a task nobody ranked, which is not the
+// same as the least urgent one, so it is its own value rather than a default.
+export type ProjectTaskPriority = 'P0' | 'P1' | 'P2' | 'P3' | 'none';
 
 export interface Project {
   id: string;
@@ -1502,6 +1504,8 @@ export interface Project {
   summary: string;
   kind: ProjectKind;
   status: ProjectStatus;
+  /** Short key prefix (H, WN). Empty when the project does not use keys. */
+  identifier: string;
   created_at: string;
   updated_at: string;
 }
@@ -1517,19 +1521,42 @@ export interface ProjectList {
   projects: ProjectListItem[];
 }
 
+export interface ProjectLabel {
+  id: string;
+  name: string;
+  color: string;
+}
+
 export interface ProjectTask {
   id: string;
   project_id: string;
   group_id: string | null;
+  /** Per-project counter, never reused. Forms the key. */
+  number: number;
+  /** The human handle, e.g. H-27. */
+  key: string;
   title: string;
   notes: string;
   status: ProjectTaskStatus;
   priority: ProjectTaskPriority;
   due_on: string;
   position: number;
+  labels: ProjectLabel[];
+  comment_count: number;
   created_at: string;
   updated_at: string;
   completed_at: string;
+}
+
+export interface ProjectComment {
+  id: string;
+  task_id: string;
+  body: string;
+  created_at: string;
+}
+
+export interface ProjectTaskDetail extends ProjectTask {
+  comments: ProjectComment[];
 }
 
 export interface ProjectGroup {
@@ -1550,12 +1577,19 @@ export interface ProjectBoard {
   project: Project;
   groups: ProjectGroup[];
   backlog: ProjectTask[];
+  trash_count: number;
+}
+
+export interface ProjectTrash {
+  tasks: ProjectTask[];
+  retention_days: number;
 }
 
 export interface ProjectInput {
   name: string;
   summary?: string;
   kind?: ProjectKind;
+  identifier?: string | null;
 }
 
 export interface ProjectGroupInput {
@@ -1570,4 +1604,5 @@ export interface ProjectTaskInput {
   group_id?: string | null;
   priority?: ProjectTaskPriority;
   due_on?: string | null;
+  labels?: string[];
 }

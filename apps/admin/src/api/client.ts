@@ -79,7 +79,11 @@ import type {
   ProjectBoard,
   ProjectGroupInput,
   ProjectInput,
+  ProjectComment,
+  ProjectLabel,
   ProjectList,
+  ProjectTaskDetail,
+  ProjectTrash,
   ProjectTaskInput,
   Readiness,
   RouteList,
@@ -1498,6 +1502,43 @@ export const api = {
       method: 'POST',
       body: { group_id: groupId, ids },
     });
+  },
+
+  projectTask(projectId: string, taskId: string): Promise<ProjectTaskDetail> {
+    return request<ProjectTaskDetail>(`/api/v1/projects/${projectId}/tasks/${taskId}`);
+  },
+
+  projectTrash(projectId: string): Promise<ProjectTrash> {
+    return request<ProjectTrash>(`/api/v1/projects/${projectId}/trash`);
+  },
+
+  restoreProjectTask(projectId: string, taskId: string): Promise<ProjectBoard> {
+    return request<ProjectBoard>(
+      `/api/v1/projects/${projectId}/tasks/${taskId}/restore`,
+      { method: 'POST' },
+    );
+  },
+
+  purgeProjectTrash(projectId: string): Promise<{ purged: number; retention_days: number }> {
+    return request<{ purged: number; retention_days: number }>(
+      `/api/v1/projects/${projectId}/trash/purge`,
+      { method: 'POST' },
+    );
+  },
+
+  addProjectTaskComment(
+    projectId: string,
+    taskId: string,
+    body: string,
+  ): Promise<ProjectComment> {
+    return request<ProjectComment>(
+      `/api/v1/projects/${projectId}/tasks/${taskId}/comments`,
+      { method: 'POST', body: { body } },
+    );
+  },
+
+  projectLabels(): Promise<{ labels: ProjectLabel[] }> {
+    return request<{ labels: ProjectLabel[] }>('/api/v1/labels');
   },
 
   // -- error collection -------------------------------------------------

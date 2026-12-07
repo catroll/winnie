@@ -5,6 +5,7 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api/client';
 import type {
   ProjectBoard,
+  ProjectComment,
   ProjectGroup,
   ProjectGroupStatus,
   ProjectKind,
@@ -12,8 +13,10 @@ import type {
   ProjectTask,
   ProjectTaskPriority,
   ProjectTaskStatus,
+  ProjectTrash,
 } from '../api/types';
 import { ErrorBlock, LoadingBlock } from '../components/AsyncContent';
+import { Markdown } from '../components/Markdown';
 import { PageHeader } from '../components/PageHeader';
 import { tr } from '../i18n';
 
@@ -31,11 +34,17 @@ const TASK_STATUS: Record<ProjectTaskStatus, string> = {
   dropped: 'Dropped',
 };
 
+// P0 is the most urgent. "None" is a task nobody ranked, not the least
+// urgent one, so it is listed last and labelled rather than shown as blank.
 const PRIORITY: Record<ProjectTaskPriority, string> = {
-  low: 'Low',
-  normal: 'Normal',
-  high: 'High',
+  P0: 'P0',
+  P1: 'P1',
+  P2: 'P2',
+  P3: 'P3',
+  none: 'None',
 };
+
+const PRIORITY_KEYS = Object.keys(PRIORITY) as ProjectTaskPriority[];
 
 function messageOf(error: unknown): string {
   if (error instanceof ApiError) return error.detail;
@@ -61,6 +70,7 @@ export function ProjectPage() {
   const [loading, setLoading] = useState(true);
   const [actionError, setActionError] = useState('');
   const [busy, setBusy] = useState(false);
+  const [view, setView] = useState<'list' | 'board'>('list');
 
   useEffect(() => {
     let alive = true;
@@ -97,7 +107,13 @@ export function ProjectPage() {
     }
   }
 
-  async function saveProject(patch: { name?: string; summary?: string; kind?: ProjectKind; status?: ProjectStatus }) {
+  async function saveProject(patch: {
+    name?: string;
+    summary?: string;
+    kind?: ProjectKind;
+    status?: ProjectStatus;
+    identifier?: string | null;
+  }) {
     if (!board) return;
     setBusy(true);
     setActionError('');
@@ -155,6 +171,10 @@ export function ProjectPage() {
 
   const project = board.project;
   const software = project.kind === 'software';
+  const allTasks = [
+    ...board.groups.flatMap((group) => group.tasks),
+    ...board.backlog,
+  ];
 
   return (
     <>
@@ -177,24 +197,62 @@ export function ProjectPage() {
             onDelete={() => void removeProject()}
           />
 
-          <TaskBucket
-            title={tr('Backlog')}
-            hint={tr('Tasks not placed in a group yet.')}
-            tasks={board.backlog}
-            groups={board.groups}
-            groupId={null}
-            busy={busy}
-            onRun={run}
-            projectId={projectId}
-          />
+          <div className="d-flex flex-wrap gap-2 align-items-center mb-3">
+            <div className="btn-group" role="group" aria-label={tr('View')}>
+              <button
+                type="button"
+                className={`btn btn-sm ${view === 'list' ? 'btn-primary' : 'btn-outline-secondary'}`}
+                aria-pressed={view === 'list'}
+                onClick={() => setView('list')}
+              >
+                {tr('List')}
+              </button>
+              <button
+                type="button"
+                className={`btn btn-sm ${view === 'board' ? 'btn-primary' : 'btn-outline-secondary'}`}
+                aria-pressed={view === 'board'}
+                onClick={() => setView('board')}
+              >
+                {tr('Board')}
+              </button>
+            </div>
+            <span className="small text-secondary">
+              {tr('{{count}} tasks', { count: allTasks.length })}
+            </span>
+          </div>
 
-          <GroupSection
-            software={software}
-            board={board}
-            busy={busy}
-            projectId={projectId}
-            onRun={run}
-          />
+          {view === 'board' ? (
+            <StatusBoard
+              tasks={allTasks}
+              groups={board.groups}
+              busy={busy}
+              projectId={projectId}
+              onRun={run}
+            />
+          ) : (
+            <>
+              <TaskBucket
+                title={tr('Backlog')}
+                hint={tr('Tasks not placed in a group yet.')}
+                tasks={board.backlog}
+                groups={board.groups}
+                groupId={null}
+                busy={busy}
+                onRun={run}
+                projectId={projectId}
+              />
+
+              <GroupSection
+                software={software}
+                board={board}
+                busy={busy}
+                projectId={projectId}
+                onRun={run}
+              />
+            </>
+          )}
+
+          <TrashSection projectId={projectId} count={board.trash_count} onRun={run} />
         </div>
       </div>
     </>
@@ -214,17 +272,20 @@ function ProjectHeader({
     summary?: string;
     kind?: ProjectKind;
     status?: ProjectStatus;
+    identifier?: string | null;
   }) => void;
   onDelete: () => void;
 }) {
   const project = board.project;
   const [name, setName] = useState(project.name);
   const [summary, setSummary] = useState(project.summary);
+  const [identifier, setIdentifier] = useState(project.identifier);
 
   useEffect(() => {
     setName(project.name);
     setSummary(project.summary);
-  }, [project.name, project.summary]);
+    setIdentifier(project.identifier);
+  }, [project.name, project.summary, project.identifier]);
 
   return (
     <div className="card mb-3">
@@ -242,7 +303,20 @@ function ProjectHeader({
               maxLength={120}
             />
           </div>
-          <div className="col-6 col-lg-3">
+          <div className="col-6 col-lg-2">
+            <label className="form-label" htmlFor="project-edit-identifier">
+              {tr('Key prefix')}
+            </label>
+            <input
+              id="project-edit-identifier"
+              className="form-control text-uppercase"
+              value={identifier}
+              placeholder="H"
+              maxLength={8}
+              onChange={(event) => setIdentifier(event.target.value.toUpperCase())}
+            />
+          </div>
+          <div className="col-6 col-lg-2">
             <label className="form-label" htmlFor="project-edit-kind">
               {tr('Kind')}
             </label>
@@ -257,7 +331,7 @@ function ProjectHeader({
               <option value="software">{tr('Software')}</option>
             </select>
           </div>
-          <div className="col-6 col-lg-4">
+          <div className="col-6 col-lg-3">
             <label className="form-label" htmlFor="project-edit-status">
               {tr('Status')}
             </label>
@@ -294,7 +368,13 @@ function ProjectHeader({
             type="button"
             className="btn btn-primary"
             disabled={busy || !name.trim()}
-            onClick={() => onSave({ name: name.trim(), summary: summary.trim() })}
+            onClick={() =>
+              onSave({
+                name: name.trim(),
+                summary: summary.trim(),
+                identifier: identifier.trim() || null,
+              })
+            }
           >
             {tr('Save')}
           </button>
@@ -628,11 +708,23 @@ function TaskRow({
   onMove: (delta: number) => void;
 }) {
   const [notes, setNotes] = useState(task.notes);
-  const [open, setOpen] = useState(Boolean(task.notes));
+  const [open, setOpen] = useState(false);
+  const [labels, setLabels] = useState(task.labels.map((label) => label.name).join(', '));
+  const [editingLabels, setEditingLabels] = useState(false);
+  const [commentsOpen, setCommentsOpen] = useState(false);
 
   useEffect(() => {
     setNotes(task.notes);
   }, [task.notes]);
+
+  useEffect(() => {
+    setLabels(task.labels.map((label) => label.name).join(', '));
+  }, [task.labels]);
+
+  const labelNames = labels
+    .split(',')
+    .map((name) => name.trim())
+    .filter(Boolean);
 
   return (
     <li className="border rounded p-2 mb-2">
@@ -656,6 +748,9 @@ function TaskRow({
           >
             <i className="bi bi-arrow-down" aria-hidden="true" />
           </button>
+        </div>
+        <div className="col-auto">
+          <code className="small text-secondary">{task.key}</code>
         </div>
         <div className="col-6 col-lg-2">
           <select
@@ -705,7 +800,7 @@ function TaskRow({
               )
             }
           >
-            {(Object.keys(PRIORITY) as ProjectTaskPriority[]).map((priority) => (
+            {PRIORITY_KEYS.map((priority) => (
               <option key={priority} value={priority}>
                 {tr(PRIORITY[priority])}
               </option>
@@ -754,16 +849,33 @@ function TaskRow({
           <button
             type="button"
             className="btn btn-sm btn-outline-secondary"
+            aria-expanded={editingLabels}
+            onClick={() => setEditingLabels((value) => !value)}
+          >
+            {tr('Labels')}
+          </button>
+          <button
+            type="button"
+            className="btn btn-sm btn-outline-secondary ms-1"
+            aria-expanded={open}
             onClick={() => setOpen((value) => !value)}
           >
             {tr('Notes')}
           </button>
           <button
             type="button"
+            className="btn btn-sm btn-outline-secondary ms-1"
+            aria-expanded={commentsOpen}
+            onClick={() => setCommentsOpen((value) => !value)}
+          >
+            {tr('Comments')} ({task.comment_count})
+          </button>
+          <button
+            type="button"
             className="btn btn-sm btn-outline-danger ms-1"
             disabled={busy}
             onClick={() => {
-              if (!window.confirm(tr('Delete this task?'))) return;
+              if (!window.confirm(tr('Move this task to the trash? It can be restored for 30 days.'))) return;
               void onRun(() => api.deleteProjectTask(projectId, task.id));
             }}
           >
@@ -771,23 +883,302 @@ function TaskRow({
           </button>
         </div>
       </div>
+
+      {task.labels.length ? (
+        <div className="mt-2 d-flex flex-wrap gap-1">
+          {task.labels.map((label) => (
+            <span key={label.id} className="badge text-bg-secondary">
+              {label.name}
+            </span>
+          ))}
+        </div>
+      ) : null}
+
+      {editingLabels ? (
+        <div className="mt-2 d-flex gap-2">
+          <label className="visually-hidden" htmlFor={`task-labels-${task.id}`}>
+            {tr('Labels')}
+          </label>
+          <input
+            id={`task-labels-${task.id}`}
+            className="form-control form-control-sm"
+            value={labels}
+            placeholder={tr('Comma separated')}
+            maxLength={400}
+            onChange={(event) => setLabels(event.target.value)}
+            onBlur={() => {
+              const current = task.labels.map((label) => label.name);
+              const same =
+                current.length === labelNames.length &&
+                current.every((name, index) => name === labelNames[index]);
+              if (!same) {
+                void onRun(() =>
+                  api.updateProjectTask(projectId, task.id, { labels: labelNames }),
+                );
+              }
+            }}
+          />
+        </div>
+      ) : null}
+
       {open ? (
         <textarea
           className="form-control form-control-sm mt-2"
-          rows={3}
+          rows={4}
           aria-label={tr('Notes')}
           value={notes}
           maxLength={8000}
           onChange={(event) => setNotes(event.target.value)}
           onBlur={() => {
             if (notes.trim() !== task.notes) {
-              void onRun(() =>
-                api.updateProjectTask(projectId, task.id, { notes: notes.trim() }),
-              );
+              void onRun(() => api.updateProjectTask(projectId, task.id, { notes: notes.trim() }));
             }
           }}
         />
+      ) : task.notes ? (
+        // Rendered through the shared Markdown component, which never inserts
+        // HTML: an injected script shows up as text, not as a script.
+        <div className="small mt-2 border-start ps-2">
+          <Markdown source={task.notes} />
+        </div>
+      ) : null}
+
+      {commentsOpen ? (
+        <CommentPanel projectId={projectId} taskId={task.id} busy={busy} />
       ) : null}
     </li>
+  );
+}
+
+function CommentPanel({
+  projectId,
+  taskId,
+  busy,
+}: {
+  projectId: string;
+  taskId: string;
+  busy: boolean;
+}) {
+  const [comments, setComments] = useState<ProjectComment[] | null>(null);
+  const [draft, setDraft] = useState('');
+  const [error, setError] = useState('');
+  const [sending, setSending] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    api.projectTask(projectId, taskId).then(
+      (detail) => {
+        if (alive) setComments(detail.comments);
+      },
+      (problem: unknown) => {
+        if (alive) setError(messageOf(problem));
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [projectId, taskId]);
+
+  async function add(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    const body = draft.trim();
+    if (!body) return;
+    setSending(true);
+    setError('');
+    try {
+      const created = await api.addProjectTaskComment(projectId, taskId, body);
+      setComments((current) => [...(current ?? []), created]);
+      setDraft('');
+    } catch (problem) {
+      setError(messageOf(problem));
+    } finally {
+      setSending(false);
+    }
+  }
+
+  return (
+    <div className="mt-2 border-start ps-2">
+      {error ? (
+        <div className="alert alert-danger py-1 px-2 small" role="alert">
+          {error}
+        </div>
+      ) : null}
+      {comments === null ? (
+        <p className="small text-secondary mb-1">{tr('Loading…')}</p>
+      ) : comments.length === 0 ? (
+        <p className="small text-secondary mb-1">{tr('No comments yet.')}</p>
+      ) : (
+        <ul className="list-unstyled mb-2">
+          {comments.map((comment) => (
+            <li key={comment.id} className="small mb-1">
+              <span className="text-secondary">{comment.created_at}</span>{' '}
+              <Markdown source={comment.body} breaks />
+            </li>
+          ))}
+        </ul>
+      )}
+      <form className="d-flex gap-2" onSubmit={(event) => void add(event)}>
+        <label className="visually-hidden" htmlFor={`comment-${taskId}`}>
+          {tr('Comment')}
+        </label>
+        <input
+          id={`comment-${taskId}`}
+          className="form-control form-control-sm"
+          value={draft}
+          placeholder={tr('Add a comment')}
+          maxLength={8000}
+          onChange={(event) => setDraft(event.target.value)}
+        />
+        <button
+          className="btn btn-sm btn-outline-primary"
+          type="submit"
+          disabled={busy || sending || !draft.trim()}
+        >
+          {tr('Add')}
+        </button>
+      </form>
+    </div>
+  );
+}
+
+function StatusBoard({
+  tasks,
+  groups,
+  busy,
+  projectId,
+  onRun,
+}: {
+  tasks: ProjectTask[];
+  groups: ProjectGroup[];
+  busy: boolean;
+  projectId: string;
+  onRun: (work: () => Promise<ProjectBoard | void>) => Promise<void>;
+}) {
+  const columns = Object.keys(TASK_STATUS).filter(
+    (status) => status !== 'dropped',
+  ) as ProjectTaskStatus[];
+  return (
+    <div className="row g-3 mb-3">
+      {columns.map((status) => {
+        const column = tasks.filter((task) => task.status === status);
+        return (
+          <div className="col-12 col-lg-4" key={status}>
+            <div className="card h-100">
+              <div className="card-header d-flex align-items-center">
+                <strong className="me-auto">{tr(TASK_STATUS[status])}</strong>
+                <span className="badge text-bg-secondary">{column.length}</span>
+              </div>
+              <div className="card-body">
+                {column.length === 0 ? (
+                  <p className="small text-secondary mb-0">{tr('Nothing here yet.')}</p>
+                ) : (
+                  <ul className="list-unstyled mb-0">
+                    {column.map((task) => (
+                      <TaskRow
+                        key={task.id}
+                        task={task}
+                        groups={groups}
+                        busy={busy}
+                        projectId={projectId}
+                        first
+                        last
+                        onMove={() => undefined}
+                        onRun={onRun}
+                      />
+                    ))}
+                  </ul>
+                )}
+              </div>
+            </div>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function TrashSection({
+  projectId,
+  count,
+  onRun,
+}: {
+  projectId: string;
+  count: number;
+  onRun: (work: () => Promise<ProjectBoard | void>) => Promise<void>;
+}) {
+  const [open, setOpen] = useState(false);
+  const [trash, setTrash] = useState<ProjectTrash | null>(null);
+  const [error, setError] = useState('');
+
+  useEffect(() => {
+    if (!open) return;
+    let alive = true;
+    api.projectTrash(projectId).then(
+      (data) => {
+        if (alive) setTrash(data);
+      },
+      (problem: unknown) => {
+        if (alive) setError(messageOf(problem));
+      },
+    );
+    return () => {
+      alive = false;
+    };
+  }, [open, projectId, count]);
+
+  if (!count) return null;
+
+  return (
+    <section className="card mb-3">
+      <div className="card-header d-flex align-items-center">
+        <strong className="me-auto">{tr('Trash')}</strong>
+        <span className="badge text-bg-secondary me-2">{count}</span>
+        <button
+          type="button"
+          className="btn btn-sm btn-outline-secondary"
+          aria-expanded={open}
+          onClick={() => setOpen((value) => !value)}
+        >
+          {open ? tr('Hide') : tr('Show')}
+        </button>
+      </div>
+      {open ? (
+        <div className="card-body">
+          {error ? (
+            <div className="alert alert-danger py-1 px-2 small" role="alert">
+              {error}
+            </div>
+          ) : null}
+          <p className="small text-secondary">
+            {tr('Deleted tasks can be restored for {{days}} days.', {
+              days: trash?.retention_days ?? 30,
+            })}
+          </p>
+          {trash === null ? (
+            <LoadingBlock />
+          ) : trash.tasks.length === 0 ? (
+            <p className="small text-secondary mb-0">{tr('Nothing here yet.')}</p>
+          ) : (
+            <ul className="list-unstyled mb-0">
+              {trash.tasks.map((task) => (
+                <li key={task.id} className="d-flex align-items-center gap-2 mb-2">
+                  <code className="small text-secondary">{task.key}</code>
+                  <span className="me-auto">{task.title}</span>
+                  <button
+                    type="button"
+                    className="btn btn-sm btn-outline-primary"
+                    onClick={() =>
+                      void onRun(() => api.restoreProjectTask(projectId, task.id))
+                    }
+                  >
+                    {tr('Restore')}
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+      ) : null}
+    </section>
   );
 }

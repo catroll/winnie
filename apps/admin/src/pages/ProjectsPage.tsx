@@ -33,6 +33,7 @@ export function ProjectsPage() {
   const [name, setName] = useState('');
   const [summary, setSummary] = useState('');
   const [kind, setKind] = useState<ProjectKind>('general');
+  const [identifier, setIdentifier] = useState('');
   const [formError, setFormError] = useState('');
   const [busy, setBusy] = useState(false);
 
@@ -55,10 +56,12 @@ export function ProjectsPage() {
         name: trimmed,
         summary: summary.trim(),
         kind,
+        identifier: identifier.trim().toUpperCase() || null,
       });
       setName('');
       setSummary('');
       setKind('general');
+      setIdentifier('');
       setRevision((value) => value + 1);
     } catch (error) {
       setFormError(messageOf(error));
@@ -94,7 +97,7 @@ export function ProjectsPage() {
                     maxLength={120}
                   />
                 </div>
-                <div className="col-12 col-lg-3">
+                <div className="col-6 col-lg-3">
                   <label className="form-label" htmlFor="project-kind">
                     {tr('Kind')}
                   </label>
@@ -108,7 +111,20 @@ export function ProjectsPage() {
                     <option value="software">{tr('Software')}</option>
                   </select>
                 </div>
-                <div className="col-12 col-lg-5">
+                <div className="col-6 col-lg-2">
+                  <label className="form-label" htmlFor="project-identifier">
+                    {tr('Key prefix')}
+                  </label>
+                  <input
+                    id="project-identifier"
+                    className="form-control text-uppercase"
+                    value={identifier}
+                    onChange={(event) => setIdentifier(event.target.value.toUpperCase())}
+                    placeholder="H"
+                    maxLength={8}
+                  />
+                </div>
+                <div className="col-12 col-lg-3">
                   <label className="form-label" htmlFor="project-summary">
                     {tr('Summary')}
                   </label>
@@ -159,6 +175,9 @@ export function ProjectsPage() {
                   <div className="card h-100">
                     <div className="card-body">
                       <div className="d-flex flex-wrap gap-2 mb-2">
+                        {project.identifier ? (
+                          <span className="badge text-bg-primary">{project.identifier}</span>
+                        ) : null}
                         <span className="badge text-bg-secondary">
                           {tr(KIND_LABEL[project.kind])}
                         </span>
