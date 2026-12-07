@@ -303,6 +303,10 @@ class RoomService:
         recorder, self._recorder = self._recorder, None
         if recorder is not None:
             recorder.stop()
+            # Publish it here, not when the loop next wakes: a control request
+            # answers from this state, and "monitoring off" must not come back
+            # with a reply that still says the microphone is recording.
+            self._set_audio("off")
 
     def _set_audio(self, status: str, error: str | None = None) -> None:
         with self._lock:

@@ -180,6 +180,17 @@ class MinutePolicyTest(unittest.TestCase):
         self.assertFalse((self.root / "audio-off").exists())
         self.assertTrue(self.service.state()["record_audio"])
 
+    def test_release_reports_the_microphone_off_in_the_same_reply(self) -> None:
+        # Monitoring off means both recorders are off; a reply that still said
+        # "recording" would let the console claim the room is being listened to.
+        recorder = mock.Mock()
+        self.service._recorder = recorder
+        self.service._set_audio("recording")
+        state = self.service.release()
+        recorder.stop.assert_called_once()
+        self.assertEqual(state["audio"], "off")
+        self.assertIsNone(self.service._recorder)
+
     def test_the_state_reports_the_recorded_size_not_the_capture_size(self) -> None:
         state = self.service.state()
         self.assertEqual(state["resolution"], "64x48")
