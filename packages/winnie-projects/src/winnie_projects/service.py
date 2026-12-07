@@ -396,14 +396,19 @@ class ProjectService:
             if payload.group_id is not None:
                 await self._group(session, user_id, project.id, payload.group_id)
             now = utcnow()
+            done = payload.status == "done"
             row = Task(
                 project_id=project.id,
                 group_id=payload.group_id,
                 user_id=user_id,
                 title=payload.title,
                 notes=payload.notes,
+                status=payload.status,
                 priority=payload.priority,
                 due_on=payload.due_on,
+                completed_at=(
+                    self._naive_utc(payload.completed_at) or now if done else None
+                ),
                 number=await self._next_task_number(session, project.id),
                 position=await self._next_task_position(
                     session, project.id, payload.group_id
@@ -1041,6 +1046,45 @@ class ProjectService:
             stmt = stmt.where(Task.group_id == group_id)
         current = await session.scalar(stmt)
         return 0 if current is None else int(current) + 1
+
+    @staticmethod
+    def _naive_utc(value: datetime | None) -> datetime | None:
+        """Stored timestamps are naive UTC, as everywhere else in this store."""
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value
+        from datetime import timezone
+
+        return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+    async def add_alias(
+        self,
+        user_id: str,
+        project_id: uuid.UUID,
+        task_id: uuid.UUID,
+        alias: str,
+    ) -> str:
+        """Make an older id resolve to this task. Adding one twice is a no-op."""
+        async with self.session_factory() as session:
+            project = await self._project(session, user_id, project_id)
+            task = await self._task(
+                session, user_id, project.id, task_id, include_deleted=True
+            )
+            existing = await session.scalar(
+                select(TaskAlias).where(
+                    TaskAlias.project_id == project.id,
+                    func.lower(TaskAlias.alias) == alias.lower(),
+                )
+            )
+            if existing is not None:
+                if existing.task_id != task.id:
+                    raise ProjectInvalid("that alias already names another task")
+                return existing.alias
+            row = TaskAlias(project_id=project.id, alias=alias, task_id=task.id)
+            session.add(row)
+            await session.commit()
+            return alias
 
     @staticmethod
     def _require_restorable(deleted_at: datetime) -> None:

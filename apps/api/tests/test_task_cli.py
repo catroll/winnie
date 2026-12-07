@@ -1,0 +1,211 @@
+"""The ``eqr-task`` client: argument handling, formatting and the calls it makes.
+
+The transport is replaced with a recorder, so these assert the contract an agent
+depends on — which endpoint, which flags, what the line looks like — without a
+running server. The live path is exercised separately against the real API.
+"""
+
+from __future__ import annotations
+
+import pytest
+
+from winnie_projects import cli
+
+
+def task(**overrides) -> dict:
+    base = {
+        "id": "00000000-0000-0000-0000-000000000001",
+        "project_id": "00000000-0000-0000-0000-0000000000aa",
+        "group_id": None,
+        "number": 1,
+        "key": "H-1",
+        "title": "Ship it",
+        "notes": "",
+        "status": "todo",
+        "priority": "none",
+        "due_on": "",
+        "position": 0,
+        "labels": [],
+        "comment_count": 0,
+        "created_at": "2026-12-08T00:00:00Z",
+        "updated_at": "2026-12-08T00:00:00Z",
+        "completed_at": "",
+    }
+    base.update(overrides)
+    return base
+
+
+class Recorder:
+    """Stands in for the HTTP layer and records what the command asked for."""
+
+    def __init__(self, responses: dict[tuple[str, str], object] | None = None) -> None:
+        self.calls: list[tuple[str, str, object, object]] = []
+        self.responses = responses or {}
+
+    def __call__(self, method, path, body=None, params=None):
+        self.calls.append((method, path, body, params))
+        for (wanted_method, prefix), payload in self.responses.items():
+            if method == wanted_method and path.startswith(prefix):
+                return payload
+        if path.startswith("/api/v1/tasks/"):
+            return task()
+        # Writes inside a project answer with the task (comment) or the board;
+        # these tests only care that the call was made.
+        if method in {"PATCH", "POST"} and path.startswith("/api/v1/projects/"):
+            return task()
+        raise AssertionError(f"unexpected call: {method} {path}")
+
+    @property
+    def last(self):
+        return self.calls[-1]
+
+
+def run(monkeypatch, argv: list[str], recorder: Recorder) -> int:
+    monkeypatch.setattr(cli, "api_ok", recorder)
+    return cli.main(argv)
+
+
+# -- vocabulary -----------------------------------------------------------
+
+
+def test_priority_vocabulary() -> None:
+    assert cli.priority_value("p0") == "P0"
+    assert cli.priority_value("none") == "none"
+    assert cli.priority_value(None) is None
+    with pytest.raises(cli.TaskError):
+        cli.priority_value("high")
+
+
+def test_short_task_shows_the_handle_and_the_state() -> None:
+    line = cli.short_task(
+        task(
+            priority="P1",
+            labels=[{"id": "x", "name": "user", "color": ""}],
+            comment_count=2,
+        )
+    )
+    assert line.startswith("H-1  [P1]  Ship it")
+    assert "+user" in line
+    assert "(2 comments)" in line
+
+    done = cli.short_task(task(status="done"))
+    assert "[x] Ship it" in done
+
+    dropped = cli.short_task(task(status="dropped"))
+    assert "(dropped)" in dropped
+
+    unranked = cli.short_task(task(priority="none"))
+    assert "[none]" not in unranked
+
+
+# -- project resolution ---------------------------------------------------
+
+
+def project(name: str, identifier: str) -> dict:
+    return {
+        "id": identifier or name,
+        "name": name,
+        "identifier": identifier,
+        "open_tasks": 0,
+        "done_tasks": 0,
+    }
+
+
+def test_find_project_prefers_identifier_then_name_then_substring(monkeypatch) -> None:
+    rows = [project("Winnie", "WN"), project("WLB Homepage", "H")]
+    monkeypatch.setattr(cli, "api_ok", lambda *a, **k: {"projects": rows})
+    assert cli.find_project("wn")["name"] == "Winnie"
+    assert cli.find_project("wlb homepage")["identifier"] == "H"
+    assert cli.find_project("wlb")["identifier"] == "H"
+
+
+def test_find_project_refuses_an_ambiguous_substring(monkeypatch) -> None:
+    rows = [project("Winnie", "WN"), project("Winnie Admin", "WA")]
+    monkeypatch.setattr(cli, "api_ok", lambda *a, **k: {"projects": rows})
+    with pytest.raises(cli.TaskError) as raised:
+        cli.find_project("win")
+    assert "ambiguous" in str(raised.value)
+
+
+# -- commands -------------------------------------------------------------
+
+
+def test_list_translates_flags_into_query_parameters(monkeypatch, capsys) -> None:
+    recorder = Recorder(
+        {("GET", "/api/v1/projects"): {"projects": [project("Winnie", "WN")]},
+         ("GET", "/api/v1/tasks"): {"tasks": [task()], "total": 1}}
+    )
+    code = run(
+        monkeypatch,
+        ["list", "--project", "WN", "--open", "--label", "user", "--priority", "P1"],
+        recorder,
+    )
+    assert code == 0
+    method, path, body, params = recorder.last
+    assert (method, path) == ("GET", "/api/v1/tasks")
+    assert params["status"] == "open"
+    assert params["project"] == "WN"
+    assert params["label"] == ["user"]
+    assert params["priority"] == "P1"
+    assert "H-1" in capsys.readouterr().out
+
+
+def test_add_sends_labels_and_a_first_comment(monkeypatch) -> None:
+    created = task(key="WN-4", number=4, title="New")
+    board = {"groups": [], "backlog": [created]}
+    recorder = Recorder(
+        {
+            ("GET", "/api/v1/projects"): {"projects": [project("Winnie", "WN")]},
+            ("POST", "/api/v1/projects/WN/tasks"): board,
+            ("POST", "/api/v1/projects/WN/tasks/"): {"id": "c"},
+            ("GET", "/api/v1/tasks/"): task(key="WN-4", title="New"),
+        }
+    )
+    code = run(
+        monkeypatch,
+        ["add", "--project", "WN", "--title", "New", "--priority", "P2",
+         "--label", "user", "--desc", "note", "--note", "hello"],
+        recorder,
+    )
+    assert code == 0
+    posted = recorder.calls[1]
+    assert posted[1] == "/api/v1/projects/WN/tasks"
+    assert posted[2]["labels"] == ["user"]
+    assert posted[2]["priority"] == "P2"
+    assert posted[2]["notes"] == "note"
+    assert recorder.calls[2][1].endswith("/comments")
+
+
+def test_update_replaces_the_label_set_and_reports_nothing_to_do(monkeypatch) -> None:
+    current = task(labels=[{"id": "1", "name": "user", "color": ""}])
+    recorder = Recorder({("GET", "/api/v1/tasks/"): current})
+    run(monkeypatch, ["update", "H-1", "--label-add", "blocked",
+                      "--label-remove", "user"], recorder)
+    patch = next(call for call in recorder.calls if call[0] == "PATCH")
+    assert patch[2]["labels"] == ["blocked"]
+
+    # main() reports a user error and exits 1; it never raises at the caller.
+    code = run(monkeypatch, ["update", "H-1"], Recorder({("GET", "/api/v1/tasks/"): current}))
+    assert code == 1
+
+
+def test_show_prints_notes_and_the_comment_trail(monkeypatch, capsys) -> None:
+    detail = task(
+        notes="Done when: it works",
+        comments=[
+            {"id": "c", "task_id": "t", "body": "evidence", "created_at": "2026-12-08T00:00:00Z"}
+        ],
+    )
+    run(monkeypatch, ["show", "H-1"], Recorder({("GET", "/api/v1/tasks/"): detail}))
+    printed = capsys.readouterr().out
+    assert "Done when: it works" in printed
+    assert "--- 2026-12-08T00:00:00Z" in printed
+    assert "evidence" in printed
+
+
+def test_done_marks_it_and_attaches_the_evidence(monkeypatch) -> None:
+    recorder = Recorder({("GET", "/api/v1/tasks/"): task()})
+    run(monkeypatch, ["done", "H-1", "--note", "tested"], recorder)
+    paths = [call[1] for call in recorder.calls]
+    assert any(path.endswith("/tasks/00000000-0000-0000-0000-000000000001") for path in paths)
+    assert any(path.endswith("/comments") for path in paths)

@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import re
 import uuid
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field, field_validator
@@ -158,6 +158,10 @@ class TaskCreate(BaseModel):
     priority: Priority = "none"
     due_on: date | None = None
     labels: list[str] = Field(default_factory=list, max_length=32)
+    # Import path only: a task that was already finished elsewhere must keep
+    # its real completion time instead of being stamped with the import time.
+    status: Literal["todo", "done"] = "todo"
+    completed_at: datetime | None = None
 
     @field_validator("title")
     @classmethod
@@ -218,6 +222,19 @@ def _dedupe_labels(names: list[str]) -> list[str]:
             continue
         seen.setdefault(text.casefold(), text)
     return list(seen.values())
+
+
+class AliasCreate(BaseModel):
+    """Record an id the task was known by before numbers were allocated."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    alias: str = Field(min_length=1, max_length=24)
+
+    @field_validator("alias")
+    @classmethod
+    def strip_alias(cls, value: str) -> str:
+        return _required_text(value, "alias")
 
 
 class LabelCreate(BaseModel):

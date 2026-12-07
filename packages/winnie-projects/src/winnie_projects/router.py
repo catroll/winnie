@@ -24,6 +24,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from winnie_core.auth.dependencies import get_user_id
 from winnie_projects.schemas import (
     Board,
+    AliasCreate,
     CommentCreate,
     CommentView,
     GroupCreate,
@@ -280,6 +281,23 @@ async def restore_task(
         return await get_service(request).restore_task(user_id, project_id, task_id)
     except ProjectError as exc:
         raise _http_error(exc) from exc
+
+
+@projects.post("/{project_id}/tasks/{task_id}/aliases", status_code=201)
+async def add_task_alias(
+    request: Request,
+    project_id: uuid.UUID,
+    task_id: uuid.UUID,
+    payload: AliasCreate,
+    user_id: str = Depends(get_user_id),
+) -> dict[str, str]:
+    try:
+        alias = await get_service(request).add_alias(
+            user_id, project_id, task_id, payload.alias
+        )
+    except ProjectError as exc:
+        raise _http_error(exc) from exc
+    return {"alias": alias}
 
 
 @projects.get("/{project_id}/trash")

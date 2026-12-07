@@ -1,0 +1,460 @@
+"""``eqr-task``: command line access to the owner's task board.
+
+The board is the single place where work is tracked on this host, and every
+agent session drives it through this client. The commands and flags are the
+contract; the transport underneath changed when the board moved out of the
+separate server, and nothing a caller types should have to change with it.
+
+The client is deliberately stdlib-only: it must run from a shell that has no
+project virtualenv, and a broken dependency must not be able to stop an agent
+from recording what it did.
+
+    eqr-task list --open --project H
+    eqr-task show H-038
+    eqr-task add --project WN --title "..." --priority P2 --label B-backlog
+    eqr-task done WN-9 --note "2026-12-08: tested, 625 passed"
+
+Credentials: ``WINNIE_TASK_TOKEN`` if set, else the file named by
+``WINNIE_TASK_TOKEN_FILE``, else ``~/.config/winnie/eqr-task.token``. The base
+URL comes from ``WINNIE_TASK_URL`` and defaults to the loopback API.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+DEFAULT_BASE_URL = "http://127.0.0.1:8000"
+DEFAULT_TOKEN_FILE = Path("~/.config/winnie/eqr-task.token")
+
+PRIORITIES = {"P0", "P1", "P2", "P3", "NONE"}
+
+
+class TaskError(Exception):
+    """A user-facing failure; printed without a traceback."""
+
+
+# --------------------------------------------------------------------------
+# Transport
+# --------------------------------------------------------------------------
+
+
+def base_url() -> str:
+    return os.environ.get("WINNIE_TASK_URL", DEFAULT_BASE_URL).rstrip("/")
+
+
+def read_token() -> str:
+    token = os.environ.get("WINNIE_TASK_TOKEN", "").strip()
+    if token:
+        return token
+    raw_path = os.environ.get("WINNIE_TASK_TOKEN_FILE")
+    path = Path(raw_path).expanduser() if raw_path else DEFAULT_TOKEN_FILE.expanduser()
+    try:
+        token = path.read_text(encoding="utf-8").strip()
+    except FileNotFoundError as exc:
+        raise TaskError(
+            f"no token: set WINNIE_TASK_TOKEN or create {path}"
+        ) from exc
+    if not token:
+        raise TaskError(f"token file is empty: {path}")
+    return token
+
+
+def call(method: str, path: str, body: dict | None = None, params: dict | None = None):
+    """One request. Returns (status, decoded payload)."""
+    url = base_url() + path
+    if params:
+        cleaned = {key: value for key, value in params.items() if value is not None}
+        if cleaned:
+            url += "?" + urllib.parse.urlencode(cleaned, doseq=True)
+    data = None
+    headers = {"Authorization": f"Bearer {read_token()}", "Accept": "application/json"}
+    if body is not None:
+        data = json.dumps(body).encode("utf-8")
+        headers["Content-Type"] = "application/json"
+    request = urllib.request.Request(url, data=data, method=method.upper())
+    for key, value in headers.items():
+        request.add_header(key, value)
+    try:
+        with urllib.request.urlopen(request, timeout=30) as response:
+            payload = response.read()
+            return response.status, json.loads(payload) if payload else None
+    except urllib.error.HTTPError as exc:
+        raw = exc.read()
+        try:
+            detail = json.loads(raw).get("detail")
+        except (ValueError, AttributeError):
+            detail = raw.decode("utf-8", "replace")
+        return exc.code, {"detail": detail}
+    except urllib.error.URLError as exc:
+        raise TaskError(f"cannot reach {url}: {exc.reason}") from exc
+
+
+def api_ok(method: str, path: str, body: dict | None = None, params: dict | None = None):
+    status, payload = call(method, path, body, params)
+    if status >= 400:
+        detail = (payload or {}).get("detail") or f"HTTP {status}"
+        raise TaskError(str(detail))
+    return payload
+
+
+def quote(value: str) -> str:
+    return urllib.parse.quote(value, safe="")
+
+
+# --------------------------------------------------------------------------
+# Lookups
+# --------------------------------------------------------------------------
+
+
+def projects() -> list[dict]:
+    return api_ok("GET", "/api/v1/projects", params={"include_archived": "true"})["projects"]
+
+
+def find_project(ref: str) -> dict:
+    """Resolve by identifier first, then name, then a unique substring."""
+    wanted = ref.strip().lower()
+    rows = projects()
+    for project in rows:
+        if (project.get("identifier") or "").lower() == wanted:
+            return project
+    for project in rows:
+        if project["name"].lower() == wanted:
+            return project
+    liked = [row for row in rows if wanted in row["name"].lower()]
+    if len(liked) == 1:
+        return liked[0]
+    if not liked:
+        listing = ", ".join(f"{r['name']} [{r.get('identifier') or '-'}]" for r in rows)
+        raise TaskError(f"no project matches {ref!r}; known: {listing}")
+    raise TaskError("project name is ambiguous: " + ", ".join(r["name"] for r in liked))
+
+
+def resolve(ref: str) -> dict:
+    """A task by key, older id or UUID. The server knows every form."""
+    return api_ok("GET", f"/api/v1/tasks/{quote(ref)}")
+
+
+# --------------------------------------------------------------------------
+# Formatting
+# --------------------------------------------------------------------------
+
+
+def priority_value(value: str | None) -> str | None:
+    if value is None:
+        return None
+    key = value.strip().upper()
+    if key not in PRIORITIES:
+        raise TaskError("priority must be P0, P1, P2, P3 or none")
+    return "none" if key == "NONE" else key
+
+
+def short_task(task: dict) -> str:
+    parts = [task["key"]]
+    if task.get("priority") and task["priority"] != "none":
+        parts.append(f"[{task['priority']}]")
+    title = task["title"]
+    if task.get("status") == "done":
+        title = f"[x] {title}"
+    due = task.get("due_on") or ""
+    if due and task.get("status") != "done":
+        title += f"  (due {due})"
+    parts.append(title)
+    labels = [label["name"] for label in task.get("labels") or []]
+    if labels:
+        parts.append("+" + " +".join(labels))
+    if task.get("status") == "dropped":
+        parts.append("(dropped)")
+    if task.get("comment_count"):
+        parts.append(f"({task['comment_count']} comments)")
+    return "  ".join(parts)
+
+
+def print_task(task: dict) -> None:
+    print(short_task(task))
+
+
+# --------------------------------------------------------------------------
+# Commands
+# --------------------------------------------------------------------------
+
+
+def cmd_projects(args: argparse.Namespace) -> int:
+    rows = projects()
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return 0
+    for row in sorted(rows, key=lambda r: (r.get("identifier") or "zz", r["name"])):
+        identifier = row.get("identifier") or "-"
+        print(
+            f"{identifier:>5}  {row['name']:<28} "
+            f"open {row['open_tasks']:>3}  total {row['open_tasks'] + row['done_tasks']:>3}"
+        )
+    return 0
+
+
+def cmd_list(args: argparse.Namespace) -> int:
+    params: dict = {"status": "all"}
+    if args.project:
+        params["project"] = find_project(args.project)["id"]
+    if args.open:
+        params["status"] = "open"
+    if args.done:
+        params["status"] = "done"
+    if args.label:
+        params["label"] = args.label
+    if args.priority:
+        params["priority"] = priority_value(args.priority)
+    if args.due_before:
+        params["due_before"] = args.due_before
+    if args.search:
+        params["search"] = args.search
+    if args.limit:
+        params["limit"] = args.limit
+    page = api_ok("GET", "/api/v1/tasks", params=params)
+    if args.json:
+        print(json.dumps(page["tasks"], ensure_ascii=False, indent=2))
+        return 0
+    for task in page["tasks"]:
+        print_task(task)
+    if not page["tasks"]:
+        print("no tasks", file=sys.stderr)
+    return 0
+
+
+def cmd_show(args: argparse.Namespace) -> int:
+    task = resolve(args.ref)
+    if args.json:
+        print(json.dumps(task, ensure_ascii=False, indent=2))
+        return 0
+    print(f"{task['key']}  {task['title']}")
+    print(f"status: {task['status']}   priority: {task['priority']}")
+    if task.get("due_on"):
+        print(f"due: {task['due_on']}")
+    labels = [label["name"] for label in task.get("labels") or []]
+    if labels:
+        print("labels: " + ", ".join(labels))
+    if task.get("completed_at"):
+        print(f"completed: {task['completed_at']}")
+    if task.get("notes"):
+        print()
+        print(task["notes"])
+    for comment in task.get("comments") or []:
+        print()
+        print(f"--- {comment['created_at']}")
+        print(comment["body"])
+    return 0
+
+
+def cmd_add(args: argparse.Namespace) -> int:
+    project = find_project(args.project)
+    if args.desc_file:
+        args.desc = Path(args.desc_file).read_text(encoding="utf-8")
+    body: dict = {"title": args.title, "notes": args.desc or ""}
+    if args.due:
+        body["due_on"] = args.due
+    priority = priority_value(args.priority)
+    if priority:
+        body["priority"] = priority
+    if args.label:
+        body["labels"] = args.label
+    board = api_ok("POST", f"/api/v1/projects/{project['id']}/tasks", body)
+    everything = [t for group in board["groups"] for t in group["tasks"]] + board["backlog"]
+    task = max(everything, key=lambda t: t["number"])
+    if args.note:
+        api_ok(
+            "POST",
+            f"/api/v1/projects/{project['id']}/tasks/{task['id']}/comments",
+            {"body": args.note},
+        )
+        task = resolve(task["key"])
+    if args.json:
+        print(json.dumps(task, ensure_ascii=False, indent=2))
+    else:
+        print(f"created {task['key']}  {task['title']}")
+    return 0
+
+
+def cmd_update(args: argparse.Namespace) -> int:
+    task = resolve(args.ref)
+    patch: dict = {}
+    if args.title:
+        patch["title"] = args.title
+    if args.desc is not None:
+        patch["notes"] = args.desc
+    if args.due is not None:
+        if args.due.lower() == "none":
+            patch["due_on"] = None
+        else:
+            patch["due_on"] = args.due
+    if args.priority is not None:
+        patch["priority"] = priority_value(args.priority)
+    if args.done:
+        patch["status"] = "done"
+    if args.reopen:
+        patch["status"] = "todo"
+    labels = [label["name"] for label in task.get("labels") or []]
+    changed_labels = list(labels)
+    for name in args.label_remove or []:
+        match = next(
+            (label for label in changed_labels if label.lower() == name.lower()), None
+        )
+        if match is None:
+            raise TaskError(f"task has no label {name!r}")
+        changed_labels.remove(match)
+    for name in args.label_add or []:
+        if not any(label.lower() == name.lower() for label in changed_labels):
+            changed_labels.append(name)
+    if changed_labels != labels:
+        patch["labels"] = changed_labels
+    if not patch and not args.note:
+        raise TaskError(
+            "nothing to update; pass --title/--desc/--due/--priority/--done/--reopen/--label-*"
+        )
+    if patch:
+        api_ok(
+            "PATCH",
+            f"/api/v1/projects/{task['project_id']}/tasks/{task['id']}",
+            patch,
+        )
+    if args.note:
+        api_ok(
+            "POST",
+            f"/api/v1/projects/{task['project_id']}/tasks/{task['id']}/comments",
+            {"body": args.note},
+        )
+    updated = resolve(task["key"])
+    if args.json:
+        print(json.dumps(updated, ensure_ascii=False, indent=2))
+    else:
+        print(f"updated {updated['key']}  status={updated['status']}")
+    return 0
+
+
+def cmd_done(args: argparse.Namespace) -> int:
+    task = resolve(args.ref)
+    if task.get("status") != "done":
+        api_ok(
+            "PATCH",
+            f"/api/v1/projects/{task['project_id']}/tasks/{task['id']}",
+            {"status": "done"},
+        )
+    if args.note:
+        api_ok(
+            "POST",
+            f"/api/v1/projects/{task['project_id']}/tasks/{task['id']}/comments",
+            {"body": args.note},
+        )
+    print(f"done {task['key']}  {task['title']}")
+    return 0
+
+
+def cmd_note(args: argparse.Namespace) -> int:
+    task = resolve(args.ref)
+    api_ok(
+        "POST",
+        f"/api/v1/projects/{task['project_id']}/tasks/{task['id']}/comments",
+        {"body": args.text},
+    )
+    print(f"comment added to {task['key']}")
+    return 0
+
+
+# --------------------------------------------------------------------------
+# CLI
+# --------------------------------------------------------------------------
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="eqr-task", description="Manage the task board.")
+    sub = parser.add_subparsers(dest="command", required=True)
+
+    projects_cmd = sub.add_parser("projects", help="list projects with open/total counts")
+    projects_cmd.add_argument("--json", action="store_true")
+    projects_cmd.set_defaults(func=cmd_projects)
+
+    list_cmd = sub.add_parser("list", help="list tasks")
+    list_cmd.add_argument("--project", help="project title, identifier or substring")
+    list_cmd.add_argument("--open", action="store_true", help="only unfinished tasks")
+    list_cmd.add_argument("--done", action="store_true", help="only finished tasks")
+    list_cmd.add_argument(
+        "--label", action="append", default=[], help="label title (repeatable)"
+    )
+    list_cmd.add_argument("--priority", help="P0..P3")
+    list_cmd.add_argument("--due-before", help="YYYY-MM-DD")
+    list_cmd.add_argument("--search", help="substring of title or notes")
+    list_cmd.add_argument("--limit", type=int)
+    list_cmd.add_argument("--json", action="store_true")
+    list_cmd.set_defaults(func=cmd_list)
+
+    show_cmd = sub.add_parser("show", help="show one task")
+    show_cmd.add_argument("ref", help="key, older id like H-038, or UUID")
+    show_cmd.add_argument("--json", action="store_true")
+    show_cmd.set_defaults(func=cmd_show)
+
+    add_cmd = sub.add_parser("add", help="create a task")
+    add_cmd.add_argument("--project", required=True, help="project title or identifier")
+    add_cmd.add_argument("--title", required=True)
+    add_cmd.add_argument("--desc", help="description (Markdown)")
+    add_cmd.add_argument("--desc-file", help="read the description from a file")
+    add_cmd.add_argument("--priority", help="P0..P3")
+    add_cmd.add_argument("--label", action="append", default=[])
+    add_cmd.add_argument("--due", help="YYYY-MM-DD")
+    add_cmd.add_argument("--note", help="first comment to attach")
+    add_cmd.add_argument("--json", action="store_true")
+    add_cmd.set_defaults(func=cmd_add)
+
+    update_cmd = sub.add_parser("update", help="change fields, labels or attach a comment")
+    update_cmd.add_argument("ref")
+    update_cmd.add_argument("--title")
+    update_cmd.add_argument("--desc")
+    update_cmd.add_argument("--due", help="YYYY-MM-DD or 'none'")
+    update_cmd.add_argument("--priority")
+    update_cmd.add_argument("--done", action="store_true")
+    update_cmd.add_argument("--reopen", action="store_true")
+    update_cmd.add_argument("--label-add", action="append", default=[])
+    update_cmd.add_argument("--label-remove", action="append", default=[])
+    update_cmd.add_argument("--note")
+    update_cmd.add_argument("--json", action="store_true")
+    update_cmd.set_defaults(func=cmd_update)
+
+    done_cmd = sub.add_parser("done", help="mark a task done")
+    done_cmd.add_argument("ref")
+    done_cmd.add_argument("--note", help="evidence comment to attach")
+    done_cmd.set_defaults(func=cmd_done)
+
+    note_cmd = sub.add_parser("note", help="append a comment")
+    note_cmd.add_argument("ref")
+    note_cmd.add_argument("text")
+    note_cmd.set_defaults(func=cmd_note)
+
+    search_cmd = sub.add_parser("search", help="search titles and notes")
+    search_cmd.add_argument("query")
+    search_cmd.add_argument("--limit", type=int)
+    search_cmd.add_argument("--json", action="store_true")
+    search_cmd.set_defaults(func=cmd_list, project=None, open=False, done=False,
+                            label=[], priority=None, due_before=None, search=None)
+
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if args.command == "search":
+        args.search = args.query
+    try:
+        return args.func(args)
+    except TaskError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
