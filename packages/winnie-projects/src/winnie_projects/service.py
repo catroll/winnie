@@ -35,6 +35,7 @@ from winnie_projects.models import (
     Task,
     TaskAlias,
     TaskComment,
+    TaskEvent,
     TaskGroup,
     TaskLabel,
     iso_date,
@@ -42,8 +43,10 @@ from winnie_projects.models import (
     utcnow,
 )
 from winnie_projects.schemas import (
+    ActivityEntry,
     Board,
     CommentView,
+    EventView,
     GroupCreate,
     GroupUpdate,
     GroupView,
@@ -110,6 +113,17 @@ def _comment_view(row: TaskComment) -> CommentView:
         id=str(row.id),
         task_id=str(row.task_id),
         body=row.body,
+        created_at=iso_utc(row.created_at),
+    )
+
+
+def _event_view(row: TaskEvent) -> EventView:
+    return EventView(
+        id=str(row.id),
+        task_id=str(row.task_id),
+        kind=row.kind,
+        from_value=row.from_value,
+        to_value=row.to_value,
         created_at=iso_utc(row.created_at),
     )
 
@@ -280,6 +294,9 @@ class ProjectService:
                     delete(TaskComment).where(TaskComment.task_id.in_(task_ids))
                 )
                 await session.execute(
+                    delete(TaskEvent).where(TaskEvent.task_id.in_(task_ids))
+                )
+                await session.execute(
                     delete(TaskLabel).where(TaskLabel.task_id.in_(task_ids))
                 )
             await session.execute(
@@ -422,6 +439,7 @@ class ProjectService:
             session.add(row)
             await session.flush()
             await self._set_task_labels(session, user_id, row, payload.labels)
+            self._record_event(session, user_id, row, "created")
             project.updated_at = now
             await session.commit()
             await session.refresh(project)
@@ -438,11 +456,33 @@ class ProjectService:
             project = await self._project(session, user_id, project_id)
             row = await self._task(session, user_id, project.id, task_id)
             data = payload.model_dump(exclude_unset=True)
-            for field in ("title", "notes", "priority", "due_on"):
-                if field in data:
-                    setattr(row, field, data[field])
+            # Every change is recorded before it is applied, with the value
+            # the field had; the history is what the next reader needs, and
+            # only the row's old value can describe it.
+            if "title" in data and data["title"] != row.title:
+                self._record_event(session, user_id, row, "title", row.title, data["title"])
+                row.title = data["title"]
+            if "notes" in data and data["notes"] != row.notes:
+                # The description is up to 8000 characters; the event says it
+                # changed rather than keeping a second copy of both versions.
+                self._record_event(session, user_id, row, "notes")
+                row.notes = data["notes"]
+            if "priority" in data and data["priority"] != row.priority:
+                self._record_event(
+                    session, user_id, row, "priority", row.priority, data["priority"]
+                )
+                row.priority = data["priority"]
+            if "due_on" in data and data["due_on"] != row.due_on:
+                self._record_event(
+                    session, user_id, row, "due", iso_date(row.due_on), iso_date(data["due_on"])
+                )
+                row.due_on = data["due_on"]
             if "status" in data:
-                self._apply_task_status(row, data["status"])
+                before = row.status
+                if self._apply_task_status(row, data["status"]):
+                    self._record_event(
+                        session, user_id, row, "status", before, data["status"]
+                    )
             if "group_id" in data and data["group_id"] != row.group_id:
                 new_group = data["group_id"]
                 if new_group is not None:
@@ -452,9 +492,35 @@ class ProjectService:
                 row.position = await self._next_task_position(
                     session, project.id, new_group
                 )
+                names = await self._group_names(
+                    session, user_id, project.id, [row.group_id, new_group]
+                )
+                self._record_event(
+                    session,
+                    user_id,
+                    row,
+                    "group",
+                    names.get(row.group_id, "") if row.group_id else "",
+                    names.get(new_group, "") if new_group else "",
+                )
                 row.group_id = new_group
             if "labels" in data and data["labels"] is not None:
+                before = await self._labels_for_tasks(session, user_id, [row.id])
+                old_names = [label.name for label in before.get(row.id, [])]
                 await self._set_task_labels(session, user_id, row, data["labels"])
+                # The stored order is by name, so compare the sets: sending the
+                # same labels in a different order is not a change.
+                if {name.casefold() for name in old_names} != {
+                    name.casefold() for name in data["labels"]
+                }:
+                    self._record_event(
+                        session,
+                        user_id,
+                        row,
+                        "labels",
+                        ", ".join(old_names),
+                        ", ".join(data["labels"]),
+                    )
             now = utcnow()
             row.updated_at = now
             project.updated_at = now
@@ -472,6 +538,7 @@ class ProjectService:
             now = utcnow()
             row.deleted_at = now
             row.updated_at = now
+            self._record_event(session, user_id, row, "deleted")
             project.updated_at = now
             await session.commit()
             await session.refresh(project)
@@ -491,6 +558,7 @@ class ProjectService:
             now = utcnow()
             row.deleted_at = None
             row.updated_at = now
+            self._record_event(session, user_id, row, "restored")
             project.updated_at = now
             await session.commit()
             await session.refresh(project)
@@ -536,6 +604,9 @@ class ProjectService:
             await session.execute(delete(TaskLabel).where(TaskLabel.task_id.in_(ids)))
             await session.execute(
                 delete(TaskComment).where(TaskComment.task_id.in_(ids))
+            )
+            await session.execute(
+                delete(TaskEvent).where(TaskEvent.task_id.in_(ids))
             )
             await session.execute(delete(Task).where(Task.id.in_(ids)))
             await session.commit()
@@ -603,6 +674,13 @@ class ProjectService:
                 .order_by(TaskComment.created_at)
             )
         )
+        events = list(
+            await session.scalars(
+                select(TaskEvent)
+                .where(TaskEvent.task_id == row.id, TaskEvent.user_id == project.user_id)
+                .order_by(TaskEvent.created_at)
+            )
+        )
         return TaskDetail(
             **_task_view(
                 row,
@@ -611,7 +689,48 @@ class ProjectService:
                 comment_count=len(comments),
             ).model_dump(),
             comments=[_comment_view(comment) for comment in comments],
+            events=[_event_view(event) for event in events],
+            activity=self._activity(comments, events),
         )
+
+    @staticmethod
+    def _activity(
+        comments: list[TaskComment], events: list[TaskEvent]
+    ) -> list[ActivityEntry]:
+        """Merge both trails into one stream, oldest first.
+
+        A comment sorts after a change recorded in the same second: the change
+        is what the comment usually explains.
+        """
+        rows: list[tuple[datetime, int, ActivityEntry]] = [
+            (
+                comment.created_at,
+                1,
+                ActivityEntry(
+                    id=str(comment.id),
+                    kind="comment",
+                    body=comment.body,
+                    created_at=iso_utc(comment.created_at),
+                ),
+            )
+            for comment in comments
+        ]
+        for event in events:
+            rows.append(
+                (
+                    event.created_at,
+                    0,
+                    ActivityEntry(
+                        id=str(event.id),
+                        kind=event.kind,
+                        from_value=event.from_value,
+                        to_value=event.to_value,
+                        created_at=iso_utc(event.created_at),
+                    ),
+                )
+            )
+        rows.sort(key=lambda entry: (entry[0], entry[1]))
+        return [entry for _, _, entry in rows]
 
     async def _resolve(self, session: AsyncSession, user_id: str, ref: str) -> Task:
         text = ref.strip()
@@ -1112,14 +1231,59 @@ class ProjectService:
             row.shipped_at = None
 
     @staticmethod
-    def _apply_task_status(row: Task, status: str) -> None:
+    def _apply_task_status(row: Task, status: str) -> bool:
+        """Apply a status change and say whether it was one."""
         if status == row.status:
-            return
+            return False
         row.status = status
         if status == "done":
             row.completed_at = row.completed_at or utcnow()
         else:
             row.completed_at = None
+        return True
+
+    @staticmethod
+    def _record_event(
+        session: AsyncSession,
+        user_id: str,
+        task: Task,
+        kind: str,
+        from_value: str = "",
+        to_value: str = "",
+    ) -> None:
+        """Stage one history row. The caller commits; nothing here talks to IO."""
+        session.add(
+            TaskEvent(
+                task_id=task.id,
+                user_id=user_id,
+                kind=kind,
+                from_value=from_value or "",
+                to_value=to_value or "",
+                # A fresh instant per row keeps a multi-field edit ordered the
+                # way it happened; one shared ``now`` would tie every row.
+                created_at=utcnow(),
+            )
+        )
+
+    async def _group_names(
+        self,
+        session: AsyncSession,
+        user_id: str,
+        project_id: uuid.UUID,
+        group_ids: list[uuid.UUID | None],
+    ) -> dict[uuid.UUID, str]:
+        """Names for the groups a task is leaving or entering, for the history."""
+        wanted = [group_id for group_id in dict.fromkeys(group_ids) if group_id]
+        if not wanted:
+            return {}
+        rows = await session.execute(
+            select(TaskGroup.id, TaskGroup.name).where(
+                TaskGroup.id.in_(wanted),
+                TaskGroup.project_id == project_id,
+                TaskGroup.user_id == user_id,
+            )
+        )
+        return {group_id: name for group_id, name in rows}
 
     @staticmethod
     def _require_exact(

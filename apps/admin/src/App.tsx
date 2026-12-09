@@ -27,6 +27,7 @@ import { RoutesPage } from './pages/RoutesPage';
 import { SchedulePage } from './pages/SchedulePage';
 import { SettingsPage } from './pages/SettingsPage';
 import { SkillsPage } from './pages/SkillsPage';
+import { TaskDetailPage } from './pages/TaskDetailPage';
 import { TasksPage } from './pages/TasksPage';
 import { UsersPage } from './pages/UsersPage';
 
@@ -60,6 +61,10 @@ export function App() {
             <Route path="/projects" element={<ProjectsPage />} />
             <Route path="/all-tasks" element={<AllTasksPage />} />
             <Route path="/projects/:projectId" element={<ProjectPage />} />
+            <Route
+              path="/projects/:projectId/tasks/:taskId"
+              element={<TaskDetailPage />}
+            />
             <Route path="/tasks" element={<TasksPage />} />
             <Route path="/skills" element={<SkillsPage />} />
             <Route path="/keys" element={<KeysPage />} />

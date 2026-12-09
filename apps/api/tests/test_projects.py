@@ -293,3 +293,81 @@ async def test_another_account_cannot_see_the_project(accounts: httpx.AsyncClien
 async def test_a_blank_name_is_rejected(client: httpx.AsyncClient) -> None:
     response = await client.post("/api/v1/projects", json={"name": "   "})
     assert response.status_code == 422
+
+
+async def test_a_task_history_records_changes_beside_comments(
+    client: httpx.AsyncClient,
+) -> None:
+    project = (
+        await client.post("/api/v1/projects", json={"name": "History", "identifier": "HI"})
+    ).json()
+    project_id = project["id"]
+    group = (
+        await client.post(f"/api/v1/projects/{project_id}/groups", json={"name": "0.1"})
+    ).json()["groups"][0]
+    board = (
+        await client.post(
+            f"/api/v1/projects/{project_id}/tasks",
+            json={"title": "Write it down", "priority": "P3"},
+        )
+    ).json()
+    task = board["backlog"][0]
+    task_id = task["id"]
+    url = f"/api/v1/projects/{project_id}/tasks/{task_id}"
+
+    changed = await client.patch(
+        url,
+        json={
+            "status": "doing",
+            "priority": "P1",
+            "due_on": "2026-12-20",
+            "group_id": group["id"],
+            "labels": ["user", "blocked"],
+            "title": "Write it down carefully",
+        },
+    )
+    assert changed.status_code == 200, changed.text
+    await client.post(
+        f"{url}/comments", json={"body": "Picked this up; the copy needs a rewrite."}
+    )
+
+    detail = (await client.get(f"/api/v1/projects/{project_id}/tasks/{task_id}")).json()
+    activity = detail["activity"]
+    assert [entry["kind"] for entry in activity] == [
+        "created",
+        "title",
+        "priority",
+        "due",
+        "status",
+        "group",
+        "labels",
+        "comment",
+    ], activity
+    # The values are the field's before and after, in the order applied.
+    by_kind = {entry["kind"]: entry for entry in activity}
+    assert by_kind["status"]["from_value"] == "todo"
+    assert by_kind["status"]["to_value"] == "doing"
+    assert by_kind["priority"]["from_value"] == "P3"
+    assert by_kind["group"]["to_value"] == "0.1"
+    assert by_kind["due"]["from_value"] == ""
+    assert by_kind["due"]["to_value"] == "2026-12-20"
+    assert by_kind["comment"]["body"].startswith("Picked this up")
+    # Comments keep their own list and count, so older clients still work.
+    assert [comment["body"] for comment in detail["comments"]] == [
+        "Picked this up; the copy needs a rewrite."
+    ]
+    assert detail["comment_count"] == 1
+
+    # Re-sending the values a task already has is not a change.
+    again = await client.patch(url, json={"status": "doing", "priority": "P1"})
+    assert again.status_code == 200
+    repeat = (
+        await client.get(f"/api/v1/projects/{project_id}/tasks/{task_id}")
+    ).json()["activity"]
+    assert len(repeat) == len(activity)
+
+    trashed = await client.delete(url)
+    assert trashed.status_code == 200
+    await client.post(f"{url}/restore")
+    after = (await client.get(url)).json()["activity"]
+    assert [entry["kind"] for entry in after][-2:] == ["deleted", "restored"]

@@ -245,11 +245,48 @@ def cmd_show(args: argparse.Namespace) -> int:
     if task.get("notes"):
         print()
         print(task["notes"])
-    for comment in task.get("comments") or []:
+    # One timeline: a change and a comment are both evidence, and reading them
+    # apart loses which came first. The console shows the same list.
+    for entry in task.get("activity") or _legacy_comments(task):
         print()
-        print(f"--- {comment['created_at']}")
-        print(comment["body"])
+        print(f"--- {entry['created_at']}")
+        if entry["kind"] == "comment":
+            print(entry.get("body") or "")
+        else:
+            print(describe_event(entry))
     return 0
+
+
+def describe_event(entry: dict) -> str:
+    """Word one change for a terminal. The console translates its own copy."""
+    kind = entry["kind"]
+    before = entry.get("from_value") or ""
+    after = entry.get("to_value") or ""
+    if kind == "created":
+        return "created"
+    if kind == "title":
+        return f"title: {before} -> {after}"
+    if kind == "notes":
+        return "updated the description"
+    if kind == "due":
+        if not after:
+            return "cleared the due date"
+        return f"due: {before or 'none'} -> {after}"
+    if kind == "group":
+        return f"group: {before or 'backlog'} -> {after or 'backlog'}"
+    if kind == "labels":
+        return f"labels: {before or 'none'} -> {after or 'none'}"
+    if kind in {"status", "priority"}:
+        return f"{kind}: {before} -> {after}"
+    return kind.replace("_", " ")
+
+
+def _legacy_comments(task: dict) -> list[dict]:
+    """The timeline before the API returned ``activity``: comments only."""
+    return [
+        {"kind": "comment", "created_at": comment["created_at"], "body": comment["body"]}
+        for comment in task.get("comments") or []
+    ]
 
 
 def cmd_add(args: argparse.Namespace) -> int:

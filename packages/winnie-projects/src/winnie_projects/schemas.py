@@ -314,6 +314,34 @@ class CommentView(BaseModel):
     created_at: str
 
 
+class EventView(BaseModel):
+    """One recorded change. The field is ``kind``; the values are as displayed."""
+
+    id: str
+    task_id: str
+    kind: str
+    from_value: str
+    to_value: str
+    created_at: str
+
+
+class ActivityEntry(BaseModel):
+    """One line of the history beside a task: a change or a comment.
+
+    Both are returned as one list, already in time order, because that is how
+    the reader needs them (Tapd shows one stream, not two). A comment carries
+    ``body``; a change carries ``from_value``/``to_value`` and is worded by the
+    client in the reader's language.
+    """
+
+    id: str
+    kind: str
+    body: str = ""
+    from_value: str = ""
+    to_value: str = ""
+    created_at: str
+
+
 class TaskView(BaseModel):
     id: str
     project_id: str
@@ -341,6 +369,10 @@ class TaskDetail(TaskView):
     """One task with its evidence trail, for ``eqr-task show``."""
 
     comments: list[CommentView] = Field(default_factory=list)
+    events: list[EventView] = Field(default_factory=list)
+    # Comments and events merged and ordered by time; the console renders this
+    # and the other two lists stay for callers that want one kind only.
+    activity: list[ActivityEntry] = Field(default_factory=list)
 
 
 class GroupView(BaseModel):

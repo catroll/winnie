@@ -29,7 +29,12 @@ from winnie_phone.models import (  # noqa: F401  (metadata)
 )
 from winnie_phone.geocode import build_geocoder
 from winnie_phone.service import PhoneService
-from winnie_projects.models import Project, Task, TaskGroup  # noqa: F401  (metadata)
+from winnie_projects.models import (  # noqa: F401  (metadata)
+    Project,
+    Task,
+    TaskEvent,
+    TaskGroup,
+)
 from winnie_push.models import PushNotification  # noqa: F401  (metadata)
 from winnie_push.service import PushService
 

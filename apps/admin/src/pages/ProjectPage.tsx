@@ -5,20 +5,24 @@ import { Link, useNavigate, useParams } from 'react-router-dom';
 import { ApiError, api } from '../api/client';
 import type {
   ProjectBoard,
-  ProjectComment,
   ProjectGroup,
   ProjectGroupStatus,
   ProjectKind,
   ProjectStatus,
   ProjectTask,
-  ProjectTaskPriority,
-  ProjectTaskStatus,
   ProjectTrash,
 } from '../api/types';
 import { ErrorBlock, LoadingBlock } from '../components/AsyncContent';
-import { Markdown } from '../components/Markdown';
 import { PageHeader } from '../components/PageHeader';
 import { tr } from '../i18n';
+import {
+  TASK_STATUSES,
+  groupName,
+  priorityBadge,
+  priorityLabel,
+  statusBadge,
+  statusLabel,
+} from '../lib/projects';
 
 const PROJECT_STATUS: Record<ProjectStatus, string> = {
   active: 'Ongoing',
@@ -26,25 +30,6 @@ const PROJECT_STATUS: Record<ProjectStatus, string> = {
   done: 'Done',
   archived: 'Archived',
 };
-
-const TASK_STATUS: Record<ProjectTaskStatus, string> = {
-  todo: 'To do',
-  doing: 'Doing',
-  done: 'Done',
-  dropped: 'Dropped',
-};
-
-// P0 is the most urgent. "None" is a task nobody ranked, not the least
-// urgent one, so it is listed last and labelled rather than shown as blank.
-const PRIORITY: Record<ProjectTaskPriority, string> = {
-  P0: 'P0',
-  P1: 'P1',
-  P2: 'P2',
-  P3: 'P3',
-  none: 'None',
-};
-
-const PRIORITY_KEYS = Object.keys(PRIORITY) as ProjectTaskPriority[];
 
 function messageOf(error: unknown): string {
   if (error instanceof ApiError) return error.detail;
@@ -222,13 +207,7 @@ export function ProjectPage() {
           </div>
 
           {view === 'board' ? (
-            <StatusBoard
-              tasks={allTasks}
-              groups={board.groups}
-              busy={busy}
-              projectId={projectId}
-              onRun={run}
-            />
+            <StatusBoard tasks={allTasks} groups={board.groups} projectId={projectId} />
           ) : (
             <>
               <TaskBucket
@@ -524,7 +503,7 @@ function GroupCard({
   onMove: (delta: number) => void;
 }) {
   const shippedLabel = software ? tr('Released') : tr('Finished');
-  const statusLabel: Record<ProjectGroupStatus, string> = {
+  const groupStatusLabel: Record<ProjectGroupStatus, string> = {
     open: tr('Ongoing'),
     shipped: shippedLabel,
     dropped: tr('Dropped'),
@@ -565,9 +544,9 @@ function GroupCard({
             )
           }
         >
-          {(Object.keys(statusLabel) as ProjectGroupStatus[]).map((status) => (
+          {(Object.keys(groupStatusLabel) as ProjectGroupStatus[]).map((status) => (
             <option key={status} value={status}>
-              {statusLabel[status]}
+              {groupStatusLabel[status]}
             </option>
           ))}
         </select>
@@ -658,7 +637,6 @@ function TaskBucket({
               projectId={projectId}
               first={index === 0}
               last={index === tasks.length - 1}
-              onRun={onRun}
               onMove={(delta) => {
                 const next = moved(ids, task.id, delta);
                 if (!next) return;
@@ -695,7 +673,6 @@ function TaskRow({
   projectId,
   first,
   last,
-  onRun,
   onMove,
 }: {
   task: ProjectTask;
@@ -704,35 +681,18 @@ function TaskRow({
   projectId: string;
   first: boolean;
   last: boolean;
-  onRun: (work: () => Promise<ProjectBoard | void>) => Promise<void>;
   onMove: (delta: number) => void;
 }) {
-  const [notes, setNotes] = useState(task.notes);
-  const [open, setOpen] = useState(false);
-  const [labels, setLabels] = useState(task.labels.map((label) => label.name).join(', '));
-  const [editingLabels, setEditingLabels] = useState(false);
-  const [commentsOpen, setCommentsOpen] = useState(false);
-
-  useEffect(() => {
-    setNotes(task.notes);
-  }, [task.notes]);
-
-  useEffect(() => {
-    setLabels(task.labels.map((label) => label.name).join(', '));
-  }, [task.labels]);
-
-  const labelNames = labels
-    .split(',')
-    .map((name) => name.trim())
-    .filter(Boolean);
-
+  // Read-only on purpose: the row carries what a reader needs to choose a
+  // task, and everything editable lives on the task page behind "Edit".
+  const group = groupName(groups, task.group_id);
   return (
     <li className="border rounded p-2 mb-2">
-      <div className="row g-2 align-items-center">
-        <div className="col-auto">
+      <div className="d-flex flex-wrap align-items-center gap-2">
+        <div className="btn-group btn-group-sm" role="group" aria-label={tr('Order')}>
           <button
             type="button"
-            className="btn btn-sm btn-outline-secondary"
+            className="btn btn-outline-secondary"
             disabled={busy || first}
             onClick={() => onMove(-1)}
             aria-label={tr('Move up')}
@@ -741,7 +701,7 @@ function TaskRow({
           </button>
           <button
             type="button"
-            className="btn btn-sm btn-outline-secondary ms-1"
+            className="btn btn-outline-secondary"
             disabled={busy || last}
             onClick={() => onMove(1)}
             aria-label={tr('Move down')}
@@ -749,314 +709,53 @@ function TaskRow({
             <i className="bi bi-arrow-down" aria-hidden="true" />
           </button>
         </div>
-        <div className="col-auto">
-          <code className="small text-secondary">{task.key}</code>
-        </div>
-        <div className="col-6 col-lg-2">
-          <select
-            className="form-select form-select-sm"
-            aria-label={tr('Status')}
-            value={task.status}
-            disabled={busy}
-            onChange={(event) =>
-              void onRun(() =>
-                api.updateProjectTask(projectId, task.id, { status: event.target.value }),
-              )
-            }
-          >
-            {(Object.keys(TASK_STATUS) as ProjectTaskStatus[]).map((status) => (
-              <option key={status} value={status}>
-                {tr(TASK_STATUS[status])}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="col-12 col-lg">
-          <input
-            className="form-control form-control-sm"
-            aria-label={tr('Task title')}
-            defaultValue={task.title}
-            key={task.title}
-            maxLength={200}
-            onBlur={(event) => {
-              const next = event.target.value.trim();
-              if (next && next !== task.title) {
-                void onRun(() => api.updateProjectTask(projectId, task.id, { title: next }));
-              }
-            }}
-          />
-        </div>
-        <div className="col-6 col-lg-2">
-          <select
-            className="form-select form-select-sm"
-            aria-label={tr('Priority')}
-            value={task.priority}
-            disabled={busy}
-            onChange={(event) =>
-              void onRun(() =>
-                api.updateProjectTask(projectId, task.id, {
-                  priority: event.target.value as ProjectTaskPriority,
-                }),
-              )
-            }
-          >
-            {PRIORITY_KEYS.map((priority) => (
-              <option key={priority} value={priority}>
-                {tr(PRIORITY[priority])}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="col-6 col-lg-2">
-          <input
-            className="form-control form-control-sm"
-            type="date"
-            aria-label={tr('Due')}
-            value={task.due_on}
-            disabled={busy}
-            onChange={(event) =>
-              void onRun(() =>
-                api.updateProjectTask(projectId, task.id, {
-                  due_on: event.target.value || null,
-                }),
-              )
-            }
-          />
-        </div>
-        <div className="col-8 col-lg-2">
-          <select
-            className="form-select form-select-sm"
-            aria-label={tr('Move to')}
-            value={task.group_id ?? ''}
-            disabled={busy}
-            onChange={(event) =>
-              void onRun(() =>
-                api.updateProjectTask(projectId, task.id, {
-                  group_id: event.target.value || null,
-                }),
-              )
-            }
-          >
-            <option value="">{tr('Ungrouped')}</option>
-            {groups.map((group) => (
-              <option key={group.id} value={group.id}>
-                {group.name}
-              </option>
-            ))}
-          </select>
-        </div>
-        <div className="col-auto">
-          <button
-            type="button"
-            className="btn btn-sm btn-outline-secondary"
-            aria-expanded={editingLabels}
-            onClick={() => setEditingLabels((value) => !value)}
-          >
-            {tr('Labels')}
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-outline-secondary ms-1"
-            aria-expanded={open}
-            onClick={() => setOpen((value) => !value)}
-          >
-            {tr('Notes')}
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-outline-secondary ms-1"
-            aria-expanded={commentsOpen}
-            onClick={() => setCommentsOpen((value) => !value)}
-          >
-            {tr('Comments')} ({task.comment_count})
-          </button>
-          <button
-            type="button"
-            className="btn btn-sm btn-outline-danger ms-1"
-            disabled={busy}
-            onClick={() => {
-              if (!window.confirm(tr('Move this task to the trash? It can be restored for 30 days.'))) return;
-              void onRun(() => api.deleteProjectTask(projectId, task.id));
-            }}
-          >
-            {tr('Delete')}
-          </button>
-        </div>
-      </div>
-
-      {task.labels.length ? (
-        <div className="mt-2 d-flex flex-wrap gap-1">
-          {task.labels.map((label) => (
-            <span key={label.id} className="badge text-bg-secondary">
-              {label.name}
-            </span>
-          ))}
-        </div>
-      ) : null}
-
-      {editingLabels ? (
-        <div className="mt-2 d-flex gap-2">
-          <label className="visually-hidden" htmlFor={`task-labels-${task.id}`}>
-            {tr('Labels')}
-          </label>
-          <input
-            id={`task-labels-${task.id}`}
-            className="form-control form-control-sm"
-            value={labels}
-            placeholder={tr('Comma separated')}
-            maxLength={400}
-            onChange={(event) => setLabels(event.target.value)}
-            onBlur={() => {
-              const current = task.labels.map((label) => label.name);
-              const same =
-                current.length === labelNames.length &&
-                current.every((name, index) => name === labelNames[index]);
-              if (!same) {
-                void onRun(() =>
-                  api.updateProjectTask(projectId, task.id, { labels: labelNames }),
-                );
-              }
-            }}
-          />
-        </div>
-      ) : null}
-
-      {open ? (
-        <textarea
-          className="form-control form-control-sm mt-2"
-          rows={4}
-          aria-label={tr('Notes')}
-          value={notes}
-          maxLength={8000}
-          onChange={(event) => setNotes(event.target.value)}
-          onBlur={() => {
-            if (notes.trim() !== task.notes) {
-              void onRun(() => api.updateProjectTask(projectId, task.id, { notes: notes.trim() }));
-            }
-          }}
-        />
-      ) : task.notes ? (
-        // Rendered through the shared Markdown component, which never inserts
-        // HTML: an injected script shows up as text, not as a script.
-        <div className="small mt-2 border-start ps-2">
-          <Markdown source={task.notes} />
-        </div>
-      ) : null}
-
-      {commentsOpen ? (
-        <CommentPanel projectId={projectId} taskId={task.id} busy={busy} />
-      ) : null}
-    </li>
-  );
-}
-
-function CommentPanel({
-  projectId,
-  taskId,
-  busy,
-}: {
-  projectId: string;
-  taskId: string;
-  busy: boolean;
-}) {
-  const [comments, setComments] = useState<ProjectComment[] | null>(null);
-  const [draft, setDraft] = useState('');
-  const [error, setError] = useState('');
-  const [sending, setSending] = useState(false);
-
-  useEffect(() => {
-    let alive = true;
-    api.projectTask(projectId, taskId).then(
-      (detail) => {
-        if (alive) setComments(detail.comments);
-      },
-      (problem: unknown) => {
-        if (alive) setError(messageOf(problem));
-      },
-    );
-    return () => {
-      alive = false;
-    };
-  }, [projectId, taskId]);
-
-  async function add(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault();
-    const body = draft.trim();
-    if (!body) return;
-    setSending(true);
-    setError('');
-    try {
-      const created = await api.addProjectTaskComment(projectId, taskId, body);
-      setComments((current) => [...(current ?? []), created]);
-      setDraft('');
-    } catch (problem) {
-      setError(messageOf(problem));
-    } finally {
-      setSending(false);
-    }
-  }
-
-  return (
-    <div className="mt-2 border-start ps-2">
-      {error ? (
-        <div className="alert alert-danger py-1 px-2 small" role="alert">
-          {error}
-        </div>
-      ) : null}
-      {comments === null ? (
-        <p className="small text-secondary mb-1">{tr('Loading…')}</p>
-      ) : comments.length === 0 ? (
-        <p className="small text-secondary mb-1">{tr('No comments yet.')}</p>
-      ) : (
-        <ul className="list-unstyled mb-2">
-          {comments.map((comment) => (
-            <li key={comment.id} className="small mb-1">
-              <span className="text-secondary">{comment.created_at}</span>{' '}
-              <Markdown source={comment.body} breaks />
-            </li>
-          ))}
-        </ul>
-      )}
-      <form className="d-flex gap-2" onSubmit={(event) => void add(event)}>
-        <label className="visually-hidden" htmlFor={`comment-${taskId}`}>
-          {tr('Comment')}
-        </label>
-        <input
-          id={`comment-${taskId}`}
-          className="form-control form-control-sm"
-          value={draft}
-          placeholder={tr('Add a comment')}
-          maxLength={8000}
-          onChange={(event) => setDraft(event.target.value)}
-        />
-        <button
-          className="btn btn-sm btn-outline-primary"
-          type="submit"
-          disabled={busy || sending || !draft.trim()}
+        <code className="small text-secondary">{task.key}</code>
+        <Link
+          to={`/projects/${projectId}/tasks/${task.id}`}
+          className="flex-grow-1 text-decoration-none"
         >
-          {tr('Add')}
-        </button>
-      </form>
-    </div>
+          {task.title}
+        </Link>
+        <span className={`badge ${statusBadge(task.status)}`}>{statusLabel(task.status)}</span>
+        <span className={`badge ${priorityBadge(task.priority)}`}>
+          {priorityLabel(task.priority)}
+        </span>
+        {task.due_on ? (
+          <span className="small text-secondary text-nowrap">
+            <i className="bi bi-calendar-event me-1" aria-hidden="true" />
+            {task.due_on}
+          </span>
+        ) : null}
+        {task.labels.map((label) => (
+          <span key={label.id} className="badge text-bg-secondary">
+            {label.name}
+          </span>
+        ))}
+        {task.comment_count ? (
+          <span
+            className="small text-secondary text-nowrap"
+            title={tr('{{count}} comments', { count: task.comment_count })}
+          >
+            <i className="bi bi-chat-dots me-1" aria-hidden="true" />
+            {task.comment_count}
+          </span>
+        ) : null}
+        {group ? <span className="badge text-bg-light border">{group}</span> : null}
+      </div>
+    </li>
   );
 }
 
 function StatusBoard({
   tasks,
   groups,
-  busy,
   projectId,
-  onRun,
 }: {
   tasks: ProjectTask[];
   groups: ProjectGroup[];
-  busy: boolean;
   projectId: string;
-  onRun: (work: () => Promise<ProjectBoard | void>) => Promise<void>;
 }) {
-  const columns = Object.keys(TASK_STATUS).filter(
-    (status) => status !== 'dropped',
-  ) as ProjectTaskStatus[];
+  const columns = TASK_STATUSES.filter((status) => status !== 'dropped');
   return (
     <div className="row g-3 mb-3">
       {columns.map((status) => {
@@ -1065,7 +764,7 @@ function StatusBoard({
           <div className="col-12 col-lg-4" key={status}>
             <div className="card h-100">
               <div className="card-header d-flex align-items-center">
-                <strong className="me-auto">{tr(TASK_STATUS[status])}</strong>
+                <strong className="me-auto">{statusLabel(status)}</strong>
                 <span className="badge text-bg-secondary">{column.length}</span>
               </div>
               <div className="card-body">
@@ -1074,17 +773,34 @@ function StatusBoard({
                 ) : (
                   <ul className="list-unstyled mb-0">
                     {column.map((task) => (
-                      <TaskRow
-                        key={task.id}
-                        task={task}
-                        groups={groups}
-                        busy={busy}
-                        projectId={projectId}
-                        first
-                        last
-                        onMove={() => undefined}
-                        onRun={onRun}
-                      />
+                      <li key={task.id} className="mb-2">
+                        <Link
+                          to={`/projects/${projectId}/tasks/${task.id}`}
+                          className="d-block text-decoration-none"
+                        >
+                          <code className="small text-secondary me-1">{task.key}</code>
+                          {task.title}
+                        </Link>
+                        <div className="d-flex flex-wrap gap-1 mt-1">
+                          <span className={`badge ${priorityBadge(task.priority)}`}>
+                            {priorityLabel(task.priority)}
+                          </span>
+                          {task.due_on ? (
+                            <span className="small text-secondary">{task.due_on}</span>
+                          ) : null}
+                          {groupName(groups, task.group_id) ? (
+                            <span className="badge text-bg-light border">
+                              {groupName(groups, task.group_id)}
+                            </span>
+                          ) : null}
+                          {task.comment_count ? (
+                            <span className="small text-secondary">
+                              <i className="bi bi-chat-dots me-1" aria-hidden="true" />
+                              {task.comment_count}
+                            </span>
+                          ) : null}
+                        </div>
+                      </li>
                     ))}
                   </ul>
                 )}

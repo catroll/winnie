@@ -3,26 +3,14 @@ import type { FormEvent } from 'react';
 import { Link } from 'react-router-dom';
 
 import { api } from '../api/client';
-import type {
-  ProjectList,
-  ProjectTask,
-  ProjectTaskPriority,
-  ProjectTaskStatus,
-} from '../api/types';
+import type { ProjectList, ProjectTask } from '../api/types';
 import { EmptyState, ErrorBlock, LoadingBlock } from '../components/AsyncContent';
 import { PageHeader } from '../components/PageHeader';
 import { tr } from '../i18n';
 import { useApi } from '../lib/hooks';
+import { PRIORITIES, priorityLabel, statusLabel } from '../lib/projects';
 
 const STATE = ['open', 'done', 'all'] as const;
-const PRIORITIES: ProjectTaskPriority[] = ['P0', 'P1', 'P2', 'P3', 'none'];
-
-const TASK_STATUS: Record<ProjectTaskStatus, string> = {
-  todo: 'To do',
-  doing: 'Doing',
-  done: 'Done',
-  dropped: 'Dropped',
-};
 
 /**
  * Every task from every project in one list.
@@ -202,7 +190,11 @@ export function AllTasksPage() {
                           </Link>
                         </td>
                         <td>
-                          <Link to={`/projects/${task.project_id}`}>{task.title}</Link>
+                          <Link
+                            to={`/projects/${task.project_id}/tasks/${task.id}`}
+                          >
+                            {task.title}
+                          </Link>
                           {task.comment_count ? (
                             <span className="text-secondary small">
                               {' '}
@@ -210,8 +202,10 @@ export function AllTasksPage() {
                             </span>
                           ) : null}
                         </td>
-                        <td className="small">{tr(TASK_STATUS[task.status])}</td>
-                        <td className="small">{task.priority === 'none' ? '-' : task.priority}</td>
+                        <td className="small">{statusLabel(task.status)}</td>
+                        <td className="small">
+                          {task.priority === 'none' ? '-' : priorityLabel(task.priority)}
+                        </td>
                         <td className="small">{task.due_on || '-'}</td>
                         <td>
                           {task.labels.map((item) => (

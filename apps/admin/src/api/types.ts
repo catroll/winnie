@@ -1565,8 +1565,45 @@ export interface ProjectComment {
   created_at: string;
 }
 
+/** One recorded change: the field is `kind`, the values are as displayed. */
+export interface ProjectTaskEvent {
+  id: string;
+  task_id: string;
+  kind: ProjectTaskEventKind;
+  from_value: string;
+  to_value: string;
+  created_at: string;
+}
+
+export type ProjectTaskEventKind =
+  | 'created'
+  | 'status'
+  | 'priority'
+  | 'due'
+  | 'group'
+  | 'title'
+  | 'notes'
+  | 'labels'
+  | 'deleted'
+  | 'restored';
+
+/**
+ * A comment or a change, already in time order. The console renders the same
+ * one stream for both, which is what the reader needs.
+ */
+export interface ProjectActivityEntry {
+  id: string;
+  kind: 'comment' | ProjectTaskEventKind;
+  body: string;
+  from_value: string;
+  to_value: string;
+  created_at: string;
+}
+
 export interface ProjectTaskDetail extends ProjectTask {
   comments: ProjectComment[];
+  events: ProjectTaskEvent[];
+  activity: ProjectActivityEntry[];
 }
 
 export interface ProjectGroup {

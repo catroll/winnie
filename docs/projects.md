@@ -3,7 +3,9 @@
 Status: done, and this is the host's task board since 2026-12-08. The store
 covers keys with older ids resolvable, labels, comments, search, a 30-day trash
 and machine tokens; the console shows them; `eqr-task` drives them from a
-shell. The migration off Vikunja, the measured data and the cutover gates are
+shell. Since 2026-12-10 the console keeps a task's history (field changes
+recorded by the API, merged with comments) and edits a task only on its own
+page. The migration off Vikunja, the measured data and the cutover gates are
 in [projects-vikunja-migration.md](./projects-vikunja-migration.md); the old
 instance is kept read-only for 30 days as the rollback.
 
@@ -38,6 +40,7 @@ Project
     labels[]                        # names, created on first use
     deleted_at null                 # non-null is the trash
     comments[]                      # append-only evidence
+    events[]                        # recorded changes, shown beside comments
   TaskAlias                         # H-038 -> a task, for ids quoted earlier
 ```
 
@@ -93,6 +96,20 @@ cannot carry two forms of the same name.
 a key quoted before the number was allocated keeps working. Two projects may hold
 the same old id; the prefix in the reference picks the project.
 
+**Every change to a task is recorded.** `project_task_events` stores the field
+(`status`, `priority`, `due`, `group`, `title`, `notes`, `labels`, `created`,
+`deleted`, `restored`) and the value before and after, as displayed. The event
+stores the field and the two values, never a rendered sentence: the console
+words it with `tr()`, `eqr-task` words it in English. Send the values a task
+already has and no event is written, so a repeated save leaves the history
+alone. Existing tasks start with no history — their past edits were never
+recorded, and backfilling them would invent facts.
+
+**The detail response merges the two trails.** `activity` is comments and events
+in time order, with `kind: "comment"` for one and the event kind for the other.
+`comments` and `events` stay separate for a caller that wants one kind only.
+`eqr-task show` prints the merged list.
+
 A task cannot move to a group in another project. The group id has to belong to
 the project in the URL.
 
@@ -114,7 +131,7 @@ on). Without it the routes answer 503.
 | DELETE | `/projects/{id}/groups/{group_id}` | Delete the group; its tasks return to the backlog. |
 | POST | `/projects/{id}/groups/reorder` | Body: `{"ids": [...]}` every group once. |
 | POST | `/projects/{id}/tasks` | Append a task. `group_id` null is the backlog. |
-| GET | `/projects/{id}/tasks/{task_id}` | One task with its comments. |
+| GET | `/projects/{id}/tasks/{task_id}` | One task with its comments, its events and the merged `activity`. |
 | PATCH | `/projects/{id}/tasks/{task_id}` | Title, notes, status, priority, `due_on`, `group_id`, `labels`. A null `group_id` moves it to the backlog. |
 | DELETE | `/projects/{id}/tasks/{task_id}` | Move the task to the trash. |
 | POST | `/projects/{id}/tasks/{task_id}/restore` | Put a trashed task back. |
@@ -124,7 +141,7 @@ on). Without it the routes answer 503.
 | POST | `/projects/{id}/tasks/{task_id}/comments` | Append a comment. |
 | POST | `/projects/{id}/tasks/reorder` | Body: `group_id` (null for the backlog) and `ids`. |
 | GET | `/tasks` | Filter across projects: `project`, `status` (`open`/`done`/`all`), `label` (repeatable, AND), `priority`, `due_before`, `search`, `limit`. Each row carries `project_name` and `project_identifier`, so the slice is readable without a second lookup. |
-| GET | `/tasks/{ref}` | One task by UUID, key (`H-27`) or older alias (`H-038`). |
+| GET | `/tasks/{ref}` | One task by UUID, key (`H-27`) or older alias (`H-038`), with the same trail. |
 | GET | `/labels` | The owner's label vocabulary. |
 | POST | `/labels` | Create a label. |
 | PATCH | `/labels/{label_id}` | Rename or recolour. |
@@ -140,11 +157,17 @@ Workspace → Projects. The list hides archived projects until "Show archived",
 and each card shows the key prefix. A project page edits the name, summary, key
 prefix, kind and status, then shows the backlog and each group.
 
-A task row shows its key, and lets the owner change status, priority, due date
-and group, attach labels (comma separated, created on first use) and open the
-comment trail. Notes are edited in a textarea and rendered as markdown when the
-editor is closed — through `Markdown.tsx`, which never inserts HTML, so a
-`<script>` in an imported description is displayed as text rather than run.
+A task row in the list is read-only: it carries the key, status, priority, due
+date, labels, group and comment count — enough to choose a task — and nothing
+that changes it. Clicking the title opens the task page at
+`/projects/{projectId}/tasks/{taskId}`. That page shows the description, the
+facts and the history (changes and comments in one stream), and nothing on it
+is editable until "Edit" is pressed; Save applies the edit and Cancel discards
+it. Only there can a task be deleted.
+
+Descriptions and comments render through `Markdown.tsx`, which never inserts
+HTML, so a `<script>` in an imported description is displayed as text rather
+than run.
 
 The List/Board toggle switches between the grouped layout and three columns by
 status. Both render the same tasks from the same response, so the count above

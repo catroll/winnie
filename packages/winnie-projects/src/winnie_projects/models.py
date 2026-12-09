@@ -13,6 +13,9 @@ Three shapes exist so the board can replace a separate task server:
   resolvable.
 * ``project_labels``/``project_task_labels`` and ``project_task_comments`` hold
   the tag and evidence trail the workflow depends on.
+* ``project_task_events`` records what changed on a task (status, priority,
+  due date, group, labels, title, description) so the history a reader needs
+  sits next to the comments instead of being overwritten by the next edit.
 * ``deleted_at`` makes a delete recoverable for a while instead of immediate.
 """
 
@@ -44,6 +47,21 @@ TASK_STATUSES = ("todo", "doing", "done", "dropped")
 # from "P3": the board's own convention is P0..P3, and a task with no priority
 # must not silently become the least urgent one.
 TASK_PRIORITIES = ("P0", "P1", "P2", "P3", "none")
+# What the history beside a task's comments can record. ``comment`` is not
+# here: comments keep their own table, and the service merges both into the
+# timeline a reader sees.
+TASK_EVENT_KINDS = (
+    "created",
+    "status",
+    "priority",
+    "due",
+    "group",
+    "title",
+    "notes",
+    "labels",
+    "deleted",
+    "restored",
+)
 
 
 def utcnow() -> datetime:
@@ -200,6 +218,36 @@ class TaskComment(Base):
     )
     user_id: Mapped[str] = mapped_column(String(128))
     body: Mapped[str] = mapped_column(Text)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class TaskEvent(Base):
+    """One recorded change to a task, for the history beside its comments.
+
+    The row stores the field and the two values, never a rendered sentence:
+    the console is bilingual, so the wording belongs to the reader's language
+    (``tr()`` in the console, plain English in ``eqr-task``). Values are the
+    names the field had at the time — a group's name stays readable after the
+    group is gone, which is the point of keeping history.
+    """
+
+    __tablename__ = "project_task_events"
+    __table_args__ = (
+        Index("ix_project_task_events_task", "task_id", "created_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    task_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("project_tasks.id", ondelete="CASCADE")
+    )
+    user_id: Mapped[str] = mapped_column(String(128))
+    # One of TASK_EVENT_KINDS. The field is the kind, not a second column: a
+    # status change and a title change have nothing in common but the wording.
+    kind: Mapped[str] = mapped_column(String(16))
+    # The value before and after, as displayed. Both are "" where the field
+    # had no value; an empty to_value with a non-empty from_value is a clear.
+    from_value: Mapped[str] = mapped_column(Text, default="")
+    to_value: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
