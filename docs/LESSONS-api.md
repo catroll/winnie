@@ -143,6 +143,11 @@ OpenAI / Anthropic 透明代理落地时的踩坑与约定。
    dual-stack wildcard there), and Node's `listen("::")` is already dual-stack
    for Vite. Prove it with `ss -ltn` (`*:port`) plus `curl 127.0.0.1`,
    `curl [::1]`, and the LAN address.
+   **Settled on IPv4 (2026-12-10).** The API unit, the admin unit, the Makefile
+   and `scripts/services.sh` all use `127.0.0.1` now: restarting the API under
+   the unit (`--host 127.0.0.1`) made the dev proxy's `[::1]` target answer 502
+   until the admin unit was reinstalled with the IPv4 target. Check both units
+   after a restart — `curl http://127.0.0.1:5173/healthz` — not just the API.
 6. **Follow-up.** The live recovery process was started without `--reload`.
    Restore the normal `make api` reload path only after `uv sync` and a clean
    `/healthz` check; a reload child that crashes on import leaves a listening

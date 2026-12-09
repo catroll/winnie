@@ -37,9 +37,10 @@ ADMIN_PORT ?= 5173
 INDEX_HOST ?= 127.0.0.1
 INDEX_PORT ?= 8790
 # The admin dev server proxies its API prefixes to this address. The API binds
-# `::`, and that listener is IPv6-only, so the proxy must use the IPv6 loopback;
-# 127.0.0.1 answers ECONNREFUSED (docs/LESSONS-api.md, host family mismatch).
-ADMIN_API_TARGET ?= http://[::1]:$(API_PORT)
+# 127.0.0.1 (API_HOST above, and the same address Caddy proxies to), so the
+# proxy must use the IPv4 loopback: [::1] answers ECONNREFUSED (LESSONS-api.md,
+# host family mismatch).
+ADMIN_API_TARGET ?= http://127.0.0.1:$(API_PORT)
 # $HOME/.cache is read-only here, so keep the uv cache in the checkout.
 UV_CACHE_DIR ?= $(ROOT)/.cache/uv
 

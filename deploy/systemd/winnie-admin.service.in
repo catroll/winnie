@@ -18,7 +18,7 @@ Wants=network-online.target winnie-api.service
 Type=simple
 WorkingDirectory=@ROOT@/apps/admin
 # Vite proxies /api and /healthz here; keep it in step with the API port.
-Environment=VITE_API_PROXY_TARGET=http://[::1]:8000
+Environment=VITE_API_PROXY_TARGET=http://127.0.0.1:8000
 # The user manager's PATH may not include node; the vite shim needs it.
 Environment=PATH=/usr/local/bin:/usr/bin:/bin
 # Development only, loopback: the public console is the built dist served by

@@ -148,10 +148,11 @@ Operational notes:
   daemon still reloads its config file without a restart.
 - Ports in the templates are the documented defaults. Changing one means editing
   the tracked template and reinstalling. The admin unit sets
-  `VITE_API_PROXY_TARGET=http://[::1]:8000` because the API's `::` listener is
-  IPv6-only (see [LESSONS-api.md](./LESSONS-api.md), host family mismatch); the
-  Makefile and `scripts/services.sh` use the same loopback for the detached
-  console.
+  `VITE_API_PROXY_TARGET=http://127.0.0.1:8000`, the address the API binds and
+  Caddy proxies to; the Makefile and `scripts/services.sh` default to the same
+  loopback for the detached console. An install that still points at `[::1]`
+  answers 502 through the dev proxy (see [LESSONS-api.md](./LESSONS-api.md),
+  host family mismatch).
 - Logs go to the journal: `journalctl --user -u winnie-api -f` (same for
   `winnie-index`, `winnie-admin`).
 - `Restart=always` replaces `scripts/watchdog.py` for these three: systemd
