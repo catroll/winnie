@@ -122,9 +122,11 @@ dependencies {
 
 // Robolectric keeps its SDK jars and download lock under user.home. Build
 // sandboxes (and CI images with a read-only home) cannot write there, so give
-// the test JVM a writable home inside the build directory.
+// the test JVM a writable home inside the Android project. Both APK modules
+// share it: the instrumented android-all jar is over 200 MB, and a per-module
+// home would download it twice.
 tasks.withType<Test>().configureEach {
-    val testHome = layout.buildDirectory.dir("test-home").get().asFile
+    val testHome = rootProject.layout.projectDirectory.dir(".test-home").asFile
     doFirst { testHome.mkdirs() }
     systemProperty("user.home", testHome.absolutePath)
     // Robolectric reflects into java.io/java.nio and jdk.internal.access.

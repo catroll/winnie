@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<lint>
+    <!--
+      Lint asks for `mipmap-anydpi` because minSdk is 26, but renaming the
+      folder made AAPT2 report `mipmap/ic_launcher` as missing with this AGP
+      version. The explicit v26 qualifier is correct for an adaptive icon;
+      suppressing a misleading suggestion is cheaper than a broken launcher.
+    -->
+    <issue id="ObsoleteSdkInt">
+        <ignore path="src/main/res/mipmap-anydpi-v26" />
+    </issue>
+</lint>

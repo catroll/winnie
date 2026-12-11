@@ -3,8 +3,9 @@
 Status: **proposal for the full layer; P0 and a first P1 slice are implemented**
 in [`packages/winnie-senses`](../packages/winnie-senses) — capture and retention,
 person/object detection with masks, continuous camera audio with a switch, and
-replay through the console and the Android client. Zones, pose, wake-word audio
-and the state signals are still open. Last updated: 2026-12-08.
+replay through the console, the Android client and a separate camera-monitor
+APK. Zones, pose, wake-word audio and the state signals are still open. Last
+updated: 2026-12-11.
 
 The owner wants cameras and microphones in the rooms as Winnie's eyes and ears,
 and contact that does not stop when the phone is in a pocket. This document is

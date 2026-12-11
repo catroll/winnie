@@ -10,6 +10,43 @@ recorded minutes, and Account holds the notification stream, the remembered
 password and sign-out. It contains no AI
 logic: the FastAPI `/api/v1` contract is the source of truth.
 
+## Two APKs
+
+The Gradle project builds two independent applications. They share the version
+catalog and the Robolectric test home, and no source code:
+
+| APK | Module | `applicationId` | Contains | Debug size |
+|---|---|---|---|---|
+| Assistant client | `:app` | `dev.winnie.app` | chat, meetings, phone sync, push, the camera tab and the wake word | ~75 MB |
+| **Monitor** | `:monitor` | `dev.winnie.monitor` | sign-in and the room camera only | ~13 MB |
+
+The monitor is for the phone or tablet that watches a room. It is a separate
+install, so it can sit beside the assistant client on the same device, and it
+asks for `INTERNET` and nothing else: no microphone, no wake word, no phone-data
+permissions and no background service. Both apps use their own Keystore alias,
+so signing in to one does not sign in to the other.
+
+What the monitor does:
+
+- Sign in to the same Winnie server, with the address, username and password
+  remembered (AES/GCM, key in the Android Keystore) exactly as in the assistant
+  client.
+- The live frame, polled as one authenticated JPEG every half second; the
+  source itself is 3 fps. It shows the daemon's activity, people count, free
+  disk and the frame's own clock, so a frozen frame does not look live.
+- The monitoring switch, with a confirmation before turning off: the daemon
+  releases the camera and records nothing until it is turned back on.
+- **Recordings**: every day that has clips, every minute of the selected day
+  with its time, people count, static/partial badges and size, and playback of
+  the selected minute from a downloaded MP4. The newest 12 downloaded minutes
+  stay in the cache; older ones are pruned.
+- Keep the screen on, on by default, switchable from the overflow menu.
+- English and Simplified Chinese, following the system locale.
+
+It is a viewer, not an NVR: there is no local recording, no background
+recording and no push. Live polling stops when the activity is not started, so
+putting the device down does not keep the radio or the decoder running.
+
 ## What works
 
 - Sign in, or create the first account. The username and password are
@@ -264,6 +301,20 @@ The debug APK is signed with the debug key; install it with
 `adb install -r app/build/outputs/apk/debug/app-debug.apk`. The release build is
 unsigned, and shrinking/obfuscation is not enabled yet.
 
+The monitor needs no wake-word library and no phone permissions, so it builds
+with one target and without the 47 MB AAR:
+
+```bash
+make android-monitor
+# apps/android/monitor/build/outputs/apk/debug/monitor-debug.apk
+adb install -r apps/android/monitor/build/outputs/apk/debug/monitor-debug.apk
+```
+
+Both targets read `WINNIE_PUBLIC_URL` from `apps/api/.env` (when present) and
+bake it in as the default server address. The monitor is also a normal Gradle
+module, so `./gradlew :monitor:assembleDebug` works when the environment is
+already configured.
+
 ## Run against the backend
 
 Start the API with accounts and meetings enabled. For a credential-free demo,
@@ -328,6 +379,7 @@ older versions the system locale is the only control.
 
 ```bash
 ./gradlew :app:testDebugUnitTest
+./gradlew :monitor:testDebugUnitTest
 ```
 
 - `WinnieApiTest` — request/response handling against an in-process HTTP server,
@@ -369,6 +421,20 @@ older versions the system locale is the only control.
   runs register → create → upload → transcribe → transcript → minutes → delete
   against a real backend using the app's own HTTP client
 
+The monitor has its own suite, because it shares no code with the client:
+
+- `MonitorApiTest` — login, the senses endpoints, bearer headers, the exact
+  clip query encoding and raw JPEG/MP4 bodies against an in-process HTTP server
+- `SecureStoresTest` — token and remembered password round-trip, an unreadable
+  payload is deleted, server address normalisation, screen-on default
+- `SessionManagerTest` — sign-in stores the token and credentials, a failed
+  attempt keeps the old pair, restore/expiry and logout
+- `LoginScreenTest` — Robolectric render and interaction of the real form
+- `StringResourceParityTest` — every English key and format argument exists in
+  Chinese
+- `MonitorScreenshotTest` — renders login and the live view at 360×800 dp into
+  `monitor/build/screenshots/`
+
 ```bash
 WINNIE_ANDROID_BASE_URL=http://[::1]:8000 \
   ./gradlew :app:testDebugUnitTest --rerun
@@ -402,6 +468,17 @@ The signed-in shell owns the bottom bar and the four tabs; a detail screen is a
 full-screen route with no bar, chosen by `rememberSaveable` state rather than a
 navigation library. The back stack is four overlays deep at most, so a graph
 would be more machinery than the screen set needs.
+
+The monitor module is deliberately flat:
+
+```text
+monitor/src/main/java/dev/winnie/monitor/
+├── data/       auth + senses client, session, Keystore token/credential stores
+└── ui/
+    ├── MonitorRoot.kt   login gate
+    ├── login/           sign-in and remembered credentials
+    └── camera/          live view, monitoring switch, recorded minutes
+```
 
 Recording stops when the activity is destroyed; the follow-up is a foreground
 service. Transcription uses the file-first API, so the backend's job backend

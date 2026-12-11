@@ -60,7 +60,7 @@ ANDROID_USER_HOME ?= $(ROOT)/.android-user
 JAVA_HOME ?= $(shell readlink -f "$$(command -v java)" 2>/dev/null | sed 's:/bin/java$$::')
 
 .DEFAULT_GOAL := help
-.PHONY: help audio-check api android android-kws admin admin-build start stop restart status watchdog watchdog-once news-fetch index-init index-dry index-build index-serve index-status index-search index-skill index-test index-eval cite-check schedule schedule-test schedule-skill calendar-test calendar-install calendar-check calendar-status calendar-relay calendar-backup calendar-backup-check senses senses-test senses-service senses-service-check stack-service stack-service-check stack-service-status
+.PHONY: help audio-check api android android-monitor android-kws admin admin-build start stop restart status watchdog watchdog-once news-fetch index-init index-dry index-build index-serve index-status index-search index-skill index-test index-eval cite-check schedule schedule-test schedule-skill calendar-test calendar-install calendar-check calendar-status calendar-relay calendar-backup calendar-backup-check senses senses-test senses-service senses-service-check stack-service stack-service-check stack-service-status
 
 help: ## Show this help
 	@printf 'Winnie developer commands\n\n'
@@ -185,6 +185,35 @@ android: ## Build the debug APK at apps/android/app/build/outputs/apk/debug/
 	ANDROID_USER_HOME='$(ANDROID_USER_HOME)' \
 	JAVA_HOME='$(JAVA_HOME)' \
 	./gradlew :app:assembleDebug --console=plain; \
+	status=$$?; \
+	if [ $$status -eq 0 ]; then \
+		bash '$(ROOT)/scripts/report-apk.sh' "$$apk" "$$before" || exit $$?; \
+	fi; \
+	exit $$status
+
+# The monitor app shares the assistant client's Gradle project and version
+# catalog but none of its code: only sign-in and the room camera are compiled,
+# so it needs no wake-word AAR and no phone-data permissions.
+android-monitor: ## Build the standalone camera-monitor debug APK
+	@test -d '$(JAVA_HOME)' || { printf 'error: JAVA_HOME not found: %s\n' '$(JAVA_HOME)' >&2; exit 1; }
+	@test -d '$(ANDROID_HOME)' || { printf 'error: Android SDK not found: %s\n' '$(ANDROID_HOME)' >&2; printf '       set ANDROID_HOME or install the SDK\n' >&2; exit 1; }
+	@mkdir -p '$(BUILD_HOME)' '$(GRADLE_USER_HOME)' '$(ANDROID_USER_HOME)'
+	@if [ ! -f '$(ANDROID_DIR)/local.properties' ]; then \
+		printf 'sdk.dir=%s\n' '$(ANDROID_HOME)' > '$(ANDROID_DIR)/local.properties'; \
+	fi
+	@apk='$(ANDROID_DIR)/monitor/build/outputs/apk/debug/monitor-debug.apk'; \
+	before=$$(stat -c %Y "$$apk" 2>/dev/null); \
+	before=$${before:-0}; \
+	cd '$(ANDROID_DIR)' && \
+	if [ -f '$(ENV_FILE)' ]; then set -a; . '$(ENV_FILE)'; set +a; fi; \
+	printf 'Default server URL: %s\n' "$${WINNIE_PUBLIC_URL:-http://10.0.2.2:8000}"; \
+	HOME='$(BUILD_HOME)' \
+	GRADLE_USER_HOME='$(GRADLE_USER_HOME)' \
+	ANDROID_HOME='$(ANDROID_HOME)' \
+	ANDROID_SDK_ROOT='$(ANDROID_HOME)' \
+	ANDROID_USER_HOME='$(ANDROID_USER_HOME)' \
+	JAVA_HOME='$(JAVA_HOME)' \
+	./gradlew :monitor:assembleDebug --console=plain; \
 	status=$$?; \
 	if [ $$status -eq 0 ]; then \
 		bash '$(ROOT)/scripts/report-apk.sh' "$$apk" "$$before" || exit $$?; \

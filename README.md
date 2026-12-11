@@ -172,6 +172,7 @@ make restart    # stop, then start all managed services
 make stack-service        # install/refresh the systemd user units instead
 make stack-service-check  # diff installed units against git
 make android    # debug APK for the Android client
+make android-monitor      # standalone room-camera APK
 make news-fetch # collect news material to /tmp/winnie-news-material.json
 make help       # targets and overridable variables
 ```

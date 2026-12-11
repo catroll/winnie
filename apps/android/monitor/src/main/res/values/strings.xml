@@ -1,0 +1,81 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  English is the default resource set; values-zh/strings.xml is the Chinese
+  translation and must keep every key. The app follows the system locale.
+-->
+<resources>
+
+    <string name="app_name">Winnie Monitor</string>
+
+    <!-- Shared -->
+    <string name="common_back">Back</string>
+    <string name="common_refresh">Refresh</string>
+    <string name="common_cancel">Cancel</string>
+
+    <!-- Monitor -->
+    <string name="monitor_title">Monitor</string>
+    <string name="monitor_live">Live view</string>
+    <string name="monitor_waiting">Waiting for the camera…</string>
+    <string name="monitor_activity_away">Nobody around</string>
+    <string name="monitor_activity_still">Someone is here</string>
+    <string name="monitor_activity_moving">Someone is moving</string>
+    <string name="monitor_disk_free">Disk free %1$s</string>
+    <string name="monitor_not_available">The camera is not available.</string>
+    <string name="monitor_live_badge">LIVE</string>
+    <string name="monitor_keep_screen_on">Keep the screen on</string>
+    <string name="monitor_sign_out">Sign out</string>
+    <string name="monitor_more">More actions</string>
+
+    <!-- History -->
+    <string name="monitor_history">Recordings</string>
+    <string name="monitor_no_days">No recordings yet</string>
+    <string name="monitor_no_clips">No clips for this day</string>
+    <string name="monitor_play">Play</string>
+    <string name="monitor_static">Static</string>
+    <string name="monitor_partial">Partial</string>
+    <string name="monitor_select_clip">Select a minute below</string>
+
+    <!-- Monitoring switch -->
+    <string name="monitor_off">Monitoring is off</string>
+    <string name="monitor_off_hint">The camera is released and nothing is recorded.</string>
+    <string name="monitor_turn_off">Turn off monitoring</string>
+    <string name="monitor_turn_on">Turn on monitoring</string>
+    <string name="monitor_turn_off_title">Turn off monitoring?</string>
+    <string name="monitor_turn_off_message">The camera stops recording until you turn it back on.</string>
+
+    <!-- Login -->
+    <string name="login_tagline">Sign in to watch the room camera.</string>
+    <string name="login_server">Server address</string>
+    <string name="login_server_hint">Default: %1$s. Change it for your network.</string>
+    <string name="login_username">Username</string>
+    <string name="login_password">Password</string>
+    <string name="login_show_password">Show password</string>
+    <string name="login_hide_password">Hide password</string>
+    <string name="login_remember">Remember username and password</string>
+    <string name="login_remember_hint">Saved encrypted on this phone; turn it off to forget them.</string>
+    <string name="login_sign_in">Sign in</string>
+    <string name="login_create_account">Create account</string>
+    <string name="login_switch_register">Create the first account</string>
+    <string name="login_switch_login">I already have an account</string>
+    <string name="login_need_server">Enter the Winnie server address.</string>
+    <string name="login_need_username">Enter a username.</string>
+    <string name="login_need_password">Enter a password.</string>
+    <string name="login_need_password_length">Passwords need at least 8 characters.</string>
+
+    <!-- Errors -->
+    <string name="error_invalid_credentials">Invalid username or password.</string>
+    <string name="error_too_many_attempts">Too many attempts. Try again in a few minutes.</string>
+    <string name="error_http_status">The server returned HTTP %1$d.</string>
+    <string name="error_server_not_found">Server not found. Check the address.</string>
+    <string name="error_could_not_connect">Could not connect to the server. Check the address and that Winnie is running.</string>
+    <string name="error_timeout">The server took too long to respond.</string>
+    <string name="error_network">Network error.</string>
+    <string name="session_restore_failed">Could not restore the session: %1$s</string>
+    <string name="session_expired">The session expired. Sign in again.</string>
+
+    <plurals name="monitor_people">
+        <item quantity="one">%1$d person</item>
+        <item quantity="other">%1$d people</item>
+    </plurals>
+
+</resources>

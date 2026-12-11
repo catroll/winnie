@@ -12,7 +12,7 @@ the admin/operator route inventory are in [admin-api.md](./admin-api.md).
 | **API** | `127.0.0.1:8000` (behind Caddy) | Model gateway, accounts, meetings, assistant, index proxy, admin API | Always |
 | **Document index** | `127.0.0.1:8790` | `winnie-index` HTTP API and MCP: search, read, status, admin endpoints | Knowledge recall, console Knowledge page |
 | **Admin console** | `127.0.0.1:5173` | Vite dev server for local development; the public console is the built `apps/admin/dist` served by Caddy | Browser management UI |
-| **Room camera** | `127.0.0.1:8077` | `winnie-roomd`: the only process that opens `/dev/video0` — capture, retention, detection and MP4 replay; the API proxies it under `/api/v1/senses` | Console Camera page, Android Camera tab |
+| **Room camera** | `127.0.0.1:8077` | `winnie-roomd`: the only process that opens `/dev/video0` — capture, retention, detection and MP4 replay; the API proxies it under `/api/v1/senses` | Console Camera page, Android Camera tab, Winnie Monitor APK |
 | **arq worker** | no listening port | Background meeting jobs and retention cleanup | Only when `jobs.backend: arq` |
 | **Redis** | `127.0.0.1:6379` | arq queue and job state | Only with the arq worker |
 | **PostgreSQL** | `127.0.0.1:5432` | Production database | Optional; SQLite is the local default |

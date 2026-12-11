@@ -22,3 +22,7 @@ dependencyResolutionManagement {
 
 rootProject.name = "Winnie"
 include(":app")
+// The camera monitor is a separate APK: it ships only sign-in and the room
+// camera, so it can be installed next to the assistant client without the
+// wake-word library, phone permissions or a 70 MB download.
+include(":monitor")
