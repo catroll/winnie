@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from pathlib import Path
 
@@ -399,6 +400,9 @@ async def test_deactivation_and_password_reset_revoke_sessions(
         await account_client.get("/api/v1/auth/me", headers=bob_headers)
     ).status_code == 401
     assert (await _login(account_client, "bob")).status_code == 401
+    # The failed attempt freezes this address for a second; wait it out rather
+    # than reaching into the throttle table from a role test.
+    await asyncio.sleep(1.1)
     assert (await _login(account_client, "bob", new_password)).status_code == 200
 
     # Re-login with the new password to get a session that deactivation revokes.
@@ -418,6 +422,7 @@ async def test_deactivation_and_password_reset_revoke_sessions(
         await account_client.get("/api/v1/auth/me", headers=fresh_headers)
     ).status_code == 401
     assert (await _login(account_client, "bob", new_password)).status_code == 401
+    await asyncio.sleep(1.1)
 
     activated = await account_client.post(
         f"/api/v1/admin/users/{bob_id}/activate",

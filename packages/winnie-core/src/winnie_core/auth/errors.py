@@ -25,6 +25,19 @@ class LoginLocked(AuthError):
         self.retry_after_seconds = retry_after_seconds
 
 
+class RateLimited(AuthError):
+    """The caller's address exhausted its budget or is serving a backoff.
+
+    The router turns this into ``429`` with ``Retry-After``. The message is
+    deliberately the same for both cases so a client cannot tell a rate cap
+    from a wrong password.
+    """
+
+    def __init__(self, retry_after_seconds: int) -> None:
+        super().__init__("too many authentication attempts from this address")
+        self.retry_after_seconds = retry_after_seconds
+
+
 class UserNotFound(AuthError):
     pass
 

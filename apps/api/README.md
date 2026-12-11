@@ -68,6 +68,16 @@ Failed logins are counted per username; after `auth.login_max_attempts` within
 `auth.login_lockout_seconds` window passes. A successful login clears the
 counter.
 
+The credential routes (`login`, `register`, `oidc/exchange`) also share one
+token bucket per client address, and a wrong password freezes that address for
+1, 4, 9, 16, 25 ... seconds (the square of the consecutive failures). Both a
+drained bucket and a live freeze answer `429` with `Retry-After`. The knobs are
+`auth.ip_rate_limit_burst`, `auth.ip_rate_limit_requests`,
+`auth.ip_rate_limit_window_seconds`, `auth.ip_failure_backoff_max_seconds` and
+`auth.ip_failure_reset_seconds`. Sessions record the address and User-Agent
+that created them; `GET /api/v1/admin/sessions` lists them for an
+administrator, and the console shows them under Administration → Sessions.
+
 Change the password with the current password; this revokes every session, so
 log in again afterwards:
 

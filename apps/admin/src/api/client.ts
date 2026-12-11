@@ -1,4 +1,5 @@
 import type {
+  AdminSessionList,
   AdminUser,
   ErrorIncident,
   ErrorIncidentList,
@@ -875,6 +876,24 @@ export const api = {
         q: params.q,
         role: params.role,
         is_active: params.isActive,
+        limit: params.limit,
+        offset: params.offset,
+      })}`,
+    );
+  },
+
+  adminSessions(params: {
+    q?: string;
+    userId?: string;
+    includeExpired?: boolean;
+    limit?: number;
+    offset?: number;
+  } = {}): Promise<AdminSessionList> {
+    return request<AdminSessionList>(
+      `/api/v1/admin/sessions${queryString({
+        q: params.q,
+        user_id: params.userId,
+        include_expired: params.includeExpired,
         limit: params.limit,
         offset: params.offset,
       })}`,

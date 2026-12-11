@@ -5,7 +5,7 @@ from __future__ import annotations
 import uuid
 from datetime import datetime, timezone
 
-from sqlalchemy import Boolean, DateTime, ForeignKey, Integer, String, Uuid
+from sqlalchemy import Boolean, DateTime, Float, ForeignKey, Integer, String, Uuid
 from sqlalchemy.orm import Mapped, mapped_column
 
 from winnie_core.auth.roles import ROLE_USER
@@ -46,6 +46,11 @@ class AuthSession(Base):
     )
     # Only a SHA-256 hash of the bearer token is stored.
     token_hash: Mapped[str] = mapped_column(String(64), unique=True, index=True)
+    # The address and client string observed when the session was issued. They
+    # answer "which device is signed in", not "is this request allowed"; an
+    # empty value is a session created before this was recorded.
+    ip: Mapped[str | None] = mapped_column(String(64), nullable=True)
+    user_agent: Mapped[str | None] = mapped_column(String(512), nullable=True)
     expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), default=utcnow
@@ -53,6 +58,31 @@ class AuthSession(Base):
     last_used_at: Mapped[datetime | None] = mapped_column(
         DateTime(timezone=True), nullable=True
     )
+
+
+class AuthThrottle(Base):
+    """Per-client-address request budget and failed-login backoff.
+
+    One row per address, created on first use. ``tokens`` is a token bucket:
+    the request is allowed when at least one token is left, and tokens refill
+    at ``ip_rate_limit_requests / ip_rate_limit_window_seconds`` per second.
+    ``failures`` drives the quadratic retry delay after a wrong password; a
+    success or a quiet hour clears it.
+    """
+
+    __tablename__ = "auth_throttles"
+
+    key: Mapped[str] = mapped_column(String(80), primary_key=True)
+    tokens: Mapped[float] = mapped_column(Float, default=0.0)
+    tokens_updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True))
+    failures: Mapped[int] = mapped_column(Integer, default=0)
+    last_failure_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    blocked_until: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
 
 
 class LoginThrottle(Base):

@@ -30,6 +30,7 @@ import { SkillsPage } from './pages/SkillsPage';
 import { TaskDetailPage } from './pages/TaskDetailPage';
 import { TasksPage } from './pages/TasksPage';
 import { UsersPage } from './pages/UsersPage';
+import { SessionsPage } from './pages/SessionsPage';
 
 function HomeRoute() {
   const { isAdmin } = useAuth();
@@ -82,6 +83,7 @@ export function App() {
               <Route path="/index" element={<IndexPage />} />
               <Route path="/errors" element={<ErrorsPage />} />
               <Route path="/users" element={<UsersPage />} />
+              <Route path="/sessions" element={<SessionsPage />} />
             </Route>
             <Route path="*" element={<NotFoundPage />} />
           </Route>

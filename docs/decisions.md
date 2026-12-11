@@ -3193,3 +3193,54 @@ proxy. The secret never reaches the device, and `local_login` stays off.
 Residual risk: the tinyauth account named `admin` resolves to Winnie's `admin`
 by name, exactly as the console's header path already did, so anyone holding
 that tinyauth password can administer Winnie. Keep it strong or rename it.
+
+## Auth calls are budgeted per address, and a session remembers its device (2026-12-12)
+
+**Decision.** The three credential routes — `/auth/login`, `/auth/register` and
+`/auth/oidc/exchange` — share one token bucket per client address, and a wrong
+password freezes that address for 1, 4, 9, 16, 25 ... seconds (the square of the
+consecutive failures, capped at 15 minutes). Both a drained bucket and a live
+freeze answer `429` with `Retry-After`. A session now stores the address and
+User-Agent that created it, and `GET /api/v1/admin/sessions` lists every
+unexpired session for an administrator; the console shows it under
+**Administration → Sessions**.
+
+**Why not only keep the per-username lock?** The `login_throttles` rule is
+per username, so an attacker who walks a username list gets one free attempt
+against each account, and an unauthenticated script can still cost an Argon2
+verification per request. The per-address rule is the one that bounds the work
+a single sender can cause; the username rule stays as a second gate so one
+victim cannot be brute-forced from a thousand addresses.
+
+**Why quadratic, not exponential?** The owner asked for `1, 4, 9, 16, 25 ...`.
+It is a polynomial retry penalty: gentler than `2^n` for the first few failures,
+so a person who mistypes twice waits 5 seconds rather than 3, and steeper than a
+linear rule by the fifth failure. The standard alternative is exponential
+backoff with full jitter; it was not chosen because the owner named this
+sequence, and the cap gives the same operational bound. A successful login
+clears the count, so a forgotten password does not compound across days.
+
+**Why a token bucket and not a fixed window?** A fixed window admits a burst
+twice at the boundary (once at the end of one window, once at the start of the
+next). The bucket refills continuously and needs one row per address, which the
+daily cleanup prunes after seven quiet days.
+
+**Why not record a friendly device name?** A browser or app already sends a
+User-Agent; deriving "Chrome on macOS" from it needs no client change and no new
+header to trust. The raw string is stored (512 bytes) and the label is computed
+on read, so improving the parser rewrites history without a migration. The
+Android apps send OkHttp's default string and therefore appear as "Mobile app"
+until they set their own User-Agent; that is a display limitation, not a
+security one.
+
+**Security and cost.** No paid call: one extra row read/write per credential
+request, and one insert per new address. The row is keyed by the address Caddy
+forwards, which the trusted-proxy middleware has already rewritten; a forged
+`X-Forwarded-For` from a network client only changes the bucket (the API is
+loopback-bound), never the authenticated identity. The list never returns a
+token or a hash. Residual risk: users behind one NAT share a budget, and a
+determined attacker with many addresses is only slowed, not stopped — the
+per-username lock is what keeps a single account from being guessed. Tinyauth
+edge sessions are not in the list: tinyauth stores no device or address, and
+querying its database from the API would couple two services for a field it
+does not have.

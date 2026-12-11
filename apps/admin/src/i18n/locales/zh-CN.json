@@ -1265,5 +1265,18 @@
   "set the due date to {{to}}": "截止日期设为 {{to}}",
   "updated the description": "更新了描述",
   "{{count}} comments": "{{count}} 条评论",
-  "{{count}} entries": "{{count}} 条记录"
+  "{{count}} entries": "{{count}} 条记录",
+  "Sessions": "登录会话",
+  "Signed-in sessions": "登录会话",
+  "One row per signed-in device. Expired sessions are hidden unless you ask for them.": "每个已登录设备一行；过期会话默认隐藏。",
+  "Search accounts": "搜索账号",
+  "Online only": "仅显示在线",
+  "All sessions": "全部会话",
+  "Loading sessions…": "正在加载登录会话…",
+  "No sessions match these filters.": "没有符合条件的会话。",
+  "Last active": "最近活动",
+  "Expires": "过期时间",
+  "Expired": "已过期",
+  "Online": "在线",
+  "Signed in at": "登录时间"
 }

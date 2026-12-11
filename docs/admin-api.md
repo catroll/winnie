@@ -41,6 +41,26 @@ for a normal user.
 Responses never contain `password_hash` or a token. Passwords are generated
 server-side, returned exactly once, and only an Argon2 hash is stored.
 
+## Signed-in sessions
+
+`GET /api/v1/admin/sessions` lists every bearer session that has not expired,
+one row per device, newest activity first. Query parameters: `q` (username or
+display name), `user_id`, `include_expired` (default `false`), `limit` (1-200,
+default 50) and `offset`. Each item carries `id`, `user_id`, `username`,
+`display_name`, `role`, `ip`, `user_agent`, `device`, `created_at`,
+`last_used_at`, `expires_at` and `is_expired`. A normal account gets `403`.
+
+`device` is a display label derived from the stored User-Agent ("Chrome on
+macOS", "Android app"); `ip` is the address seen when the session was issued.
+Neither is a credential, and no token or hash is ever returned. Sessions created
+before the device columns existed keep `ip`/`user_agent` as `null` and show
+"Unknown device" rather than a guessed value.
+
+Only Winnie bearer sessions appear. The console's own edge login is a tinyauth
+session, which stores the account and expiry but no device or address, so it is
+not in this list; ending it happens at the auth portal. The console page is
+**Administration → Sessions**.
+
 A normal user also receives `403` for every route below, even when its feature is
 disabled: the gate is a router-level dependency and runs before the endpoint can
 answer `503`.
@@ -50,6 +70,7 @@ answer `503`.
 | Area | Routes | Gate |
 |---|---|---|
 | Users | `/api/v1/admin/users*` | `admin_required` per route |
+| Signed-in sessions | `GET /api/v1/admin/sessions` | `admin_required` on the route |
 | AI registry | `GET /api/v1/ai/config`; `POST /api/v1/ai/vendors`; `POST /api/v1/ai/vendors/{id}/models/sync`; `PUT /api/v1/ai/vendors/{id}`; `POST/PUT/DELETE /api/v1/ai/integrations*`; `PUT /api/v1/ai/runtime`; `PUT /api/v1/ai/features/{feature}` | router-level `admin_required` |
 | Gateway inspection | `GET /routes` | `admin_required` on the route |
 | Document index proxy | `GET /api/v1/index/status`; `GET/PUT /api/v1/index/config`; `POST /api/v1/index/{search,build,skill}` | router-level `admin_required` |
@@ -90,9 +111,20 @@ data, not the instance:
 | Route | Why it is public |
 |---|---|
 | `GET /healthz`, `GET /readyz` | Liveness and readiness probes. |
-| `POST /api/v1/auth/register` | Bootstrap. The first account can always register even when `auth.allow_registration` is false; later registrations are refused with `403`. |
-| `POST /api/v1/auth/login` | Obtain a session. Rate-limited by `login_throttles`. |
+| `POST /api/v1/auth/register` | Bootstrap. The first account can always register even when `auth.allow_registration` is false; later registrations are refused with `403`. Shares the per-address budget. |
+| `POST /api/v1/auth/login` | Obtain a session. Per-address token bucket; a wrong password also freezes the address for 1, 4, 9, 16 ... seconds. The per-username lock still applies, so changing the username does not help. |
+| `POST /api/v1/auth/oidc/exchange` | Redeem a tinyauth authorization code for a session (the Android app). Mounted only when `auth.oidc` is configured; shares the per-address budget. |
 | `/{route}/{path}` | The model gateway's data plane. It authenticates with a Winnie gateway key, not a console session, and injects the supplier key stored in the AI registry; this is not a console surface and gating it on a session would break non-console clients. |
+
+The credential routes share one token bucket per client address:
+`auth.ip_rate_limit_burst` immediate attempts refilling at
+`auth.ip_rate_limit_requests` per `auth.ip_rate_limit_window_seconds`.
+Exhausting it answers `429` with `Retry-After`, as does retrying during a
+failure freeze. The freeze length is the square of the consecutive failures
+(`1, 4, 9, 16, 25 ...`), capped by `auth.ip_failure_backoff_max_seconds` and
+forgotten after `auth.ip_failure_reset_seconds` of quiet or one successful
+login. The address is the client Caddy forwards in `X-Forwarded-For`; a direct
+loopback call is counted as `127.0.0.1`.
 
 Gateway keys are managed through the console API. Every signed-in account sees
 its own keys; `scope=all` is administrator-only:

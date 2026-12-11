@@ -99,6 +99,29 @@ export interface AdminUserList {
   offset: number;
 }
 
+/** A signed-in device: one live bearer session, never its token. */
+export interface AdminSession {
+  id: string;
+  user_id: string;
+  username: string;
+  display_name: string | null;
+  role: UserRole;
+  ip: string | null;
+  user_agent: string | null;
+  device: string;
+  created_at: string;
+  last_used_at: string | null;
+  expires_at: string;
+  is_expired: boolean;
+}
+
+export interface AdminSessionList {
+  items: AdminSession[];
+  total: number;
+  limit: number;
+  offset: number;
+}
+
 export interface AdminUserCreate {
   username: string;
   display_name?: string | null;

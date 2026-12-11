@@ -84,6 +84,37 @@ class AdminUserListRead(BaseModel):
     offset: int
 
 
+class AdminSessionRead(BaseModel):
+    """One signed-in device, as an operator sees it.
+
+    ``device`` is a display label derived from ``user_agent`` (Chrome on macOS,
+    Android app). ``ip`` is the address observed when the session was issued.
+    Neither is a credential; the token itself is never returned.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
+
+    id: UUID
+    user_id: UUID
+    username: str
+    display_name: str | None = None
+    role: Role
+    ip: str | None = None
+    user_agent: str | None = None
+    device: str
+    created_at: datetime
+    last_used_at: datetime | None = None
+    expires_at: datetime
+    is_expired: bool = False
+
+
+class AdminSessionListRead(BaseModel):
+    items: list[AdminSessionRead]
+    total: int
+    limit: int
+    offset: int
+
+
 class AdminUserCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

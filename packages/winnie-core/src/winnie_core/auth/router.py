@@ -7,10 +7,12 @@ from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
+from winnie_core.auth.client import ClientContext, client_context
 from winnie_core.auth.dependencies import bearer_token, get_current_user, map_identity
 from winnie_core.auth.errors import (
     InvalidCredentials,
     LoginLocked,
+    RateLimited,
     RegistrationClosed,
     UsernameTaken,
 )
@@ -50,16 +52,41 @@ def _token_response(
     )
 
 
+async def _guard(service: AuthService, request: Request) -> ClientContext:
+    """Spend one request from this address before touching a credential.
+
+    It runs at the top of each credential route, so a refused caller never
+    reaches password hashing or the tinyauth round trip.
+    """
+    client = client_context(request)
+    try:
+        await service.check_rate_limit(client)
+    except RateLimited as exc:
+        raise _rate_limited(exc) from exc
+    return client
+
+
+def _rate_limited(exc: RateLimited) -> HTTPException:
+    return HTTPException(
+        status_code=429,
+        detail=str(exc),
+        headers={"Retry-After": str(exc.retry_after_seconds)},
+    )
+
+
 @router.post("/register", response_model=TokenRead, status_code=201)
 async def register(
     payload: RegisterRequest,
+    request: Request,
     service: AuthService = Depends(get_service),
 ) -> TokenRead:
+    client = await _guard(service, request)
     try:
         user, token, expires_at = await service.register(
             username=payload.username,
             password=payload.password,
             display_name=payload.display_name,
+            client=client,
         )
     except RegistrationClosed as exc:
         raise HTTPException(status_code=403, detail=str(exc)) from exc
@@ -73,6 +100,7 @@ async def register(
 @router.post("/login", response_model=TokenRead)
 async def login(
     payload: LoginRequest,
+    request: Request,
     service: AuthService = Depends(get_service),
 ) -> TokenRead:
     if not getattr(service.config, "local_login", True):
@@ -80,10 +108,12 @@ async def login(
             status_code=403,
             detail="local sign-in is disabled; sign in through https://auth.eqr.hosts.d3v.cn/",
         )
+    client = await _guard(service, request)
     try:
         user, token, expires_at = await service.login(
             username=payload.username,
             password=payload.password,
+            client=client,
         )
     except InvalidCredentials as exc:
         raise HTTPException(
@@ -119,6 +149,7 @@ async def oidc_exchange(
     http = getattr(request.app.state, "http", None)
     if http is None:
         raise HTTPException(status_code=503, detail="OIDC sign-in is not available")
+    client = await _guard(service, request)
     try:
         edge_name = await exchange_code(
             http,
@@ -131,7 +162,9 @@ async def oidc_exchange(
     except OidcUnavailable as exc:
         raise HTTPException(status_code=502, detail="tinyauth is unreachable") from exc
 
-    issued = await service.issue_session_for_identity(map_identity(service.config, edge_name))
+    issued = await service.issue_session_for_identity(
+        map_identity(service.config, edge_name), client
+    )
     if issued is None:
         logger.info("oidc sign-in refused: no active account for %r", edge_name)
         raise HTTPException(

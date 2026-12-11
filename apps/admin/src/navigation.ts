@@ -36,6 +36,7 @@ export const NAVIGATION: readonly NavigationItem[] = [
   { to: '/', label: 'Dashboard', icon: 'bi-speedometer2', end: true, group: 'administration', adminOnly: true },
   { to: '/schedule', label: 'Schedule', icon: 'bi-calendar-week', end: false, group: 'administration', adminOnly: true },
   { to: '/users', label: 'Users', icon: 'bi-people', end: false, group: 'administration', adminOnly: true },
+  { to: '/sessions', label: 'Sessions', icon: 'bi-broadcast', end: false, group: 'administration', adminOnly: true },
   { to: '/ai', label: 'AI providers', icon: 'bi-cpu', end: false, group: 'administration', adminOnly: true },
   { to: '/gateway', label: 'Gateway routes', icon: 'bi-signpost-split', end: false, group: 'administration', adminOnly: true },
   { to: '/index', label: 'Document index', icon: 'bi-journal-text', end: false, group: 'administration', adminOnly: true },

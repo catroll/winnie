@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import math
 import re
 import secrets
 import uuid
@@ -11,11 +12,14 @@ from datetime import datetime, timedelta, timezone
 
 from argon2 import PasswordHasher
 from argon2.exceptions import InvalidHashError, VerificationError, VerifyMismatchError
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
+from winnie_core.auth.client import ClientContext
 from winnie_core.auth.errors import (
     InvalidCredentials,
     LoginLocked,
+    RateLimited,
     RegistrationClosed,
     UserNotFound,
     UsernameTaken,
@@ -33,6 +37,19 @@ from winnie_core.config import AuthConfig
 
 MIN_PASSWORD_LENGTH = 8
 USERNAME_PATTERN = re.compile(r"^[a-z0-9_.-]{3,64}$")
+
+
+def retry_delay_seconds(failures: int, *, maximum: int) -> int:
+    """1, 4, 9, 16, 25 ... seconds, capped.
+
+    The square of the consecutive-failure count is the sequence the owner asked
+    for: a typo costs a second, a scripted run costs minutes. A cap is still
+    needed — an address that fails all day must not be locked out forever by an
+    unbounded exponent.
+    """
+    if failures < 1:
+        return 0
+    return min(failures * failures, maximum)
 
 
 def normalize_username(username: str) -> str:
@@ -78,6 +95,7 @@ class AuthService:
         username: str,
         password: str,
         display_name: str | None = None,
+        client: ClientContext | None = None,
     ) -> tuple[User, str, datetime]:
         normalized = validate_username(username)
         _validate_password(password)
@@ -103,7 +121,7 @@ class AuthService:
                     role=ROLE_ADMIN if existing == 0 else ROLE_USER,
                 )
 
-            token, expires_at = await self._issue_session(user.id)
+            token, expires_at = await self._issue_session(user.id, client)
         return user, token, expires_at
 
     async def login(
@@ -111,6 +129,7 @@ class AuthService:
         *,
         username: str,
         password: str,
+        client: ClientContext | None = None,
     ) -> tuple[User, str, datetime]:
         normalized = normalize_username(username)
         await self._raise_if_login_locked(normalized)
@@ -128,10 +147,14 @@ class AuthService:
                     await repository.update_password_hash(user.id, new_hash)
         except InvalidCredentials:
             await self._record_login_failure(normalized)
+            if client is not None:
+                await self._record_ip_failure(client)
             raise
 
         await self._clear_login_throttle(normalized)
-        token, expires_at = await self._issue_session(user.id)
+        if client is not None:
+            await self._clear_ip_failure(client)
+        token, expires_at = await self._issue_session(user.id, client)
         return user, token, expires_at
 
     async def user_by_username(self, username: str) -> User | None:
@@ -141,8 +164,66 @@ class AuthService:
         async with self.session_factory() as session:
             return await AuthRepository(session).get_user_by_username(normalized)
 
+    async def check_rate_limit(self, client: ClientContext) -> None:
+        """Spend one request from the address's bucket, or refuse it.
+
+        A blocked address is refused before spending, so retrying during a
+        freeze cannot extend the freeze. The row is created on first use and
+        pruned by ``cleanup_expired_sessions``; the whole credential surface
+        calls this, so a script cannot get a free run by choosing a different
+        endpoint.
+        """
+        config = self.config
+        capacity = float(config.ip_rate_limit_burst)
+        rate = config.ip_rate_limit_requests / config.ip_rate_limit_window_seconds
+        now = utcnow()
+
+        # Two concurrent first requests can both try to insert the row. The
+        # loser retries and updates the winner's row instead of answering 500.
+        for attempt in range(2):
+            async with self.session_factory() as session:
+                repository = AuthRepository(session)
+                throttle = await repository.get_auth_throttle(
+                    client.ip, for_update=True
+                )
+                if throttle is None:
+                    try:
+                        await repository.add_auth_throttle(
+                            client.ip,
+                            now=now,
+                            tokens=max(0.0, capacity - 1.0),
+                        )
+                    except IntegrityError:
+                        await session.rollback()
+                        if attempt == 0:
+                            continue
+                        raise
+                    return
+
+                blocked_until = throttle.blocked_until
+                if blocked_until is not None:
+                    blocked_until = _as_utc(blocked_until)
+                    if blocked_until > now:
+                        raise RateLimited(_seconds_until(blocked_until, now))
+                    throttle.blocked_until = None
+
+                elapsed = max(
+                    0.0, (now - _as_utc(throttle.tokens_updated_at)).total_seconds()
+                )
+                tokens = min(capacity, throttle.tokens + elapsed * rate)
+                if tokens < 1.0:
+                    raise RateLimited(max(1, math.ceil((1.0 - tokens) / rate)))
+                throttle.tokens = tokens - 1.0
+                throttle.tokens_updated_at = now
+                throttle.updated_at = now
+                await session.commit()
+                return
+        raise RateLimited(1)
+
     async def issue_session_for_identity(
-        self, username: str
+        self,
+        username: str,
+        client: ClientContext | None = None,
     ) -> tuple[User, str, datetime] | None:
         """Issue a session for an identity already proven upstream.
 
@@ -159,7 +240,7 @@ class AuthService:
             user = await AuthRepository(session).get_user_by_username(normalized)
         if user is None or not user.is_active:
             return None
-        token, expires_at = await self._issue_session(user.id)
+        token, expires_at = await self._issue_session(user.id, client)
         return user, token, expires_at
 
     async def authenticate(self, token: str) -> User | None:
@@ -311,7 +392,71 @@ class AuthService:
         """
         cutoff = before or utcnow()
         async with self.session_factory() as session:
-            return await AuthRepository(session).delete_expired_sessions(cutoff)
+            repository = AuthRepository(session)
+            deleted = await repository.delete_expired_sessions(cutoff)
+            # An address row is two timestamps and a float; seven quiet days is
+            # long enough that pruning can never forget an active offender.
+            await repository.delete_stale_auth_throttles(
+                utcnow() - timedelta(days=7)
+            )
+            return deleted
+
+    async def _record_ip_failure(self, client: ClientContext) -> None:
+        """Freeze the address for 1, 4, 9, 16, 25 ... seconds."""
+        config = self.config
+        now = utcnow()
+        for attempt in range(2):
+            async with self.session_factory() as session:
+                repository = AuthRepository(session)
+                throttle = await repository.get_auth_throttle(
+                    client.ip, for_update=True
+                )
+                if throttle is None:
+                    try:
+                        throttle = await repository.add_auth_throttle(
+                            client.ip,
+                            now=now,
+                            tokens=float(config.ip_rate_limit_burst),
+                        )
+                    except IntegrityError:
+                        await session.rollback()
+                        if attempt == 0:
+                            continue
+                        raise
+                last_failure = throttle.last_failure_at
+                if last_failure is not None and (
+                    now - _as_utc(last_failure)
+                ) > timedelta(seconds=config.ip_failure_reset_seconds):
+                    throttle.failures = 0
+                if throttle.failures is None:
+                    throttle.failures = 0
+                throttle.failures += 1
+                throttle.last_failure_at = now
+                delay = retry_delay_seconds(
+                    throttle.failures,
+                    maximum=config.ip_failure_backoff_max_seconds,
+                )
+                throttle.blocked_until = now + timedelta(seconds=delay)
+                throttle.updated_at = now
+                await session.commit()
+                return
+        raise RateLimited(1)
+
+    async def _clear_ip_failure(self, client: ClientContext) -> None:
+        async with self.session_factory() as session:
+            repository = AuthRepository(session)
+            throttle = await repository.get_auth_throttle(
+                client.ip, for_update=True
+            )
+            if throttle is None or (
+                throttle.failures == 0 and throttle.blocked_until is None
+            ):
+                return
+            throttle.failures = 0
+            throttle.last_failure_at = None
+            throttle.blocked_until = None
+            throttle.updated_at = utcnow()
+            await session.commit()
 
     async def _raise_if_login_locked(self, key: str) -> None:
         now = utcnow()
@@ -343,7 +488,11 @@ class AuthService:
         async with self.session_factory() as session:
             await AuthRepository(session).clear_login_throttle(key)
 
-    async def _issue_session(self, user_id: uuid.UUID) -> tuple[str, datetime]:
+    async def _issue_session(
+        self,
+        user_id: uuid.UUID,
+        client: ClientContext | None = None,
+    ) -> tuple[str, datetime]:
         token = secrets.token_urlsafe(32)
         expires_at = utcnow() + timedelta(days=self.config.session_ttl_days)
         async with self.session_factory() as session:
@@ -351,6 +500,8 @@ class AuthService:
                 user_id=user_id,
                 token_hash=hash_token(token),
                 expires_at=expires_at,
+                ip=client.ip if client is not None else None,
+                user_agent=client.user_agent if client is not None else None,
             )
         return token, expires_at
 
@@ -368,3 +519,13 @@ def _validate_password(password: str) -> None:
         raise ValueError(
             f"password must be at least {MIN_PASSWORD_LENGTH} characters"
         )
+
+
+def _as_utc(value: datetime) -> datetime:
+    if value.tzinfo is None:
+        return value.replace(tzinfo=timezone.utc)
+    return value.astimezone(timezone.utc)
+
+
+def _seconds_until(when: datetime, now: datetime) -> int:
+    return max(1, math.ceil((when - now).total_seconds()))

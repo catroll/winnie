@@ -14,6 +14,8 @@ from sqlalchemy import select, text
 
 from winnie_assistant.capability import capability as assistant_capability
 from winnie_assistant.factory import build_assistant_service
+from winnie_core.auth.admin_sessions import AdminSessionService
+from winnie_core.auth.admin_sessions_router import router as admin_sessions_router
 from winnie_core.auth.admin_router import router as admin_users_router
 from winnie_core.auth.admin_service import AdminUserService
 from winnie_core.auth.capability import capability as auth_capability
@@ -261,6 +263,7 @@ def create_app(
         app.state.news_service = None
         app.state.news_error = ""
         app.state.admin_user_service = None
+        app.state.admin_session_service = None
         app.state.schedule_service = None
         app.state.schedule_error = ""
         app.state.proactive_service = None
@@ -309,6 +312,9 @@ def create_app(
             # with auth disabled the local operator may still create accounts for
             # a deployment that enables login later.
             app.state.admin_user_service = AdminUserService(
+                session_factory=runtime.session_factory
+            )
+            app.state.admin_session_service = AdminSessionService(
                 session_factory=runtime.session_factory
             )
             if resolved.projects.enabled:
@@ -526,6 +532,9 @@ def create_app(
     # the auth capability is registered, because an auth-disabled deployment
     # still acts as an administrator.
     app.include_router(admin_users_router, prefix="/api/v1")
+    # The signed-in device list is the same operator surface: read-only, but
+    # gated by the same role check.
+    app.include_router(admin_sessions_router, prefix="/api/v1")
     # Gateway keys are Winnie credentials, so the console owns them regardless
     # of whether the AI registry is enabled.
     app.include_router(gateway_admin_router, prefix="/api/v1")

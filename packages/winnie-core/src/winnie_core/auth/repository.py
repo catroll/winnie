@@ -10,7 +10,13 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from winnie_core.auth.errors import UsernameTaken
-from winnie_core.auth.models import AuthSession, AuthToken, LoginThrottle, User
+from winnie_core.auth.models import (
+    AuthSession,
+    AuthThrottle,
+    AuthToken,
+    LoginThrottle,
+    User,
+)
 from winnie_core.auth.roles import ROLE_ADMIN, ROLE_USER
 
 
@@ -146,11 +152,15 @@ class AuthRepository:
         user_id: uuid.UUID,
         token_hash: str,
         expires_at: datetime,
+        ip: str | None = None,
+        user_agent: str | None = None,
     ) -> AuthSession:
         auth_session = AuthSession(
             user_id=user_id,
             token_hash=token_hash,
             expires_at=expires_at,
+            ip=ip,
+            user_agent=user_agent,
         )
         self.session.add(auth_session)
         await self.session.commit()
@@ -254,6 +264,85 @@ class AuthRepository:
         await self.session.commit()
         return int(result.rowcount or 0)
 
+    async def get_auth_throttle(
+        self, key: str, *, for_update: bool = False
+    ) -> AuthThrottle | None:
+        # PostgreSQL needs the row lock so two concurrent failures cannot both
+        # read the same count; SQLite ignores it and serializes writes anyway.
+        return await self.session.get(AuthThrottle, key, with_for_update=for_update)
+
+    async def add_auth_throttle(
+        self,
+        key: str,
+        *,
+        now: datetime,
+        tokens: float,
+    ) -> AuthThrottle:
+        """Insert an empty bucket; a concurrent creator means re-read it."""
+        throttle = AuthThrottle(
+            key=key,
+            tokens=tokens,
+            tokens_updated_at=now,
+            failures=0,
+            last_failure_at=None,
+            blocked_until=None,
+            updated_at=now,
+        )
+        self.session.add(throttle)
+        await self.session.commit()
+        return throttle
+
+    async def delete_stale_auth_throttles(self, before: datetime) -> int:
+        """Forget addresses that have not attempted a sign-in for a while."""
+        result = await self.session.execute(
+            delete(AuthThrottle).where(AuthThrottle.updated_at < before)
+        )
+        await self.session.commit()
+        return int(result.rowcount or 0)
+
+    async def list_active_sessions(
+        self,
+        *,
+        query: str = "",
+        user_id: uuid.UUID | None = None,
+        include_expired: bool = False,
+        now: datetime,
+        limit: int,
+        offset: int,
+    ) -> tuple[list[tuple[AuthSession, User]], int]:
+        """Sessions joined to their account, newest activity first.
+
+        Expired rows are excluded unless asked for: an operator opening this
+        list wants who is signed in now, not a history.
+        """
+        filters = _session_filters(
+            query=query,
+            user_id=user_id,
+            include_expired=include_expired,
+            now=now,
+        )
+        total = await self.session.scalar(
+            select(func.count())
+            .select_from(AuthSession)
+            .join(User, AuthSession.user_id == User.id)
+            .where(*filters)
+        )
+        statement = (
+            select(AuthSession, User)
+            .join(User, AuthSession.user_id == User.id)
+            .where(*filters)
+            .order_by(
+                func.coalesce(
+                    AuthSession.last_used_at, AuthSession.created_at
+                ).desc(),
+                AuthSession.created_at.desc(),
+            )
+            .limit(limit)
+            .offset(offset)
+        )
+        rows = (await self.session.execute(statement)).all()
+        return [(row[0], row[1]) for row in rows], int(total or 0)
+
 
     async def create_token(
         self,
@@ -332,6 +421,30 @@ def _user_filters(
         filters.append(User.role == role)
     if is_active is not None:
         filters.append(User.is_active.is_(is_active))
+    return filters
+
+
+def _session_filters(
+    *,
+    query: str,
+    user_id: uuid.UUID | None,
+    include_expired: bool,
+    now: datetime,
+) -> list:
+    """Filters shared by the session list and its total count."""
+    filters: list = []
+    if not include_expired:
+        filters.append(AuthSession.expires_at > now)
+    if user_id is not None:
+        filters.append(AuthSession.user_id == user_id)
+    if query:
+        pattern = f"%{query.strip().lower()}%"
+        filters.append(
+            or_(
+                func.lower(User.username).like(pattern),
+                func.lower(func.coalesce(User.display_name, "")).like(pattern),
+            )
+        )
     return filters
 
 

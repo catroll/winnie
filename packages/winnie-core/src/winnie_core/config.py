@@ -40,6 +40,19 @@ class AuthConfig(BaseModel):
     login_max_attempts: int = Field(default=5, ge=1, le=100)
     login_window_seconds: int = Field(default=300, ge=10, le=86400)
     login_lockout_seconds: int = Field(default=900, ge=10, le=604800)
+    # Per-client-address budget for the credential endpoints (login, register
+    # and the OIDC exchange). ``burst`` is the bucket size; ``requests`` refill
+    # over ``window_seconds``. Ten immediate attempts and 20 a minute is enough
+    # for people and expensive for a script.
+    ip_rate_limit_burst: int = Field(default=10, ge=1, le=1000)
+    ip_rate_limit_requests: int = Field(default=20, ge=1, le=100000)
+    ip_rate_limit_window_seconds: int = Field(default=60, ge=1, le=86400)
+    # A wrong password freezes that address for 1, 4, 9, 16, 25 ... seconds
+    # (the square of consecutive failures), capped here. The per-username
+    # lockout above still applies, so varying the username does not help.
+    ip_failure_backoff_max_seconds: int = Field(default=900, ge=1, le=86400)
+    # Consecutive failures are forgotten after this much quiet.
+    ip_failure_reset_seconds: int = Field(default=3600, ge=60, le=604800)
     # 边缘认证：Caddy 的 forward_auth 会把 tinyauth 的 Remote-User 传给回环
     # 上游。开启后不带 bearer token 也能识别用户；local_login=false 关闭自带
     # 登录（迁移完成、门禁稳定后）。

@@ -1,6 +1,8 @@
 from __future__ import annotations
 
+import asyncio
 import sqlite3
+from datetime import datetime, timezone
 from pathlib import Path
 
 import httpx
@@ -8,7 +10,7 @@ import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from winnie_core.auth.errors import UserNotFound
-from winnie_core.auth.service import AuthService
+from winnie_core.auth.service import AuthService, retry_delay_seconds
 from winnie_api.main import create_app
 from winnie_api.runtime import build_runtime
 from winnie_api.settings import Settings
@@ -62,6 +64,16 @@ async def test_register_login_logout(auth_client: httpx.AsyncClient) -> None:
     )
     assert wrong.status_code == 401
 
+    # The first wrong password freezes this address for one second; a retry
+    # inside that window is refused with the wait it still owes.
+    frozen = await auth_client.post(
+        "/api/v1/auth/login",
+        json={"username": "alice", "password": PASSWORD},
+    )
+    assert frozen.status_code == 429
+    assert int(frozen.headers["Retry-After"]) >= 1
+    await asyncio.sleep(1.1)
+
     login = await auth_client.post(
         "/api/v1/auth/login",
         json={"username": "alice", "password": PASSWORD},
@@ -113,6 +125,7 @@ async def test_change_password_invalidates_sessions(
         json={"username": "alice", "password": PASSWORD},
     )
     assert old_password.status_code == 401
+    await asyncio.sleep(1.1)
 
     new_password = await account_client.post(
         "/api/v1/auth/login",
@@ -297,12 +310,20 @@ async def test_login_lockout_expires_and_resets(
                 transport=httpx.ASGITransport(app=app), base_url="http://test"
             ) as client:
                 await _register(client, "dave")
+                database = _database_path(settings)
                 for _ in range(2):
                     failed = await client.post(
                         "/api/v1/auth/login",
                         json={"username": "dave", "password": "wrong password"},
                     )
                     assert failed.status_code == 401
+                    # This test is about the per-username lock; lift the
+                    # per-address freeze so it cannot shadow the rule.
+                    with sqlite3.connect(database) as connection:
+                        connection.execute(
+                            "update auth_throttles "
+                            "set blocked_until = '2000-01-01 00:00:00'"
+                        )
 
                 locked = await client.post(
                     "/api/v1/auth/login",
@@ -311,11 +332,14 @@ async def test_login_lockout_expires_and_resets(
                 assert locked.status_code == 429
                 assert int(locked.headers["Retry-After"]) >= 1
 
-                database = _database_path(settings)
                 with sqlite3.connect(database) as connection:
                     connection.execute(
                         "update login_throttles "
                         "set locked_until = '2000-01-01 00:00:00'"
+                    )
+                    connection.execute(
+                        "update auth_throttles "
+                        "set blocked_until = '2000-01-01 00:00:00', failures = 0"
                     )
 
                 recovered = await client.post(
@@ -366,9 +390,234 @@ async def test_reset_password_revokes_existing_sessions(
         json={"username": "alice", "password": PASSWORD},
     )
     assert old_password.status_code == 401
+    await asyncio.sleep(1.1)
 
     new_password = await auth_client.post(
         "/api/v1/auth/login",
         json={"username": "alice", "password": "new password"},
     )
     assert new_password.status_code == 200
+
+
+def test_retry_delay_is_quadratic_and_capped() -> None:
+    assert [
+        retry_delay_seconds(failures, maximum=900) for failures in range(0, 8)
+    ] == [0, 1, 4, 9, 16, 25, 36, 49]
+    assert retry_delay_seconds(1_000_000, maximum=900) == 900
+
+
+async def test_auth_requests_share_a_per_address_budget(
+    auth_settings: Settings,
+) -> None:
+    settings = auth_settings.model_copy(
+        update={
+            "auth": auth_settings.auth.model_copy(
+                update={
+                    "ip_rate_limit_burst": 2,
+                    "ip_rate_limit_requests": 1,
+                    "ip_rate_limit_window_seconds": 60,
+                    "ip_failure_backoff_max_seconds": 1,
+                }
+            )
+        }
+    )
+    http = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(500)),
+        timeout=httpx.Timeout(5.0),
+    )
+    app = create_app(settings=settings, http=http)
+    try:
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                await _register(client, "erin")  # token 1 of 2
+                first = await client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "erin", "password": PASSWORD},
+                )  # token 2 of 2
+                assert first.status_code == 200
+
+                refused = await client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "erin", "password": PASSWORD},
+                )
+                assert refused.status_code == 429
+                assert 1 <= int(refused.headers["Retry-After"]) <= 60
+
+                # The register route shares the same bucket: a caller cannot
+                # reset the budget by switching endpoint.
+                also_refused = await client.post(
+                    "/api/v1/auth/register",
+                    json={"username": "frank", "password": PASSWORD},
+                )
+                assert also_refused.status_code == 429
+    finally:
+        await http.aclose()
+
+
+async def test_wrong_passwords_escalate_the_address_freeze(
+    auth_settings: Settings,
+) -> None:
+    settings = auth_settings.model_copy(
+        update={
+            "auth": auth_settings.auth.model_copy(
+                update={
+                    "ip_rate_limit_burst": 100,
+                    "ip_rate_limit_requests": 1000,
+                    "ip_failure_backoff_max_seconds": 900,
+                }
+            )
+        }
+    )
+    http = httpx.AsyncClient(
+        transport=httpx.MockTransport(lambda request: httpx.Response(500)),
+        timeout=httpx.Timeout(5.0),
+    )
+    app = create_app(settings=settings, http=http)
+    database = _database_path(settings)
+
+    def _throttle_row() -> tuple[int, str | None]:
+        with sqlite3.connect(database) as connection:
+            return connection.execute(
+                "select failures, blocked_until from auth_throttles "
+                "where key = '127.0.0.1'"
+            ).fetchone()
+
+    def _clear_freeze() -> None:
+        with sqlite3.connect(database) as connection:
+            connection.execute(
+                "update auth_throttles set blocked_until = '2000-01-01 00:00:00'"
+            )
+
+    def _remaining_seconds() -> float:
+        row = _throttle_row()
+        blocked_until = datetime.fromisoformat(row[1])
+        if blocked_until.tzinfo is None:
+            blocked_until = blocked_until.replace(tzinfo=timezone.utc)
+        return (blocked_until - datetime.now(timezone.utc)).total_seconds()
+
+    try:
+        async with app.router.lifespan_context(app):
+            async with httpx.AsyncClient(
+                transport=httpx.ASGITransport(app=app), base_url="http://test"
+            ) as client:
+                await _register(client, "gina")
+
+                first = await client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "gina", "password": "wrong password"},
+                )
+                assert first.status_code == 401
+                failures, _ = _throttle_row()
+                assert failures == 1
+                assert 0 <= _remaining_seconds() <= 2
+
+                frozen = await client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "gina", "password": PASSWORD},
+                )
+                assert frozen.status_code == 429
+
+                _clear_freeze()
+                second = await client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "gina", "password": "wrong password"},
+                )
+                assert second.status_code == 401
+                failures, _ = _throttle_row()
+                assert failures == 2
+                # The second failure owes 2 ** 2 seconds, not another one.
+                assert 3 <= _remaining_seconds() <= 6
+
+                _clear_freeze()
+                third = await client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "gina", "password": "wrong password"},
+                )
+                assert third.status_code == 401
+                failures, _ = _throttle_row()
+                assert failures == 3
+                assert 8 <= _remaining_seconds() <= 11
+
+                _clear_freeze()
+                recovered = await client.post(
+                    "/api/v1/auth/login",
+                    json={"username": "gina", "password": PASSWORD},
+                )
+                assert recovered.status_code == 200
+                failures, blocked_until = _throttle_row()
+                assert failures == 0
+                assert blocked_until is None or blocked_until.startswith("2000")
+    finally:
+        await http.aclose()
+
+
+async def test_session_list_shows_accounts_devices_and_addresses(
+    account_client: httpx.AsyncClient,
+    account_settings: Settings,
+) -> None:
+    chrome = (
+        "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) "
+        "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36"
+    )
+    alice = await account_client.post(
+        "/api/v1/auth/register",
+        json={"username": "alice", "password": PASSWORD},
+        headers={"User-Agent": chrome},
+    )
+    assert alice.status_code == 201, alice.text
+    admin_headers = _bearer(alice.json()["access_token"])
+
+    bob = await account_client.post(
+        "/api/v1/auth/register",
+        json={"username": "bob", "password": PASSWORD},
+        headers={"User-Agent": "okhttp/4.12.0"},
+    )
+    assert bob.status_code == 201, bob.text
+    bob_headers = _bearer(bob.json()["access_token"])
+
+    listed = await account_client.get(
+        "/api/v1/admin/sessions", headers=admin_headers
+    )
+    assert listed.status_code == 200, listed.text
+    body = listed.json()
+    assert body["total"] == 2
+    by_name = {item["username"]: item for item in body["items"]}
+    assert by_name["alice"]["device"] == "Chrome on macOS"
+    assert by_name["alice"]["ip"] == "127.0.0.1"
+    assert by_name["alice"]["user_agent"] == chrome
+    assert by_name["bob"]["device"] == "Mobile app"
+    assert all("token" not in item for item in body["items"])
+
+    searched = await account_client.get(
+        "/api/v1/admin/sessions?q=bob", headers=admin_headers
+    )
+    assert searched.status_code == 200
+    assert [item["username"] for item in searched.json()["items"]] == ["bob"]
+
+    # A normal account cannot enumerate other people's devices.
+    forbidden = await account_client.get(
+        "/api/v1/admin/sessions", headers=bob_headers
+    )
+    assert forbidden.status_code == 403
+
+    # Expired rows are hidden until asked for.
+    with sqlite3.connect(_database_path(account_settings)) as connection:
+        connection.execute(
+            "update auth_sessions set expires_at = '2000-01-01 00:00:00' "
+            "where id = (select id from auth_sessions "
+            "            where user_id = (select id from users where username = 'bob'))"
+        )
+    active = await account_client.get(
+        "/api/v1/admin/sessions", headers=admin_headers
+    )
+    assert active.json()["total"] == 1
+    everything = await account_client.get(
+        "/api/v1/admin/sessions?include_expired=true", headers=admin_headers
+    )
+    assert everything.json()["total"] == 2
+    expired = [
+        item for item in everything.json()["items"] if item["username"] == "bob"
+    ]
+    assert expired and expired[0]["is_expired"] is True
