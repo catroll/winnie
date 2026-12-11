@@ -18,10 +18,13 @@ catalog and the Robolectric test home, and no source code:
 | APK | Module | `applicationId` | Contains | Debug size |
 |---|---|---|---|---|
 | Assistant client | `:app` | `dev.winnie.app` | chat, meetings, phone sync, push, the camera tab and the wake word | ~75 MB |
-| **Monitor** | `:monitor` | `dev.winnie.monitor` | sign-in and the room camera only | ~13 MB |
+| **Ciwo Monitor (CWM)** | `:monitor` | `dev.winnie.monitor` | sign-in and the room camera only | ~13 MB |
 
-The monitor is for the phone or tablet that watches a room. It is a separate
-install, so it can sit beside the assistant client on the same device. It asks
+The Ciwo Monitor (CWM) is for the phone or tablet that watches a room. The
+launcher label is `赐我监控` in Chinese and `Ciwo Monitor` in English; the
+`applicationId` stays `dev.winnie.monitor` so an update replaces the previous
+APK instead of installing beside it. It is a separate install, so it can sit
+beside the assistant client on the same device. It asks
 for `INTERNET`, plus the microphone and audio-routing permissions the shared
 call module needs; it still has no wake word, no phone-data permission and no
 background service. Both apps use their own Keystore alias, so signing in to one
@@ -42,7 +45,8 @@ What the monitor does:
   the selected minute from a downloaded MP4. The newest 12 downloaded minutes
   stay in the cache; older ones are pruned.
 - **Live audio**: a speaker button streams the camera microphone; a call button
-  opens the same hold-to-talk screen as the assistant client.
+  under the picture starts a hands-free voice session and the same button ends
+  it.
 - Keep the screen on, on by default, switchable from the overflow menu.
 - English and Simplified Chinese, following the system locale.
 
@@ -73,8 +77,9 @@ putting the device down does not keep the radio or the decoder running.
   recordings, the minutes of a day with static/partial badges, and a minute
   played from a cached MP4 in a dialog. Video travels through the same
   `/api/v1` session as everything else; there is no camera login
-- Camera audio: a speaker button listens to the room, and a call button opens a
-  hold-to-talk intercom with the camera's speaker. Both use the same session
+- Camera audio: a speaker button listens to the room, and a call button under
+  the frame starts a hands-free intercom with the camera's speaker that the
+  same button ends. Both use the same session
   and the shared `:senses-audio` module; the wake-word service is paused while
   either is active
 - Reminders from the server: a foreground service holds the push WebSocket,
@@ -99,17 +104,23 @@ server's local language) in this MVP.
 ## Live audio and calls
 
 Both apps can hear the room and talk back through the camera's own speaker. The
-transport and the call screen live once in the `:senses-audio` Android library;
-the two apps only add the buttons and the permission entry.
+transport and the call bar live once in the `:senses-audio` Android library;
+the two apps only add the entry points and the permission request.
 
 - **Listen** starts a WebSocket (`mode=listen`) and plays the room through the
   loudspeaker. No microphone frames are uploaded.
-- **Call** opens a full-screen intercom (`mode=call`). The big button is
-  **hold to talk**: while it is held the phone uploads 20 ms PCM frames and
-  discards the room downlink; when released it stops uploading and plays the
-  room again. Half-duplex is deliberate — the camera speaker and microphone are
-  the same device, and a full-duplex call would feed the phone's voice back
-  through the room.
+- **Call** is one tap, not a hold. A **Call** button sits under the live frame;
+  tapping it opens a voice session, and the same button (now **End call**) ends
+  it. The phone keeps the picture on screen, so the call does not interrupt the
+  monitor.
+- The microphone is speech-gated, not button-gated. `VoiceGate` opens on a
+  frame above a fixed RMS threshold and stays open for 500 ms of quiet; only
+  those frames are uploaded, with 100 ms of pre-roll before the detected onset.
+  While the gate is open the phone discards the room downlink, because the
+  camera speaker and microphone are the same device and playing the room back
+  would feed the phone's voice through it. When the owner stops speaking, the
+  room is heard again. This is what removes the button hold without a
+  full-duplex echo loop.
 - The session is 16 kHz mono s16le PCM. `AudioTrack` plays it, `AudioRecord`
   captures it with `VOICE_COMMUNICATION` and acoustic echo cancellation when the
   ROM provides it, and audio focus is requested for the whole session: losing it
@@ -124,12 +135,12 @@ the two apps only add the buttons and the permission entry.
   on the server. A call does not stop the continuous recorder; the speaker's
   output is part of the room recording like any other sound.
 
-The call screen has no video, on purpose: the live view's frame polling is
-stopped while a call is open, so the radio and decoder are not doing two jobs.
-The server bridges the phone to the daemon and enforces four simultaneous
+The live view keeps polling during a call, because the call controls are part
+of the same screen. The server bridges the phone to the daemon and enforces four simultaneous
 listen/talk links; a fifth gets HTTP 429. One call is 32 KB/s down and 32 KB/s
-up while the button is held — about 115 MB per hour each way at full talk time,
-which is a LAN/Wi-Fi design, not a mobile-data one.
+up only while speech is being sent — the downlink is continuous while the call
+is open. At full talk time that is about 115 MB per hour each way, a LAN/Wi-Fi
+design, not a mobile-data one.
 
 The server side is part of this checkout: restart `winnie-roomd` (the
 `/audio/live` and `/audio/talk` routes) and `winnie-api` (the WebSocket bridge)
@@ -488,8 +499,10 @@ The shared audio library has its own tests, because both APKs depend on it:
   640-byte 20 ms frame
 - `RoomAudioSessionPermissionTest` — a call without `RECORD_AUDIO` ends in an
   error with a reason instead of opening a silent microphone
-- `CallScreenTest` — Robolectric render of connected, muted-adjacent and error
-  states, and the mute/end callbacks
+- `CallBarTest` — Robolectric render of the idle, connected, talking and error
+  states, and the one-tap toggle
+- `VoiceGateTest` — speech opens the gate, the hangover keeps it open, and
+  quiet or reset frames close it
 - `StringResourceParityTest` — the call strings exist in both languages
 
 ```bash
@@ -542,9 +555,10 @@ The live-audio transport and call UI are shared:
 ```text
 senses-audio/src/main/java/dev/winnie/senses/audio/
 ├── AudioEndpoint.kt      server URL + token to a WebSocket URL
-├── RoomAudioSession.kt   listen/call state, frames, half-duplex talk
+├── RoomAudioSession.kt   listen/call state, frames, speech-gated talk
 ├── AndroidAudioEngine.kt AudioTrack/AudioRecord, focus, call audio mode
-└── ui/CallScreen.kt      status, hold-to-talk, mute, hang up
+├── VoiceGate.kt          RMS gate with a 500 ms hangover
+└── ui/CallBar.kt         one-tap start/end, status, error
 ```
 
 Recording stops when the activity is destroyed; the follow-up is a foreground

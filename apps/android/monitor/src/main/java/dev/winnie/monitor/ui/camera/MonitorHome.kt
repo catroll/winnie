@@ -43,6 +43,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -70,7 +71,7 @@ import dev.winnie.monitor.data.CameraStatus
 import dev.winnie.senses.audio.AudioMode
 import dev.winnie.senses.audio.RoomAudioSession
 import dev.winnie.senses.audio.RoomAudioState
-import dev.winnie.senses.audio.ui.CallScreen
+import dev.winnie.senses.audio.ui.CallBar
 import java.io.File
 import java.util.Locale
 
@@ -103,12 +104,13 @@ fun MonitorHome(
 
     val endpoint = remember { container.sessions.audioEndpoint() }
     var showHistory by rememberSaveable { mutableStateOf(false) }
-    var showCall by rememberSaveable { mutableStateOf(false) }
     var confirmOff by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var keepScreenOn by remember { mutableStateOf(container.settings.keepScreenOn) }
     var listenSession by remember { mutableStateOf<RoomAudioSession?>(null) }
     var listenState by remember { mutableStateOf(RoomAudioState()) }
+    var callSession by remember { mutableStateOf<RoomAudioSession?>(null) }
+    var callState by remember { mutableStateOf(RoomAudioState()) }
     var audioError by remember { mutableStateOf<String?>(null) }
     val micDenied = stringResource(R.string.monitor_mic_denied)
 
@@ -120,18 +122,61 @@ fun MonitorHome(
         val session = listenSession
         onDispose { session?.stop() }
     }
+    LaunchedEffect(callSession) {
+        val session = callSession ?: return@LaunchedEffect
+        session.state.collect { callState = it }
+    }
+    val latestCall by rememberUpdatedState(callSession)
+    DisposableEffect(Unit) {
+        onDispose { latestCall?.stop() }
+    }
+
+    fun stopCall() {
+        callSession?.stop()
+        callSession = null
+        callState = RoomAudioState()
+    }
+
+    fun startCallSession() {
+        if (callSession != null) return
+        if (container.sessions.audioEndpoint() == null) return
+        // Two downlinks would play the room twice and feed the camera speaker
+        // back into its own microphone; the call replaces the listen stream.
+        listenSession?.stop()
+        listenSession = null
+        listenState = RoomAudioState()
+        audioError = null
+        val audioEndpoint = container.sessions.audioEndpoint() ?: return
+        val session = RoomAudioSession(context, audioEndpoint, AudioMode.CALL)
+        callSession = session
+        session.start()
+    }
 
     val micPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        if (granted) startCallSession() else audioError = micDenied
+    }
+
+    fun startCall() {
+        if (callSession != null) return
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            showCall = true
+            startCallSession()
         } else {
-            audioError = micDenied
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
+    fun toggleCall() {
+        if (callSession != null) stopCall() else startCall()
+    }
+
     fun toggleListen() {
+        stopCall()
         val current = listenSession
         if (current != null) {
             current.stop()
@@ -146,31 +191,16 @@ fun MonitorHome(
         session.start()
     }
 
-    fun startCall() {
-        if (container.sessions.audioEndpoint() == null) return
-        // Two downlinks would play the room twice and feed the camera speaker
-        // back into its own microphone; the call replaces the listen stream.
-        listenSession?.stop()
-        listenSession = null
-        listenState = RoomAudioState()
-        audioError = null
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            showCall = true
-        } else {
-            micPermission.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
-
-    // The privacy switch is the camera release; a listener must go with it.
+    // The privacy switch is the camera release; listeners and calls go with it.
     LaunchedEffect(state.status?.camera) {
-        if (state.status?.camera == "paused" && listenSession != null) {
+        if (state.status?.camera == "paused") {
             listenSession?.stop()
             listenSession = null
+            stopCall()
         }
+    }
+    LaunchedEffect(showHistory) {
+        if (showHistory) stopCall()
     }
 
     // A monitor that dims after 30 seconds is not watching anything. The
@@ -181,30 +211,9 @@ fun MonitorHome(
         onDispose { view.keepScreenOn = false }
     }
 
-    BackHandler(enabled = showHistory || showCall) {
-        when {
-            showCall -> showCall = false
-            showHistory -> showHistory = false
-        }
-    }
+    BackHandler(enabled = showHistory) { showHistory = false }
 
-    if (showCall && endpoint != null) {
-        val callSession = remember {
-            RoomAudioSession(context, endpoint, AudioMode.CALL)
-        }
-        val callState by callSession.state.collectAsStateWithLifecycle()
-        LaunchedEffect(callSession) { callSession.start() }
-        DisposableEffect(callSession) {
-            onDispose { callSession.stop() }
-        }
-        CallScreen(
-            state = callState,
-            onTalkStart = { callSession.setTalking(true) },
-            onTalkEnd = { callSession.setTalking(false) },
-            onToggleMute = { callSession.setMuted(!callState.muted) },
-            onEnd = { showCall = false },
-        )
-    } else if (showHistory) {
+    if (showHistory) {
         CameraHistoryScreen(
             state = state,
             onBack = { showHistory = false },
@@ -275,16 +284,6 @@ fun MonitorHome(
                                 },
                             )
                         }
-                        IconButton(
-                            onClick = ::startCall,
-                            enabled = state.status != null &&
-                                state.status?.camera != "paused",
-                        ) {
-                            Icon(
-                                painterResource(R.drawable.ic_call),
-                                contentDescription = stringResource(R.string.monitor_call),
-                            )
-                        }
                         IconButton(onClick = { showHistory = true }) {
                             Icon(
                                 painterResource(R.drawable.ic_history),
@@ -337,9 +336,12 @@ fun MonitorHome(
             LiveContent(
                 state = state,
                 audioError = audioError ?: listenState.error,
+                callState = callState,
+                callActive = callSession != null,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
+                onToggleCall = ::toggleCall,
                 onToggleMonitoring = {
                     if (state.status?.camera == "paused") {
                         viewModel.toggleMonitoring()
@@ -352,10 +354,10 @@ fun MonitorHome(
     }
 
     // Polling belongs to the screen's started state, not to the ViewModel: a
-    // phone put down, the history screen or a call must not keep decoding
-    // frames.
-    LifecycleStartEffect(showHistory, showCall) {
-        if (!showHistory && !showCall) {
+    // phone put down or the history screen must not keep decoding frames.  A
+    // call keeps the picture, because the call controls sit under it.
+    LifecycleStartEffect(showHistory) {
+        if (!showHistory) {
             viewModel.refresh()
             viewModel.startLive()
         }
@@ -367,7 +369,10 @@ fun MonitorHome(
 internal fun LiveContent(
     state: MonitorUiState,
     audioError: String?,
+    callState: RoomAudioState,
+    callActive: Boolean,
     modifier: Modifier,
+    onToggleCall: () -> Unit,
     onToggleMonitoring: () -> Unit,
 ) {
     LazyColumn(
@@ -391,6 +396,14 @@ internal fun LiveContent(
                 frameTime = state.status?.lastFrameAt?.let(::clockOf),
                 paused = state.status?.camera == "paused",
                 unavailable = state.status?.camera == "error",
+            )
+        }
+
+        item {
+            CallBar(
+                state = callState,
+                active = callActive,
+                onToggle = onToggleCall,
             )
         }
 

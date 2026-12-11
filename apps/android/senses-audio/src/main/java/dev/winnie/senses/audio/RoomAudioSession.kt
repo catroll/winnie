@@ -31,13 +31,13 @@ import org.json.JSONObject
  * One live audio connection: listen-only, or a half-duplex call.
  *
  * The phone plays every frame the server sends and, in a call, uploads the
- * microphone only while [setTalking] is true.  Nothing is uploaded to mean
+ * microphone only while [VoiceGate] hears speech.  Nothing is uploaded to mean
  * "silence": an idle talk stream is idle, not 32 KB/s of zeros.
  *
- * While talking the downlink is discarded rather than played.  The camera's
- * speaker and microphone are the same device, so playing the room back into the
- * room would feed the phone's own voice through it; holding the button is the
- * half of the duplex that is allowed to be live.
+ * While the gate is open the downlink is discarded rather than played.  The
+ * camera's speaker and microphone are the same device, so playing the room
+ * back into the room would feed the phone's own voice through it.  The gate is
+ * what makes one tap a call instead of a button the owner has to hold.
  */
 class RoomAudioSession(
     context: Context,
@@ -48,10 +48,11 @@ class RoomAudioSession(
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val frames = ArrayBlockingQueue<ByteArray>(Pcm.MAX_QUEUED_FRAMES)
-    private val talking = AtomicBoolean(false)
-    private val muted = AtomicBoolean(false)
+    private val speaking = AtomicBoolean(false)
     private val started = AtomicBoolean(false)
     private val stopped = AtomicBoolean(false)
+    private val gate = VoiceGate()
+    private val preRoll = ArrayDeque<ByteArray>()
 
     private val _state = MutableStateFlow(RoomAudioState())
     val state: StateFlow<RoomAudioState> = _state.asStateFlow()
@@ -112,20 +113,6 @@ class RoomAudioSession(
         socket = client.newWebSocket(request, listener)
     }
 
-    fun setTalking(value: Boolean) {
-        if (mode != AudioMode.CALL || stopped.get()) return
-        if (value) frames.clear()
-        talking.set(value)
-        _state.update { it.copy(talking = value) }
-    }
-
-    fun setMuted(value: Boolean) {
-        if (stopped.get()) return
-        muted.set(value)
-        if (value) frames.clear()
-        _state.update { it.copy(muted = value) }
-    }
-
     fun stop() {
         if (!started.get() || stopped.getAndSet(true)) return
         socket?.close(1000, "call ended")
@@ -136,11 +123,13 @@ class RoomAudioSession(
                 talking = false,
             )
         }
+        speaking.set(false)
     }
 
     private fun fail(message: String) {
         if (stopped.getAndSet(true)) return
         cleanup()
+        speaking.set(false)
         _state.update {
             it.copy(
                 phase = RoomAudioState.Phase.Error,
@@ -168,7 +157,7 @@ class RoomAudioSession(
     private fun playFrames() {
         while (scope.isActive) {
             val frame = frames.poll(250, TimeUnit.MILLISECONDS) ?: continue
-            if (muted.get() || talking.get()) continue
+            if (speaking.get()) continue
             val engine = engine ?: return
             if (!engine.write(frame)) return
         }
@@ -183,13 +172,30 @@ class RoomAudioSession(
                 delay(10)
                 continue
             }
-            if (!talking.get()) continue
+            val now = System.currentTimeMillis()
+            val inSpeech = gate.update(buffer, read, now)
+            val wasSpeaking = speaking.getAndSet(inSpeech)
+            if (wasSpeaking != inSpeech) {
+                _state.update { it.copy(talking = inSpeech) }
+            }
+            if (!inSpeech) {
+                // Keep the frames just before the detected onset; the first
+                // syllable often starts below the threshold.
+                preRoll.addLast(buffer.copyOf(read))
+                while (preRoll.size > PRE_ROLL_FRAMES) preRoll.removeFirst()
+                continue
+            }
             // The capture job starts before the handshake completes.  A press
             // in that window must wait for the socket, not kill the only
             // microphone loop for the rest of the call.
             val socket = socket ?: run {
                 delay(20)
                 continue
+            }
+            if (!wasSpeaking) {
+                while (preRoll.isNotEmpty()) {
+                    socket.send(preRoll.removeFirst().toByteString())
+                }
             }
             // A full send buffer means the network is behind the microphone;
             // dropping a frame is better than buffering older speech.
@@ -245,6 +251,9 @@ class RoomAudioSession(
     }
 
     private companion object {
+        /** 100 ms of pre-roll before the gate opens. */
+        const val PRE_ROLL_FRAMES = 5
+
         val defaultClient: OkHttpClient = OkHttpClient.Builder()
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .pingInterval(20, TimeUnit.SECONDS)

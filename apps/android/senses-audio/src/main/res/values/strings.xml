@@ -1,13 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="call_title">Call</string>
+    <string name="call_start">Call</string>
+    <string name="call_idle">Tap to talk hands-free</string>
     <string name="call_connecting">Connecting…</string>
     <string name="call_connected">Connected to the room</string>
     <string name="call_talking">Talking…</string>
-    <string name="call_hold">Hold to talk</string>
-    <string name="call_muted">Room audio is muted</string>
-    <string name="call_mute">Mute room</string>
-    <string name="call_unmute">Unmute room</string>
     <string name="call_end">End call</string>
     <string name="call_ended">Call ended</string>
     <string name="call_failed">The call failed</string>

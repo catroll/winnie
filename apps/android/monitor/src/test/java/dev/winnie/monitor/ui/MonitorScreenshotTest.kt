@@ -20,7 +20,6 @@ import dev.winnie.monitor.ui.login.LoginScreen
 import dev.winnie.monitor.ui.login.LoginUiState
 import dev.winnie.monitor.ui.theme.WinnieMonitorTheme
 import dev.winnie.senses.audio.RoomAudioState
-import dev.winnie.senses.audio.ui.CallScreen
 import java.io.File
 import org.junit.Rule
 import org.junit.Test
@@ -95,7 +94,10 @@ class MonitorScreenshotTest {
                     LiveContent(
                         state = state,
                         audioError = null,
+                        callState = RoomAudioState(),
+                        callActive = false,
                         modifier = Modifier.fillMaxSize(),
+                        onToggleCall = {},
                         onToggleMonitoring = {},
                     )
                 }
@@ -105,19 +107,34 @@ class MonitorScreenshotTest {
     }
 
     @Test
-    fun callScreen() {
+    fun callingView() {
+        val state = MonitorUiState(
+            status = CameraStatus(
+                ok = true,
+                camera = "running",
+                people = 1,
+                activity = "still",
+                lastFrameAt = "2026-12-12T00:20:00",
+            ),
+            frame = placeholderFrame().asImageBitmap(),
+        )
         compose.setContent {
             WinnieMonitorTheme {
-                CallScreen(
-                    state = RoomAudioState(
-                        phase = RoomAudioState.Phase.Connected,
-                        elapsedSeconds = 65,
-                    ),
-                    onTalkStart = {},
-                    onTalkEnd = {},
-                    onToggleMute = {},
-                    onEnd = {},
-                )
+                Surface(modifier = Modifier.fillMaxSize()) {
+                    LiveContent(
+                        state = state,
+                        audioError = null,
+                        callState = RoomAudioState(
+                            phase = RoomAudioState.Phase.Connected,
+                            talking = true,
+                            elapsedSeconds = 65,
+                        ),
+                        callActive = true,
+                        modifier = Modifier.fillMaxSize(),
+                        onToggleCall = {},
+                        onToggleMonitoring = {},
+                    )
+                }
             }
         }
         capture("monitor-call")

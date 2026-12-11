@@ -2,7 +2,8 @@
 <!-- Chinese translation of values/strings.xml; every key must stay in step. -->
 <resources>
 
-    <string name="app_name">Winnie 监控</string>
+    <string name="app_name">赐我监控</string>
+    <string name="app_code">CWM</string>
 
     <!-- Shared -->
     <string name="common_back">返回</string>
@@ -10,7 +11,7 @@
     <string name="common_cancel">取消</string>
 
     <!-- Monitor -->
-    <string name="monitor_title">监控</string>
+    <string name="monitor_title">赐我监控</string>
     <string name="monitor_live">实时画面</string>
     <string name="monitor_waiting">等待画面…</string>
     <string name="monitor_activity_away">无人</string>
@@ -24,7 +25,6 @@
     <string name="monitor_more">更多操作</string>
     <string name="monitor_listen">听房间声音</string>
     <string name="monitor_listen_stop">停止收听</string>
-    <string name="monitor_call">呼叫房间</string>
     <string name="monitor_mic_denied">通话需要麦克风权限。</string>
 
     <!-- History -->

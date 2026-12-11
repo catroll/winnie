@@ -61,7 +61,7 @@ class LoginScreenTest {
     fun showsTheFormAndSubmitsWhatWasTyped() {
         render()
 
-        compose.onNodeWithText("Winnie Monitor").assertIsDisplayed()
+        compose.onNodeWithText("Ciwo Monitor").assertIsDisplayed()
         compose.onNodeWithText("Sign in").performScrollTo().assertIsDisplayed()
         compose.onNodeWithTag("remember").assertIsOn()
 

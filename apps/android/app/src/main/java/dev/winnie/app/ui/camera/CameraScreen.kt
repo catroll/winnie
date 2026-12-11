@@ -66,7 +66,7 @@ import dev.winnie.app.data.CameraStatus
 import dev.winnie.senses.audio.AudioMode
 import dev.winnie.senses.audio.RoomAudioSession
 import dev.winnie.senses.audio.RoomAudioState
-import dev.winnie.senses.audio.ui.CallScreen
+import dev.winnie.senses.audio.ui.CallBar
 import java.io.File
 import java.util.Locale
 
@@ -97,12 +97,12 @@ fun CameraScreen(
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
 
-    val endpoint = remember { container.sessions.audioEndpoint() }
     var showHistory by rememberSaveable { mutableStateOf(false) }
-    var showCall by rememberSaveable { mutableStateOf(false) }
     var confirmOff by remember { mutableStateOf(false) }
     var listenSession by remember { mutableStateOf<RoomAudioSession?>(null) }
     var listenState by remember { mutableStateOf(RoomAudioState()) }
+    var callSession by remember { mutableStateOf<RoomAudioSession?>(null) }
+    var callState by remember { mutableStateOf(RoomAudioState()) }
     var audioError by remember { mutableStateOf<String?>(null) }
     val micDenied = stringResource(R.string.camera_mic_denied)
 
@@ -111,11 +111,17 @@ fun CameraScreen(
         session.state.collect { listenState = it }
     }
     val latestListen by rememberUpdatedState(listenSession)
+    LaunchedEffect(callSession) {
+        val session = callSession ?: return@LaunchedEffect
+        session.state.collect { callState = it }
+    }
+    val latestCall by rememberUpdatedState(callSession)
     DisposableEffect(Unit) {
         // Leaving the camera tab must also give the wake word back; the
-        // detector and the listen stream cannot share the microphone.
+        // detector and either audio stream cannot share the microphone.
         onDispose {
             latestListen?.stop()
+            latestCall?.stop()
             WakeWordController.resume(context)
         }
     }
@@ -129,18 +135,62 @@ fun CameraScreen(
             WakeWordController.resume(context)
         }
     }
+    LaunchedEffect(callState.phase) {
+        if (
+            callState.phase == RoomAudioState.Phase.Error ||
+            callState.phase == RoomAudioState.Phase.Ended
+        ) {
+            WakeWordController.resume(context)
+        }
+    }
+
+    fun stopCall() {
+        callSession?.stop()
+        callSession = null
+        callState = RoomAudioState()
+        WakeWordController.resume(context)
+    }
+
+    fun startCallSession() {
+        if (callSession != null) return
+        if (container.sessions.audioEndpoint() == null) return
+        listenSession?.stop()
+        listenSession = null
+        listenState = RoomAudioState()
+        audioError = null
+        // Release the detector before the call opens the microphone.
+        WakeWordController.pause(context)
+        val audioEndpoint = container.sessions.audioEndpoint() ?: return
+        val session = RoomAudioSession(context, audioEndpoint, AudioMode.CALL)
+        callSession = session
+        session.start()
+    }
 
     val micPermission = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission(),
     ) { granted ->
+        if (granted) startCallSession() else audioError = micDenied
+    }
+
+    fun startCall() {
+        if (callSession != null) return
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
         if (granted) {
-            showCall = true
+            startCallSession()
         } else {
-            audioError = micDenied
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
         }
     }
 
+    fun toggleCall() {
+        if (callSession != null) stopCall() else startCall()
+    }
+
     fun toggleListen() {
+        stopCall()
         val current = listenSession
         if (current != null) {
             current.stop()
@@ -159,84 +209,33 @@ fun CameraScreen(
         session.start()
     }
 
-    fun startCall() {
-        if (container.sessions.audioEndpoint() == null) return
-        listenSession?.stop()
-        listenSession = null
-        listenState = RoomAudioState()
-        audioError = null
-        val granted = ContextCompat.checkSelfPermission(
-            context,
-            Manifest.permission.RECORD_AUDIO,
-        ) == PackageManager.PERMISSION_GRANTED
-        if (granted) {
-            // Release the detector before the call opens the microphone; the
-            // service takes a moment to drop it.
-            WakeWordController.pause(context)
-            showCall = true
-        } else {
-            micPermission.launch(Manifest.permission.RECORD_AUDIO)
-        }
-    }
-
     LaunchedEffect(state.status?.camera) {
-        if (state.status?.camera == "paused" && listenSession != null) {
+        if (state.status?.camera == "paused") {
             listenSession?.stop()
             listenSession = null
-            WakeWordController.resume(context)
+            stopCall()
         }
+    }
+    LaunchedEffect(showHistory) {
+        if (showHistory) stopCall()
     }
 
     // The loop belongs to the screen, not the view model: leaving the tab must
-    // stop decoding frames, and coming back must start again.  A call or the
-    // history screen is not a live view.
-    DisposableEffect(showHistory, showCall) {
-        if (!showHistory && !showCall) viewModel.startLive()
+    // stop decoding frames, and coming back must start again.  The history
+    // screen is not a live view; a call keeps the picture because the call
+    // controls sit under it.
+    DisposableEffect(showHistory) {
+        if (!showHistory) viewModel.startLive()
         onDispose { viewModel.stopLive() }
     }
 
-    LaunchedEffect(showHistory, showCall) {
-        if (!showHistory && !showCall) viewModel.refresh()
+    LaunchedEffect(showHistory) {
+        if (!showHistory) viewModel.refresh()
     }
 
-    BackHandler(enabled = showHistory || showCall) {
-        when {
-            showCall -> showCall = false
-            showHistory -> showHistory = false
-        }
-    }
+    BackHandler(enabled = showHistory) { showHistory = false }
 
-    if (showCall && endpoint != null) {
-        val callSession = remember {
-            RoomAudioSession(context, endpoint, AudioMode.CALL)
-        }
-        val callState by callSession.state.collectAsStateWithLifecycle()
-        LaunchedEffect(callSession) {
-            WakeWordController.pause(context)
-            callSession.start()
-        }
-        DisposableEffect(callSession) {
-            onDispose {
-                callSession.stop()
-                WakeWordController.resume(context)
-            }
-        }
-        LaunchedEffect(callState.phase) {
-            if (
-                callState.phase == RoomAudioState.Phase.Error ||
-                callState.phase == RoomAudioState.Phase.Ended
-            ) {
-                WakeWordController.resume(context)
-            }
-        }
-        CallScreen(
-            state = callState,
-            onTalkStart = { callSession.setTalking(true) },
-            onTalkEnd = { callSession.setTalking(false) },
-            onToggleMute = { callSession.setMuted(!callState.muted) },
-            onEnd = { showCall = false },
-        )
-    } else if (showHistory) {
+    if (showHistory) {
         CameraHistoryScreen(
             state = state,
             onBack = { showHistory = false },
@@ -307,16 +306,6 @@ fun CameraScreen(
                                 },
                             )
                         }
-                        IconButton(
-                            onClick = ::startCall,
-                            enabled = state.status != null &&
-                                state.status?.camera != "paused",
-                        ) {
-                            Icon(
-                                painterResource(R.drawable.ic_call),
-                                contentDescription = stringResource(R.string.camera_call),
-                            )
-                        }
                         IconButton(onClick = { showHistory = true }) {
                             Icon(
                                 painterResource(R.drawable.ic_history),
@@ -361,6 +350,14 @@ fun CameraScreen(
                         frameTime = state.status?.lastFrameAt?.let(::clockOf),
                         paused = state.status?.camera == "paused",
                         unavailable = state.status?.camera == "error",
+                    )
+                }
+
+                item {
+                    CallBar(
+                        state = callState,
+                        active = callSession != null,
+                        onToggle = ::toggleCall,
                     )
                 }
 

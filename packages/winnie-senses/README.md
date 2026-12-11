@@ -142,8 +142,8 @@ The same USB device exposes a speaker (`alsa_output.*`) beside its microphone
   chunked HTTP/1.1 body, so the daemon keeps the simple protocol the rest of its
   routes use.
 - `POST /audio/talk` takes the same PCM in a streamed request body and writes it
-  to the camera speaker with `pacat`. The phone uploads only while its talk
-  button is held; an idle uplink is idle, not silence at 32 KB/s.
+  to the camera speaker with `pacat`. The phone uploads only while its local
+  voice gate hears speech; an idle uplink is idle, not silence at 32 KB/s.
 - Both directions refuse when monitoring is off (`409`) and when
   `live_audio_streams` links are already open (`429`). `POST /release` and
   shutdown terminate every open link before they answer, so the privacy switch
@@ -155,8 +155,8 @@ The same USB device exposes a speaker (`alsa_output.*`) beside its microphone
 The microphone keeps recording during a call, as it does for any room sound:
 the camera speaker is in front of the camera microphone, so the owner's voice
 played into the room is part of the same continuous recording. The phone's
-half-duplex button is a usability choice (the camera would otherwise hear
-itself), not a recording gate.
+speech gate is a usability choice (the camera would otherwise hear itself), not
+a recording gate.
 
 ## Retention
 

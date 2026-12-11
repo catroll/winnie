@@ -58,7 +58,6 @@
     <string name="camera_not_available">摄像头当前不可用。</string>
     <string name="camera_listen">听房间声音</string>
     <string name="camera_listen_stop">停止收听</string>
-    <string name="camera_call">呼叫房间</string>
     <string name="camera_mic_denied">通话需要麦克风权限。</string>
 
     <!-- 登录 -->

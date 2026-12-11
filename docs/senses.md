@@ -143,16 +143,19 @@ spoken to without buying a room node. The daemon streams 16 kHz mono PCM from
 the camera microphone (`GET /audio/live`) and plays the same PCM on the camera
 speaker (`POST /audio/talk`); `winnie-api` wraps one authenticated WebSocket per
 listener or call around those two streams. Both Android clients share
-`:senses-audio`: a speaker button listens, and a call screen adds hold-to-talk.
+`:senses-audio`: a speaker button listens, and a call button under the picture
+starts a hands-free voice session that the same button ends.
 
-The call is deliberately half-duplex. The camera speaker and microphone are the
-same device, so playing the room back while the phone's microphone is open would
-feed the phone's own voice through the room; while the button is held the phone
-discards the downlink, and while it is released no microphone frames are
-uploaded. Both directions are refused when monitoring is off, and
+The call is speech-gated, not hold-gated. The camera speaker and microphone are
+the same device, so playing the room back while the phone's microphone is open
+would feed the phone's own voice through the room; the phone opens its voice
+gate on an RMS frame above the room noise, uploads those frames with 100 ms of
+pre-roll, and discards the room downlink for a 500 ms hangover. The owner taps
+once, speaks normally, and hears the room again when quiet. Both directions are
+refused when monitoring is off, and
 `POST /release` cuts every open link before it answers. The continuous recorder
 keeps running through a call, so the camera speaker's output is part of the
-same room recording — the button is not a recording gate.
+same room recording — the call control is not a recording gate.
 
 The rest of this section is the still-open wake-word layer, which is a different
 job: it answers "winnie" and holds a conversation, and it must not be confused

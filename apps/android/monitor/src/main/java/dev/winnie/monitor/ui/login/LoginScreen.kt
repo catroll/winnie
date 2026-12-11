@@ -72,6 +72,11 @@ fun LoginScreen(
                 text = stringResource(R.string.app_name),
                 style = MaterialTheme.typography.displaySmall,
             )
+            Text(
+                text = stringResource(R.string.app_code),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
             Spacer(Modifier.height(8.dp))
             Text(
                 text = stringResource(R.string.login_tagline),
