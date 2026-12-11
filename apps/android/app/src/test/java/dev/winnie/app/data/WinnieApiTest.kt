@@ -67,6 +67,37 @@ class WinnieApiTest {
     }
 
     @Test
+    fun exchangeOidcCodeSendsTheOneTimeCode() = runBlocking {
+        respond = {
+            StubResponse(
+                200,
+                """
+                {
+                  "access_token": "token-oidc",
+                  "token_type": "bearer",
+                  "expires_at": "2026-12-20T00:00:00Z",
+                  "user": {
+                    "id": "u1",
+                    "username": "admin",
+                    "display_name": null,
+                    "created_at": "2026-10-30T00:00:00"
+                  }
+                }
+                """.trimIndent(),
+            )
+        }
+
+        val token = api().exchangeOidcCode("code-xyz")
+
+        assertEquals("token-oidc", token.accessToken)
+        assertEquals("admin", token.user.username)
+        val request = received.single()
+        assertEquals("POST", request.method)
+        assertEquals("/api/v1/auth/oidc/exchange", request.path)
+        assertTrue(request.body.contains("\"code\":\"code-xyz\""))
+    }
+
+    @Test
     fun authenticatedRequestsCarryBearerToken() = runBlocking {
         respond = {
             StubResponse(

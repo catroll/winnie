@@ -62,10 +62,30 @@ class AppSettings(context: Context) {
             }
         }
 
+    /**
+     * The state of the tinyauth sign-in whose browser tab is open, if any.
+     *
+     * Persisted because Android may kill the process while the browser is in
+     * front; a redirect that comes back to a fresh process still has to match
+     * the request this device started.
+     */
+    var pendingOidcState: String?
+        get() = prefs.getString(KEY_OIDC_STATE, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            prefs.edit {
+                if (value.isNullOrBlank()) {
+                    remove(KEY_OIDC_STATE)
+                } else {
+                    putString(KEY_OIDC_STATE, value)
+                }
+            }
+        }
+
     private companion object {
         const val PREFS_NAME = "winnie_settings"
         const val KEY_SERVER_URL = "server_url"
         const val KEY_LAST_CONVERSATION = "last_conversation_id"
+        const val KEY_OIDC_STATE = "pending_oidc_state"
         const val KEY_VOICE_ENABLED = "voice_output_enabled"
         const val KEY_VOICE_PROVIDER = "voice_output_provider"
         const val KEY_VOICE_NAME = "voice_output_name"

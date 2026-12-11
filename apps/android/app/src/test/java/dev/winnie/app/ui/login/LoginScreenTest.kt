@@ -53,6 +53,7 @@ class LoginScreenTest {
                     onPasswordChange = { state.value = state.value.copy(password = it) },
                     onRememberChange = { state.value = state.value.copy(remember = it) },
                     onSubmit = { submissions++ },
+                    onOidcSignIn = { null },
                 )
             }
         }

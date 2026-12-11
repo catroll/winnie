@@ -7,6 +7,7 @@ import dev.winnie.app.R
 import dev.winnie.app.data.AppSettings
 import dev.winnie.app.data.CredentialStore
 import dev.winnie.app.data.DEFAULT_SERVER_URL
+import dev.winnie.app.data.OidcSignIn
 import dev.winnie.app.data.SessionManager
 import dev.winnie.app.data.SessionState
 import dev.winnie.app.data.friendlyMessage
@@ -33,6 +34,9 @@ class SessionViewModel(
     private val sessions: SessionManager,
     settings: AppSettings,
     private val credentials: CredentialStore,
+    private val oidc: OidcSignIn,
+    oidcCodes: StateFlow<String?>,
+    private val consumeOidcCode: () -> Unit,
 ) : ViewModel() {
 
     val sessionState: StateFlow<SessionState> = sessions.state
@@ -43,6 +47,31 @@ class SessionViewModel(
     init {
         viewModelScope.launch { sessions.restore() }
         loadRemembered()
+        viewModelScope.launch {
+            oidcCodes.collect { code ->
+                if (code == null) return@collect
+                consumeOidcCode()
+                completeOidc(code)
+            }
+        }
+    }
+
+    /** The URL to open for a tinyauth sign-in, or null when it cannot be built. */
+    fun startOidc(): String? = runCatching { oidc.authorizationUrl() }.getOrNull()
+
+    /**
+     * The browser returned a code. Its exchange is one short request, and a
+     * failure lands in the same error slot as a password attempt.
+     */
+    private fun completeOidc(code: String) {
+        if (_ui.value.submitting) return
+        _ui.update { it.copy(submitting = true, error = null) }
+        viewModelScope.launch {
+            val result = sessions.loginWithOidc(_ui.value.serverUrl, code)
+            _ui.update {
+                it.copy(submitting = false, error = result.exceptionOrNull()?.friendlyMessage())
+            }
+        }
     }
 
     /**

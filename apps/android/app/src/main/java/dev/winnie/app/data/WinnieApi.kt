@@ -78,6 +78,18 @@ class WinnieApi(
             body = json.encodeToString(RegisterRequest(username, password)),
         )
 
+    /**
+     * Redeem the one-time code tinyauth returned to the browser redirect.
+     *
+     * The API holds the OIDC client secret, so the code alone is not enough to
+     * impersonate the caller even if the redirect is intercepted.
+     */
+    suspend fun exchangeOidcCode(code: String): TokenResponse =
+        postJson(
+            path = "/api/v1/auth/oidc/exchange",
+            body = json.encodeToString(OidcExchangeRequest(code)),
+        )
+
     suspend fun me(): User = getJson("/api/v1/auth/me")
 
     suspend fun listMeetings(limit: Int = 50): MeetingList =
@@ -461,6 +473,9 @@ private data class LoginRequest(val username: String, val password: String)
 
 @Serializable
 private data class RegisterRequest(val username: String, val password: String)
+
+@Serializable
+private data class OidcExchangeRequest(val code: String)
 
 @Serializable
 private data class MeetingCreate(

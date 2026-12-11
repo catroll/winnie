@@ -25,7 +25,14 @@ fun WinnieRoot(container: AppContainer) {
     val sessionViewModel: SessionViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
-                SessionViewModel(container.sessions, container.settings, container.credentials)
+                SessionViewModel(
+                    sessions = container.sessions,
+                    settings = container.settings,
+                    credentials = container.credentials,
+                    oidc = container.oidc,
+                    oidcCodes = container.oidcCode,
+                    consumeOidcCode = container::consumeOidcCode,
+                )
             }
         },
     )
@@ -48,6 +55,7 @@ fun WinnieRoot(container: AppContainer) {
                 onPasswordChange = sessionViewModel::setPassword,
                 onRememberChange = sessionViewModel::setRemember,
                 onSubmit = sessionViewModel::submit,
+                onOidcSignIn = sessionViewModel::startOidc,
             )
         }
 

@@ -71,6 +71,9 @@
     <string name="login_remember">记住用户名和密码</string>
     <string name="login_remember_hint">已加密保存在本机；关闭后将删除。</string>
     <string name="login_sign_in">登录</string>
+    <string name="login_oidc">用 tinyauth 登录</string>
+    <string name="login_oidc_hint">打开 tinyauth 登录页；Winnie 的密码由它管理。</string>
+    <string name="login_local_divider">或用 Winnie 账号登录</string>
     <string name="login_create_account">创建账户</string>
     <string name="login_switch_register">创建第一个账户</string>
     <string name="login_switch_login">我已有账户</string>

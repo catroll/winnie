@@ -307,6 +307,7 @@ class LayoutScreenshotTest {
                     onPasswordChange = {},
                     onRememberChange = {},
                     onSubmit = {},
+                    onOidcSignIn = { null },
                 )
             }
         }

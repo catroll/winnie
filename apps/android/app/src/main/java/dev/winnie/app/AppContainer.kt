@@ -1,12 +1,15 @@
 package dev.winnie.app
 
 import android.content.Context
+import android.content.Intent
 import dev.winnie.app.audio.AudioRecorder
 import dev.winnie.app.audio.WakePrefs
 import dev.winnie.app.audio.WavAudioRecorder
 import dev.winnie.app.data.AppSettings
 import dev.winnie.app.data.CredentialStore
 import dev.winnie.app.data.KeystoreSecretBox
+import dev.winnie.app.data.OidcSignIn
+import dev.winnie.app.data.OidcStateStore
 import dev.winnie.app.data.SessionManager
 import dev.winnie.app.data.TokenStore
 import dev.winnie.app.data.WinnieApi
@@ -37,6 +40,30 @@ class AppContainer(context: Context) {
     val phonePrefs = PhonePrefs(appContext)
     val pushPrefs = PushPrefs(appContext)
     val wakePrefs = WakePrefs(appContext)
+
+    /** tinyauth's authorization-code flow; the API redeems the code. */
+    val oidc = OidcSignIn(object : OidcStateStore {
+        override fun read(): String? = settings.pendingOidcState
+        override fun write(value: String?) {
+            settings.pendingOidcState = value
+        }
+    })
+
+    private val _oidcCode = MutableStateFlow<String?>(null)
+
+    /** The code a browser redirect delivered, waiting for the login screen. */
+    val oidcCode: StateFlow<String?> = _oidcCode.asStateFlow()
+
+    /** True when [intent] was our OAuth redirect and its code was accepted. */
+    fun acceptOidcRedirect(intent: Intent?): Boolean {
+        val code = oidc.codeFromRedirect(intent?.data?.toString()) ?: return false
+        _oidcCode.value = code
+        return true
+    }
+
+    fun consumeOidcCode() {
+        _oidcCode.value = null
+    }
 
     private val _voiceRequests = MutableStateFlow<VoiceTurnRequest?>(null)
 

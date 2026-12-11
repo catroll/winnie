@@ -75,6 +75,18 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!--
+              The tinyauth sign-in redirect. The code is redeemed by the Winnie
+              API, which holds the OIDC client secret; the app only forwards it.
+            -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data
+                    android:scheme="dev.winnie.app"
+                    android:path="/oauth" />
+            </intent-filter>
         </activity>
 
         <!--

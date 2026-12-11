@@ -20,6 +20,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         container = (application as WinnieApplication).container
+        // A redirect from the tinyauth sign-in starts the process or reuses it.
+        container.acceptOidcRedirect(intent)
         // Opening the app is a user-visible action, so this is an allowed place
         // to restart the background connection if the owner had it on.
         PushController.ensureStarted(this)
@@ -38,6 +40,7 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        container.acceptOidcRedirect(intent)
         handleVoiceIntent(intent)
     }
 

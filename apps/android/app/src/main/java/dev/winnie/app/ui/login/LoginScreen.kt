@@ -1,5 +1,7 @@
 package dev.winnie.app.ui.login
 
+import android.content.Intent
+import android.net.Uri
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -32,6 +34,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -53,10 +56,12 @@ fun LoginScreen(
     onPasswordChange: (String) -> Unit,
     onRememberChange: (Boolean) -> Unit,
     onSubmit: () -> Unit,
+    onOidcSignIn: () -> String?,
 ) {
     // Visibility is transient: it must not survive the screen, but remembering
     // it through a rotation is what every other password field does.
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
+    val context = LocalContext.current
 
     Scaffold { padding ->
         Column(
@@ -97,6 +102,35 @@ fun LoginScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
             Spacer(Modifier.height(16.dp))
+
+            Button(
+                onClick = {
+                    onOidcSignIn()?.let { url ->
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
+                        }
+                    }
+                },
+                enabled = !ui.submitting,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("oidcSignIn"),
+            ) {
+                Text(stringResource(R.string.login_oidc))
+            }
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = stringResource(R.string.login_oidc_hint),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(24.dp))
+            Text(
+                text = stringResource(R.string.login_local_divider),
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+            )
+            Spacer(Modifier.height(12.dp))
 
             OutlinedTextField(
                 value = ui.username,
