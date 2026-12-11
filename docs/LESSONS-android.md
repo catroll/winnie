@@ -38,11 +38,41 @@ failed with:
 java.lang.IllegalStateException: Couldn't create lock file /home/catroll/.robolectric-download-lock
 ```
 
-`app/build.gradle.kts` sets `systemProperty("user.home", app/build/test-home)`
-for every `Test` task and creates the directory in `doFirst`. The directory must
+Both Android modules set `systemProperty("user.home", apps/android/.test-home)`
+for every `Test` task and create the directory in `doFirst`. The directory must
 exist: pointing `user.home` at a missing path changes the message to
 `Couldn't create lock file .../test-home/.robolectric-download-lock`, which is
 the same failure with a different path.
+
+One home is shared on purpose. Robolectric downloads a ~213 MB
+`android-all-instrumented` jar into `~/.m2/repository` on its first resolved
+SDK; with a per-module home, adding the monitor module started a second download
+and the test task looked hung for 15 minutes at
+`MavenArtifactFetcher.fetchArtifact`. Reusing the cache that
+`apps/android/app/build/test-home/.m2` already held made the first monitor test
+run take seconds. When a new module appears, copy the existing `.m2` into the
+shared home instead of waiting on the network.
+
+## Lint's `ObsoleteSdkInt` advice breaks the adaptive launcher icon
+
+**Signal.** Lint on the monitor module said
+`mipmap-anydpi-v26` is unnecessary because `minSdkVersion` is 26, and suggested
+merging it into `mipmap-anydpi`. Renaming the directory made
+`processDebugResources` fail:
+
+```
+Android resource linking failed
+resource mipmap/ic_launcher (aka dev.winnie.monitor:mipmap/ic_launcher) not found
+```
+
+**Cause and fix.** AAPT2 37 under AGP 9.5 does not resolve the adaptive-icon XML
+from an unqualified `mipmap-anydpi` folder in this project; the `-v26`
+qualifier is what makes it visible. Keep the folder and suppress the misleading
+suggestion in the module's `lint.xml`, with the reason next to the ignore.
+
+**Generalisable.** A lint suggestion is not a build fact. When applying one
+makes the resource linker disagree, revert it and record the suppression at the
+point of use — do not keep a broken icon to satisfy a rule.
 
 ## Current AndroidX requires API 37, and 37 is a minor version
 
