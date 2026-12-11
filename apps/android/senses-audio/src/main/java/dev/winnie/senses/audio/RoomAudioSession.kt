@@ -184,7 +184,13 @@ class RoomAudioSession(
                 continue
             }
             if (!talking.get()) continue
-            val socket = socket ?: return
+            // The capture job starts before the handshake completes.  A press
+            // in that window must wait for the socket, not kill the only
+            // microphone loop for the rest of the call.
+            val socket = socket ?: run {
+                delay(20)
+                continue
+            }
             // A full send buffer means the network is behind the microphone;
             // dropping a frame is better than buffering older speech.
             socket.send(buffer.copyOf(read).toByteString())
