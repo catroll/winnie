@@ -28,7 +28,9 @@ class OidcConfig(BaseModel):
     userinfo_endpoint: str
     client_id: str
     client_secret: str
-    redirect_uri: str
+    # One entry per client app; the request names the one it used so the token
+    # exchange sends the matching redirect_uri.
+    redirect_uris: list[str]
 
 
 class AuthConfig(BaseModel):

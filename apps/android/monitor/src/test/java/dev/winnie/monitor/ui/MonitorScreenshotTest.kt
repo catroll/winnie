@@ -60,14 +60,9 @@ class MonitorScreenshotTest {
         compose.setContent {
             WinnieMonitorTheme {
                 LoginScreen(
-                    ui = LoginUiState(serverUrl = DEFAULT_SERVER_URL),
+                    ui = LoginUiState(),
                     notice = null,
-                    onServerUrlChange = {},
-                    onRegisterModeChange = {},
-                    onUsernameChange = {},
-                    onPasswordChange = {},
-                    onRememberChange = {},
-                    onSubmit = {},
+                    onSignIn = { null },
                 )
             }
         }

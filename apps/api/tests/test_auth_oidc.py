@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+import urllib.parse
+
 import httpx
 import pytest
 
@@ -18,7 +20,7 @@ def _oidc() -> OidcConfig:
         userinfo_endpoint=USERINFO_ENDPOINT,
         client_id="winnie",
         client_secret="s3cret",
-        redirect_uri="dev.winnie.app:/oauth",
+        redirect_uris=["dev.winnie.app:/oauth", "dev.winnie.monitor:/oauth"],
     )
 
 
@@ -80,7 +82,11 @@ async def test_exchange_maps_tinyauth_user_to_the_winnie_account(auth_settings) 
             assert registered.status_code == 201, registered.text
 
             response = await client.post(
-                "/api/v1/auth/oidc/exchange", json={"code": "one-time-code"}
+                "/api/v1/auth/oidc/exchange",
+                json={
+                    "code": "one-time-code",
+                    "redirect_uri": "dev.winnie.app:/oauth",
+                },
             )
             assert response.status_code == 200, response.text
             payload = response.json()
@@ -93,8 +99,9 @@ async def test_exchange_maps_tinyauth_user_to_the_winnie_account(auth_settings) 
             assert me.json()["username"] == "alice"
 
     # The secret stays server-side: the exchange is the only caller that sees it.
-    form = fake.requests[0].content.decode()
+    form = urllib.parse.unquote(fake.requests[0].content.decode())
     assert "code=one-time-code" in form
+    assert "redirect_uri=dev.winnie.app:/oauth" in form
     assert "client_id=winnie" in form
     assert "client_secret=s3cret" in form
     assert fake.requests[1].headers["authorization"] == "Bearer at-123"
@@ -132,6 +139,23 @@ async def test_rejected_code_is_a_401(auth_settings) -> None:
                 "/api/v1/auth/oidc/exchange", json={"code": "abc"}
             )
             assert response.status_code == 401, response.text
+    await http.aclose()
+
+
+async def test_unregistered_redirect_uri_is_a_401(auth_settings) -> None:
+    auth_settings.auth.oidc = _oidc()
+    fake = FakeTinyauth()
+    app, http = await _run(auth_settings, fake)
+    async with app.router.lifespan_context(app):
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            response = await client.post(
+                "/api/v1/auth/oidc/exchange",
+                json={"code": "abc", "redirect_uri": "dev.winnie.app:/evil"},
+            )
+            assert response.status_code == 401, response.text
+            assert fake.requests == []
     await http.aclose()
 
 

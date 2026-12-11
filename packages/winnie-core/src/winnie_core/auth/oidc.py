@@ -31,6 +31,7 @@ async def exchange_code(
     config: OidcConfig,
     *,
     code: str,
+    redirect_uri: str,
     code_verifier: str | None = None,
 ) -> str:
     """Redeem ``code`` and return tinyauth's ``preferred_username``.
@@ -42,7 +43,7 @@ async def exchange_code(
     form = {
         "grant_type": "authorization_code",
         "code": code,
-        "redirect_uri": config.redirect_uri,
+        "redirect_uri": redirect_uri,
         "client_id": config.client_id,
         "client_secret": config.client_secret,
     }

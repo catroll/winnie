@@ -87,7 +87,7 @@ class WinnieApiTest {
             )
         }
 
-        val token = api().exchangeOidcCode("code-xyz")
+        val token = api().exchangeOidcCode("code-xyz", "dev.winnie.app:/oauth")
 
         assertEquals("token-oidc", token.accessToken)
         assertEquals("admin", token.user.username)
@@ -95,6 +95,7 @@ class WinnieApiTest {
         assertEquals("POST", request.method)
         assertEquals("/api/v1/auth/oidc/exchange", request.path)
         assertTrue(request.body.contains("\"code\":\"code-xyz\""))
+        assertTrue(request.body.contains("\"redirect_uri\":\"dev.winnie.app:/oauth\""))
     }
 
     @Test

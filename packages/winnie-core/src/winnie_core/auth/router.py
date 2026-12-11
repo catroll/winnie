@@ -150,11 +150,16 @@ async def oidc_exchange(
     if http is None:
         raise HTTPException(status_code=503, detail="OIDC sign-in is not available")
     client = await _guard(service, request)
+    registered = settings.redirect_uris
+    redirect_uri = payload.redirect_uri or (registered[0] if registered else None)
+    if redirect_uri is None or redirect_uri not in registered:
+        raise HTTPException(status_code=401, detail="unregistered redirect_uri")
     try:
         edge_name = await exchange_code(
             http,
             settings,
             code=payload.code,
+            redirect_uri=redirect_uri,
             code_verifier=payload.code_verifier,
         )
     except OidcRejected as exc:

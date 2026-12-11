@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -27,8 +26,6 @@ fun WinnieRoot(container: AppContainer) {
             initializer {
                 SessionViewModel(
                     sessions = container.sessions,
-                    settings = container.settings,
-                    credentials = container.credentials,
                     oidc = container.oidc,
                     oidcCodes = container.oidcCode,
                     consumeOidcCode = container::consumeOidcCode,
@@ -43,19 +40,10 @@ fun WinnieRoot(container: AppContainer) {
         SessionState.Restoring -> LoadingScreen()
 
         is SessionState.LoggedOut -> {
-            LaunchedEffect(state.serverUrl) {
-                sessionViewModel.applyServerUrl(state.serverUrl)
-            }
             LoginScreen(
                 ui = loginUi,
                 notice = state.message,
-                onServerUrlChange = sessionViewModel::setServerUrl,
-                onRegisterModeChange = sessionViewModel::setRegisterMode,
-                onUsernameChange = sessionViewModel::setUsername,
-                onPasswordChange = sessionViewModel::setPassword,
-                onRememberChange = sessionViewModel::setRemember,
-                onSubmit = sessionViewModel::submit,
-                onOidcSignIn = sessionViewModel::startOidc,
+                onSignIn = sessionViewModel::startOidc,
             )
         }
 

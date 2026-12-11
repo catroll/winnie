@@ -100,11 +100,11 @@ class SessionManager(
      * There is no password to remember, so any saved credentials are dropped:
      * the identity lives in tinyauth, not in this app's store.
      */
-    suspend fun loginWithOidc(serverUrl: String, code: String): Result<Unit> {
-        val normalized = normalizeServerUrl(serverUrl)
+    suspend fun loginWithOidc(code: String): Result<Unit> {
+        val normalized = normalizeServerUrl(settings.serverUrl)
         val client = WinnieApi(normalized)
         return try {
-            val token = client.exchangeOidcCode(code)
+            val token = client.exchangeOidcCode(code, OidcSignIn.REDIRECT_URI)
             withContext(Dispatchers.IO) {
                 tokenStore.save(token.accessToken)
                 credentials.clear()
@@ -147,7 +147,6 @@ class SessionManager(
                     credentials.clear()
                 }
             }
-            settings.serverUrl = normalized
             api = WinnieApi(normalized, token.accessToken)
             bearerToken = token.accessToken
             _state.value = SessionState.LoggedIn(Session(normalized, token.user))

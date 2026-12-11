@@ -1,5 +1,6 @@
 package dev.winnie.monitor
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -18,6 +19,8 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         container = (application as MonitorApplication).container
+        // A redirect from the tinyauth sign-in starts the process or reuses it.
+        container.acceptOidcRedirect(intent)
         setContent {
             WinnieMonitorTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
@@ -25,5 +28,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        container.acceptOidcRedirect(intent)
     }
 }

@@ -83,8 +83,8 @@ class AppSettings(context: Context) {
 
     private companion object {
         const val PREFS_NAME = "winnie_settings"
-        const val KEY_SERVER_URL = "server_url"
         const val KEY_LAST_CONVERSATION = "last_conversation_id"
+        const val KEY_SERVER_URL = "server_url"
         const val KEY_OIDC_STATE = "pending_oidc_state"
         const val KEY_VOICE_ENABLED = "voice_output_enabled"
         const val KEY_VOICE_PROVIDER = "voice_output_provider"

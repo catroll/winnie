@@ -8,11 +8,11 @@ plugins {
 // machine-specific address never lands in the repository. `make android`
 // loads it from apps/api/.env.
 val defaultServerUrl = providers.environmentVariable("WINNIE_PUBLIC_URL")
-    .orElse("http://10.0.2.2:8000")
+    .orElse("https://eqr.hosts.d3v.cn")
     .get()
     .trim()
     .trimEnd('/')
-    .ifBlank { "http://10.0.2.2:8000" }
+    .ifBlank { "https://eqr.hosts.d3v.cn" }
 
 fun buildConfigString(value: String): String =
     "\"" + value.replace("\\", "\\\\").replace("\"", "\\\"") + "\""

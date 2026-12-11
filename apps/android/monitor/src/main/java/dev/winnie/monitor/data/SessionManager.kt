@@ -91,6 +91,32 @@ class SessionManager(
         remember: Boolean = true,
     ): Result<Unit> = authenticate(serverUrl, username, password, register = true, remember = remember)
 
+    /**
+     * Completes a tinyauth sign-in from the code the browser handed back.
+     *
+     * There is no password to remember, so any saved credentials are dropped:
+     * the identity lives in tinyauth, not in this app's store.
+     */
+    suspend fun loginWithOidc(code: String): Result<Unit> {
+        val normalized = normalizeServerUrl(settings.serverUrl)
+        val client = MonitorApi(normalized)
+        return try {
+            val token = client.exchangeOidcCode(code, OidcSignIn.REDIRECT_URI)
+            withContext(Dispatchers.IO) {
+                tokenStore.save(token.accessToken)
+                credentials.clear()
+            }
+            api = MonitorApi(normalized, token.accessToken)
+            bearerToken = token.accessToken
+            _state.value = SessionState.LoggedIn(Session(normalized, token.user))
+            Result.success(Unit)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Result.failure(e)
+        }
+    }
+
     private suspend fun authenticate(
         serverUrl: String,
         username: String,

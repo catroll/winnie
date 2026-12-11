@@ -84,10 +84,10 @@ class WinnieApi(
      * The API holds the OIDC client secret, so the code alone is not enough to
      * impersonate the caller even if the redirect is intercepted.
      */
-    suspend fun exchangeOidcCode(code: String): TokenResponse =
+    suspend fun exchangeOidcCode(code: String, redirectUri: String): TokenResponse =
         postJson(
             path = "/api/v1/auth/oidc/exchange",
-            body = json.encodeToString(OidcExchangeRequest(code)),
+            body = json.encodeToString(OidcExchangeRequest(code, redirectUri)),
         )
 
     suspend fun me(): User = getJson("/api/v1/auth/me")
@@ -475,7 +475,10 @@ private data class LoginRequest(val username: String, val password: String)
 private data class RegisterRequest(val username: String, val password: String)
 
 @Serializable
-private data class OidcExchangeRequest(val code: String)
+private data class OidcExchangeRequest(
+    val code: String,
+    @kotlinx.serialization.SerialName("redirect_uri") val redirectUri: String,
+)
 
 @Serializable
 private data class MeetingCreate(

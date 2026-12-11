@@ -29,6 +29,8 @@ class OidcExchangeRequest(BaseModel):
     """The one-time code a native client received from tinyauth."""
 
     code: str = Field(min_length=1, max_length=4096)
+    # The redirect the client used; it must be one this deployment registered.
+    redirect_uri: str | None = Field(default=None, max_length=512)
     # Present when the client used PKCE; tinyauth ignores it today, and a
     # provider that does support it gets the proof of possession for free.
     code_verifier: str | None = Field(default=None, max_length=256)

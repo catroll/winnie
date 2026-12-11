@@ -58,6 +58,13 @@ class MonitorApi(
             body = json.encodeToString(RegisterRequest(username, password)),
         )
 
+    /** Redeem the one-time code tinyauth returned to this app's redirect. */
+    suspend fun exchangeOidcCode(code: String, redirectUri: String): TokenResponse =
+        postJson(
+            path = "/api/v1/auth/oidc/exchange",
+            body = json.encodeToString(OidcExchangeRequest(code, redirectUri)),
+        )
+
     suspend fun me(): User = getJson("/api/v1/auth/me")
 
     /** Revokes the bearer token server-side; the caller clears local state first. */
@@ -173,6 +180,12 @@ private val defaultHttpClient: OkHttpClient = OkHttpClient.Builder()
 
 @Serializable
 private data class LoginRequest(val username: String, val password: String)
+
+@Serializable
+private data class OidcExchangeRequest(
+    val code: String,
+    @kotlinx.serialization.SerialName("redirect_uri") val redirectUri: String,
+)
 
 @Serializable
 private data class RegisterRequest(val username: String, val password: String)

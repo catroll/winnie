@@ -20,6 +20,23 @@ class AppSettings(context: Context) {
         }
 
     /**
+     * The state of the tinyauth sign-in whose browser tab is open, if any.
+     * Persisted because Android may kill the process while the browser is in
+     * front; a redirect back into a fresh process still has to match it.
+     */
+    var pendingOidcState: String?
+        get() = prefs.getString(KEY_OIDC_STATE, null)?.takeIf { it.isNotBlank() }
+        set(value) {
+            prefs.edit {
+                if (value.isNullOrBlank()) {
+                    remove(KEY_OIDC_STATE)
+                } else {
+                    putString(KEY_OIDC_STATE, value)
+                }
+            }
+        }
+
+    /**
      * Default on: this is a monitor, and a screen that dims after 30 seconds is
      * not watching anything. The owner can turn it off from the overflow menu.
      */
@@ -31,8 +48,9 @@ class AppSettings(context: Context) {
 
     private companion object {
         const val PREFS_NAME = "winnie_monitor_settings"
-        const val KEY_SERVER_URL = "server_url"
         const val KEY_KEEP_SCREEN_ON = "keep_screen_on"
+        const val KEY_SERVER_URL = "server_url"
+        const val KEY_OIDC_STATE = "pending_oidc_state"
     }
 }
 

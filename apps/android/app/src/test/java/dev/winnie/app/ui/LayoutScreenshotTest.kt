@@ -295,19 +295,9 @@ class LayoutScreenshotTest {
         compose.setContent {
             WinnieTheme {
                 LoginScreen(
-                    ui = LoginUiState(
-                        serverUrl = DEFAULT_SERVER_URL,
-                        username = "alice",
-                        password = "correct horse",
-                    ),
+                    ui = LoginUiState(),
                     notice = null,
-                    onServerUrlChange = {},
-                    onRegisterModeChange = {},
-                    onUsernameChange = {},
-                    onPasswordChange = {},
-                    onRememberChange = {},
-                    onSubmit = {},
-                    onOidcSignIn = { null },
+                    onSignIn = { null },
                 )
             }
         }

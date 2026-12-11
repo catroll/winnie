@@ -4,7 +4,6 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -23,7 +22,12 @@ fun MonitorRoot(container: AppContainer) {
     val sessionViewModel: SessionViewModel = viewModel(
         factory = viewModelFactory {
             initializer {
-                SessionViewModel(container.sessions, container.settings, container.credentials)
+                SessionViewModel(
+                    sessions = container.sessions,
+                    oidc = container.oidc,
+                    oidcCodes = container.oidcCode,
+                    consumeOidcCode = container::consumeOidcCode,
+                )
             }
         },
     )
@@ -34,18 +38,10 @@ fun MonitorRoot(container: AppContainer) {
         SessionState.Restoring -> LoadingScreen()
 
         is SessionState.LoggedOut -> {
-            LaunchedEffect(state.serverUrl) {
-                sessionViewModel.applyServerUrl(state.serverUrl)
-            }
             LoginScreen(
                 ui = loginUi,
                 notice = state.message,
-                onServerUrlChange = sessionViewModel::setServerUrl,
-                onRegisterModeChange = sessionViewModel::setRegisterMode,
-                onUsernameChange = sessionViewModel::setUsername,
-                onPasswordChange = sessionViewModel::setPassword,
-                onRememberChange = sessionViewModel::setRemember,
-                onSubmit = sessionViewModel::submit,
+                onSignIn = sessionViewModel::startOidc,
             )
         }
 
