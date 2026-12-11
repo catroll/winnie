@@ -24,6 +24,31 @@ Consequences:
 
 The gap is a public IPv4 endpoint, not a protocol.
 
+### 1.1 Direct cause found (2026-12-12)
+
+The IPv6 half of that gap is a firewall rule, not the network. `ufw status
+verbose` shows the default incoming policy is deny and the only 443 rule is
+`443/tcp ALLOW IN 192.168.0.0/16` — IPv4 LAN only, with no IPv6 counterpart.
+The kernel log has 74 `[UFW BLOCK] ... DPT=443` lines in seven days, all from
+the home /64: LAN devices (the phone on Wi-Fi among them) resolve the public
+AAAA, are dropped, and then fall back to the LAN `A` record.
+
+No external client has reached Caddy in that window. The address plumbing is
+fine — IPv6 egress works and the AAAA currently matches the interface — but the
+public path is blocked twice: a LAN-only `A` record on IPv4 and a missing IPv6
+allow rule on the host.
+
+The cheap fix, before any tunnel:
+
+1. `sudo ufw allow 443/tcp` creates the IPv4 and IPv6 rules (the IPv4 one is
+   moot because the host has no public IPv4). This also matches the end state
+   `H-005` already asks for: web ports 22/80/443, every subdomain reachable.
+2. Test from the phone with Wi-Fi off. If the carrier hands the phone no IPv6,
+   the relay below is still required for that network.
+3. Pin the AAAA to the stable `::5` address instead of the temporary privacy
+   address, which changes on a prefix change or reconnect (already recorded on
+   2026-11-05).
+
 ## 2. The protocol is not the lever
 
 "Replace HTTP with a binary protocol" can mean three different things. Only the
@@ -116,6 +141,16 @@ hand-edited on the VPS.
 
 ### Phase 0 — proof (about 30 minutes, no new component)
 
+First open the existing path; the tunnel is only needed if this fails:
+
+- Owner runs `sudo ufw allow 443/tcp`, then tests `https://eqr.hosts.d3v.cn/healthz`
+  from the phone with Wi-Fi off.
+- Pin the AAAA to `::5` in ddns-go so a prefix change does not leave a stale
+  record.
+
+If that works on the mobile network, the tunnel is only needed for IPv4-only
+clients. The rest of this phase is the tunnel proof.
+
 - Relay nginx `server` for `winnie.markjour.com`, `proxy_pass
   https://127.0.0.1:18000`, `proxy_http_version 1.1`, Upgrade/Connection
   headers, `proxy_buffering off`, `proxy_read_timeout 3600s`,
@@ -193,11 +228,14 @@ existing per-address auth budget belongs to the API, not to the relay.
 1. Which clients actually fail today, and where: the owner's phone on mobile
    data, office Wi-Fi, or a third party? That decides whether one relay is
    enough and whether multi-user identity (Pangolin) is ever needed.
-2. Is the relay's bandwidth package known? It sets the acceptable upload time
+2. Does the mobile carrier hand the phone IPv6 at all? With Wi-Fi off,
+   `https://test-ipv6.com` answers it in a minute; if the answer is no, the
+   relay is the only fix for that network.
+3. Is the relay's bandwidth package known? It sets the acceptable upload time
    for meeting audio.
-3. Is TLS termination on the relay acceptable, or is end-to-end TLS a
+4. Is TLS termination on the relay acceptable, or is end-to-end TLS a
    requirement? The answer picks Phase 2's shape.
-4. Should `eqr.hosts.d3v.cn` keep its IPv6 path, or should every public name
+5. Should `eqr.hosts.d3v.cn` keep its IPv6 path, or should every public name
    move to `markjour.com` in one step? Keeping both is more resilient but two
    sets of names to maintain.
 
