@@ -403,6 +403,7 @@ internal fun LiveContent(
             CallBar(
                 state = callState,
                 active = callActive,
+                enabled = state.status != null && state.status?.camera != "paused",
                 onToggle = onToggleCall,
             )
         }

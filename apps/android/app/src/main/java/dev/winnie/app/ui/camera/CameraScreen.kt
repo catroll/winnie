@@ -357,6 +357,8 @@ fun CameraScreen(
                     CallBar(
                         state = callState,
                         active = callSession != null,
+                        enabled = state.status != null &&
+                            state.status?.camera != "paused",
                         onToggle = ::toggleCall,
                     )
                 }

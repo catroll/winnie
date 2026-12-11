@@ -33,6 +33,7 @@ import java.util.Locale
 fun CallBar(
     state: RoomAudioState,
     active: Boolean,
+    enabled: Boolean = true,
     onToggle: () -> Unit,
 ) {
     Card(modifier = Modifier.fillMaxWidth()) {
@@ -40,6 +41,7 @@ fun CallBar(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Button(
                     onClick = onToggle,
+                    enabled = enabled,
                     colors = ButtonDefaults.buttonColors(
                         containerColor = if (active) {
                             MaterialTheme.colorScheme.error
