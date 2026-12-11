@@ -396,6 +396,17 @@ sets `auth.proxy_user_map: {catroll: admin}` because the owner signs in to
 tinyauth as `catroll` while Winnie's single account (and gateway-key owner) is
 `admin`. Drop the entry if the two names ever converge.
 
+**The Android app signs in through the same tinyauth account.** It opens
+tinyauth's `/authorize` in a Custom Tab, receives a one-time code on
+`dev.winnie.app:/oauth`, and posts it to `/api/v1/auth/oidc/exchange`; the API
+redeems the code over loopback and issues an ordinary bearer session. Caddy
+exempts that one path from `forward_auth` (the request has no session yet),
+while the `Remote-*` strip still runs on every upstream route. The client
+id/secret live in the KeePass entry `主机/eqr/winnie-oidc`: tinyauth reads them
+from `/etc/tinyauth/tinyauth.env`, the API from `apps/api/config.local.yaml`.
+`sudo bash scripts/tinyauth-oidc-client.sh` registers the client and restarts
+tinyauth; re-running it is a no-op.
+
 The block is tracked in `deploy/caddy/winnie-console.caddy`; `scripts/install-caddy-winnie.sh`
 copies the build, backs up `/etc/caddy/Caddyfile`, validates, reloads, and
 restores the backup if validation or the reload fails. `/etc/caddy` is

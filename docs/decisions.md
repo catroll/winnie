@@ -3161,3 +3161,35 @@ retention now budgets ~13–18 GB instead of ~5.4 GB, against 228 GB free. The
 must be checked against it. `/snapshot` deliberately still serves the capture
 frame (1280×960): it is a live view and the sharpest frame available, at no
 encode cost.
+
+## The app signs in through tinyauth's OIDC, not a Winnie password (2026-12-12)
+
+The Android client cannot use the browser cookie the gate issues, and tinyauth
+accepts only a confidential OIDC client (`token_endpoint_auth_methods_supported`
+has no `none`), so the client secret cannot live in the APK. The app therefore
+opens tinyauth's `/authorize` in a Custom Tab with a custom-scheme redirect,
+receives a one-time code, and POSTs it to `/api/v1/auth/oidc/exchange`. The API
+redeems the code at `http://127.0.0.1:3000/api/oidc/token`, reads
+`preferred_username` from userinfo, maps it through `auth.proxy_user_map`
+(`catroll` -> `admin`, the same alias the console's `Remote-User` path uses) and
+issues an ordinary Winnie session. The app keeps using bearer auth; only the
+first step changes.
+
+Caddy exempts `/api/v1/auth/oidc/*` from `forward_auth`: that request has no
+session yet, and the one-time code is its credential. The exemption is
+path-scoped, the `Remote-*` strip still runs, and the endpoint answers 503 when
+`auth.oidc` is unset. A tinyauth user with no mapped Winnie account gets 403,
+so `betty` and `woody` fail closed until someone maps them.
+
+The client id/secret are in KeePass (`主机/eqr/winnie-oidc`); tinyauth reads them
+from `/etc/tinyauth/tinyauth.env`, the API from `apps/api/config.local.yaml`,
+both runtime copies of that entry. `scripts/tinyauth-oidc-client.sh` (root)
+registers the client idempotently and restarts tinyauth.
+
+**Security and cost.** No paid or external service. The new public surface is
+one code-redemption endpoint; an invalid code costs one loopback round trip,
+and tinyauth's token endpoint is already public, so the added exposure is that
+proxy. The secret never reaches the device, and `local_login` stays off.
+Residual risk: the tinyauth account named `admin` resolves to Winnie's `admin`
+by name, exactly as the console's header path already did, so anyone holding
+that tinyauth password can administer Winnie. Keep it strong or rename it.
