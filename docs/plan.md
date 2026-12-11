@@ -469,11 +469,13 @@ Working:
 
 Open:
 
-- TLS termination; the current Android/API path is cleartext HTTP/WS.
+- TLS termination is done (2026-11-18, `eqr.hosts.d3v.cn`); the gap is
+  reachability: the phone path is HTTPS over IPv6 only, so an IPv4-only network
+  cannot reach the API. Proposal: [remote-access.md](./remote-access.md).
 - Production PostgreSQL + Redis deployment and a backup/restore rehearsal.
 - Reverse proxy, deployment guide, structured per-stage logs and a cost view.
-- The public domain's DNS still contains a stale `A` record; the LAN address is
-  the verified path.
+- The public domain's DNS still contains a stale `A` record (the LAN address);
+  IPv6 is the verified path.
 
 ### 5.9 Assistant — Core done
 
