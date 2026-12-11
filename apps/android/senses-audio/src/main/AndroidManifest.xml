@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- The call captures the phone microphone.  The monitor APK had no audio
+         permission before this library; the manifest merge is what adds it. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- Routing the call to the loudspeaker and setting MODE_IN_COMMUNICATION. -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+</manifest>

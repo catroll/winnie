@@ -21,7 +21,7 @@ infrastructure below it exists to serve the assistant.
 | **Accounts** | Local users, Argon2id passwords and opaque bearer sessions | **Implemented** |
 | **Personal knowledge base** | Markdown in Git as the source of truth: browse, edit, classify, version and search | Planned |
 | **Personal state** | Where you are, what you are doing and whether you slept — sensed, carried with a freshness stamp, never invented | Planned (proposal) |
-| **Room senses** | Cameras and microphones as eyes and ears: ambient detection feeding `look`/`listen`/`speak` | **Capture, retention, detection and replay implemented; zones, pose and audio open** |
+| **Room senses** | Cameras and microphones as eyes and ears: ambient detection feeding `look`/`listen`/`speak` | **Capture, retention, detection, replay, live listen and camera intercom implemented; zones, pose and room-node audio open** |
 | **Document index** | Local `.md`/`.txt` index served to agents over MCP and HTTP, with an Agent Skill that declares both | **v1 implemented (lexical)** |
 | **Model gateway** | Byte-level OpenAI- and Anthropic-compatible proxy with per-route upstreams, Winnie gateway keys and complete local logs | **Implemented** |
 | **LLM usage** | Per-call tokens and latency, cost estimates and provider balances on the console's AI providers page | **Implemented** |

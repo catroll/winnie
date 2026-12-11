@@ -2,10 +2,10 @@
 
 Status: **proposal for the full layer; P0 and a first P1 slice are implemented**
 in [`packages/winnie-senses`](../packages/winnie-senses) — capture and retention,
-person/object detection with masks, continuous camera audio with a switch, and
+person/object detection with masks, continuous camera audio with a switch,
 replay through the console, the Android client and a separate camera-monitor
-APK. Zones, pose, wake-word audio and the state signals are still open. Last
-updated: 2026-12-11.
+APK, and live listening/intercom on both Android apps. Zones, pose, wake-word
+audio and the state signals are still open. Last updated: 2026-12-11.
 
 The owner wants cameras and microphones in the rooms as Winnie's eyes and ears,
 and contact that does not stop when the phone is in a pocket. This document is
@@ -135,6 +135,24 @@ it as AAC. A switch in the console turns it off, persisted as
 leaves the host, retention follows the segments (30 days), and a gap is left as
 a gap rather than filled with silence. Details:
 [`packages/winnie-senses/README.md`](../packages/winnie-senses/README.md#audio).
+
+### Live audio and the intercom (implemented 2026-12-11)
+
+The camera's USB device also exposes a speaker, so the room can be heard and
+spoken to without buying a room node. The daemon streams 16 kHz mono PCM from
+the camera microphone (`GET /audio/live`) and plays the same PCM on the camera
+speaker (`POST /audio/talk`); `winnie-api` wraps one authenticated WebSocket per
+listener or call around those two streams. Both Android clients share
+`:senses-audio`: a speaker button listens, and a call screen adds hold-to-talk.
+
+The call is deliberately half-duplex. The camera speaker and microphone are the
+same device, so playing the room back while the phone's microphone is open would
+feed the phone's own voice through the room; while the button is held the phone
+discards the downlink, and while it is released no microphone frames are
+uploaded. Both directions are refused when monitoring is off, and
+`POST /release` cuts every open link before it answers. The continuous recorder
+keeps running through a call, so the camera speaker's output is part of the
+same room recording — the button is not a recording gate.
 
 The rest of this section is the still-open wake-word layer, which is a different
 job: it answers "winnie" and holds a conversation, and it must not be confused

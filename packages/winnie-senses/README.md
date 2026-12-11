@@ -132,6 +132,32 @@ agree on; the Opus file stays the master and is retained with the segments.
   it is being written; without it the Ogg muxer buffers tens of seconds and a
   crash loses them.
 
+### Live listening and calls
+
+The same USB device exposes a speaker (`alsa_output.*`) beside its microphone
+(`alsa_input.*`), so the room can be heard and spoken to without another box:
+
+- `GET /audio/live` is one endless response of 16 kHz mono s16le PCM from the
+  camera microphone, read with `parec`. It is close-delimited (HTTP/1.0), not a
+  chunked HTTP/1.1 body, so the daemon keeps the simple protocol the rest of its
+  routes use.
+- `POST /audio/talk` takes the same PCM in a streamed request body and writes it
+  to the camera speaker with `pacat`. The phone uploads only while its talk
+  button is held; an idle uplink is idle, not silence at 32 KB/s.
+- Both directions refuse when monitoring is off (`409`) and when
+  `live_audio_streams` links are already open (`429`). `POST /release` and
+  shutdown terminate every open link before they answer, so the privacy switch
+  also cuts a call.
+- The daemon is loopback-only; `winnie-api` bridges one authenticated WebSocket
+  per listener/call to these two HTTP streams. See
+  [`apps/api/src/winnie_api/senses/audio_ws.py`](../../apps/api/src/winnie_api/senses/audio_ws.py).
+
+The microphone keeps recording during a call, as it does for any room sound:
+the camera speaker is in front of the camera microphone, so the owner's voice
+played into the room is part of the same continuous recording. The phone's
+half-duplex button is a usability choice (the camera would otherwise hear
+itself), not a recording gate.
+
 ## Retention
 
 Thirty days is the default, chosen from the measured write volume: this room
@@ -297,6 +323,8 @@ rebuilt only when the source is newer, and pruned after 7 days.
 | `POST /release?seconds=1800` | close the device so a video call can use it; auto-resume after N seconds (omit `seconds` to stay paused) |
 | `POST /resume` | take the device back now |
 | `POST /audio?on=0\|1` | turn continuous microphone recording off or on; persisted as `data/camera/audio-off` |
+| `GET /audio/live` | endless 16 kHz mono s16le PCM from the camera microphone (`audio/L16`) |
+| `POST /audio/talk` | play a streamed request body of the same PCM on the camera speaker |
 
 `release` is the answer to the exclusivity problem: when you open a meeting, the
 daemon must let go, and it must come back by itself. The console and the phone
@@ -329,6 +357,9 @@ such field and read as `0`.
 | `--audio-source` | auto | Pulse source name; default finds the camera microphone |
 | `--audio-source-match` | `2K USB Camera` | product string used by the lookup |
 | `--audio-bitrate` | `24k` | Opus bitrate for the stored audio |
+| `--audio-sink` | auto | Pulse sink for calls; default finds the camera speaker |
+| `--audio-sink-match` | `2K USB Camera` | product string used by the speaker lookup |
+| `--live-audio-streams` | `4` | maximum simultaneous listen/talk links |
 | `--duration` | `0` | stop after N seconds, for a bounded test |
 
 If the room records too much, raise the threshold (4–5) or lower `--target-fps`.

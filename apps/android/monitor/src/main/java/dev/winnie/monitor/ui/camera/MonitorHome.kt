@@ -1,6 +1,10 @@
 package dev.winnie.monitor.ui.camera
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -35,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -53,6 +58,7 @@ import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
@@ -61,6 +67,10 @@ import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.winnie.monitor.AppContainer
 import dev.winnie.monitor.R
 import dev.winnie.monitor.data.CameraStatus
+import dev.winnie.senses.audio.AudioMode
+import dev.winnie.senses.audio.RoomAudioSession
+import dev.winnie.senses.audio.RoomAudioState
+import dev.winnie.senses.audio.ui.CallScreen
 import java.io.File
 import java.util.Locale
 
@@ -82,7 +92,8 @@ fun MonitorHome(
     container: AppContainer,
     onSignOut: () -> Unit,
 ) {
-    val clipDir = File(LocalContext.current.cacheDir, "camera")
+    val context = LocalContext.current
+    val clipDir = File(context.cacheDir, "camera")
     val viewModel: MonitorViewModel = viewModel(
         factory = viewModelFactory {
             initializer { MonitorViewModel(container.sessions, clipDir) }
@@ -90,10 +101,77 @@ fun MonitorHome(
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
 
+    val endpoint = remember { container.sessions.audioEndpoint() }
     var showHistory by rememberSaveable { mutableStateOf(false) }
+    var showCall by rememberSaveable { mutableStateOf(false) }
     var confirmOff by remember { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var keepScreenOn by remember { mutableStateOf(container.settings.keepScreenOn) }
+    var listenSession by remember { mutableStateOf<RoomAudioSession?>(null) }
+    var listenState by remember { mutableStateOf(RoomAudioState()) }
+    var audioError by remember { mutableStateOf<String?>(null) }
+    val micDenied = stringResource(R.string.monitor_mic_denied)
+
+    LaunchedEffect(listenSession) {
+        val session = listenSession ?: return@LaunchedEffect
+        session.state.collect { listenState = it }
+    }
+    DisposableEffect(listenSession) {
+        val session = listenSession
+        onDispose { session?.stop() }
+    }
+
+    val micPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            showCall = true
+        } else {
+            audioError = micDenied
+        }
+    }
+
+    fun toggleListen() {
+        val current = listenSession
+        if (current != null) {
+            current.stop()
+            listenSession = null
+            listenState = RoomAudioState()
+            return
+        }
+        val audioEndpoint = container.sessions.audioEndpoint() ?: return
+        audioError = null
+        val session = RoomAudioSession(context, audioEndpoint, AudioMode.LISTEN)
+        listenSession = session
+        session.start()
+    }
+
+    fun startCall() {
+        if (container.sessions.audioEndpoint() == null) return
+        // Two downlinks would play the room twice and feed the camera speaker
+        // back into its own microphone; the call replaces the listen stream.
+        listenSession?.stop()
+        listenSession = null
+        listenState = RoomAudioState()
+        audioError = null
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            showCall = true
+        } else {
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    // The privacy switch is the camera release; a listener must go with it.
+    LaunchedEffect(state.status?.camera) {
+        if (state.status?.camera == "paused" && listenSession != null) {
+            listenSession?.stop()
+            listenSession = null
+        }
+    }
 
     // A monitor that dims after 30 seconds is not watching anything. The
     // window flag follows the setting and is cleared when the app is gone.
@@ -103,9 +181,30 @@ fun MonitorHome(
         onDispose { view.keepScreenOn = false }
     }
 
-    BackHandler(enabled = showHistory) { showHistory = false }
+    BackHandler(enabled = showHistory || showCall) {
+        when {
+            showCall -> showCall = false
+            showHistory -> showHistory = false
+        }
+    }
 
-    if (showHistory) {
+    if (showCall && endpoint != null) {
+        val callSession = remember {
+            RoomAudioSession(context, endpoint, AudioMode.CALL)
+        }
+        val callState by callSession.state.collectAsStateWithLifecycle()
+        LaunchedEffect(callSession) { callSession.start() }
+        DisposableEffect(callSession) {
+            onDispose { callSession.stop() }
+        }
+        CallScreen(
+            state = callState,
+            onTalkStart = { callSession.setTalking(true) },
+            onTalkEnd = { callSession.setTalking(false) },
+            onToggleMute = { callSession.setMuted(!callState.muted) },
+            onEnd = { showCall = false },
+        )
+    } else if (showHistory) {
         CameraHistoryScreen(
             state = state,
             onBack = { showHistory = false },
@@ -149,6 +248,43 @@ fun MonitorHome(
                         )
                     },
                     actions = {
+                        IconButton(
+                            onClick = ::toggleListen,
+                            enabled = state.status != null &&
+                                state.status?.camera != "paused",
+                        ) {
+                            Icon(
+                                painterResource(
+                                    if (listenSession != null) {
+                                        R.drawable.ic_volume_off
+                                    } else {
+                                        R.drawable.ic_volume_up
+                                    },
+                                ),
+                                contentDescription = stringResource(
+                                    if (listenSession != null) {
+                                        R.string.monitor_listen_stop
+                                    } else {
+                                        R.string.monitor_listen
+                                    },
+                                ),
+                                tint = if (listenSession != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                        IconButton(
+                            onClick = ::startCall,
+                            enabled = state.status != null &&
+                                state.status?.camera != "paused",
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_call),
+                                contentDescription = stringResource(R.string.monitor_call),
+                            )
+                        }
                         IconButton(onClick = { showHistory = true }) {
                             Icon(
                                 painterResource(R.drawable.ic_history),
@@ -200,6 +336,7 @@ fun MonitorHome(
         ) { padding ->
             LiveContent(
                 state = state,
+                audioError = audioError ?: listenState.error,
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(padding),
@@ -215,9 +352,10 @@ fun MonitorHome(
     }
 
     // Polling belongs to the screen's started state, not to the ViewModel: a
-    // phone put down or a history screen opened must not keep decoding frames.
-    LifecycleStartEffect(showHistory) {
-        if (!showHistory) {
+    // phone put down, the history screen or a call must not keep decoding
+    // frames.
+    LifecycleStartEffect(showHistory, showCall) {
+        if (!showHistory && !showCall) {
             viewModel.refresh()
             viewModel.startLive()
         }
@@ -228,6 +366,7 @@ fun MonitorHome(
 @Composable
 internal fun LiveContent(
     state: MonitorUiState,
+    audioError: String?,
     modifier: Modifier,
     onToggleMonitoring: () -> Unit,
 ) {
@@ -259,6 +398,16 @@ internal fun LiveContent(
             item {
                 Text(
                     text = state.error.orEmpty(),
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        }
+
+        if (audioError != null) {
+            item {
+                Text(
+                    text = audioError,
                     color = MaterialTheme.colorScheme.error,
                     style = MaterialTheme.typography.bodyMedium,
                 )

@@ -21,10 +21,11 @@ catalog and the Robolectric test home, and no source code:
 | **Monitor** | `:monitor` | `dev.winnie.monitor` | sign-in and the room camera only | ~13 MB |
 
 The monitor is for the phone or tablet that watches a room. It is a separate
-install, so it can sit beside the assistant client on the same device, and it
-asks for `INTERNET` and nothing else: no microphone, no wake word, no phone-data
-permissions and no background service. Both apps use their own Keystore alias,
-so signing in to one does not sign in to the other.
+install, so it can sit beside the assistant client on the same device. It asks
+for `INTERNET`, plus the microphone and audio-routing permissions the shared
+call module needs; it still has no wake word, no phone-data permission and no
+background service. Both apps use their own Keystore alias, so signing in to one
+does not sign in to the other.
 
 What the monitor does:
 
@@ -40,6 +41,8 @@ What the monitor does:
   with its time, people count, static/partial badges and size, and playback of
   the selected minute from a downloaded MP4. The newest 12 downloaded minutes
   stay in the cache; older ones are pruned.
+- **Live audio**: a speaker button streams the camera microphone; a call button
+  opens the same hold-to-talk screen as the assistant client.
 - Keep the screen on, on by default, switchable from the overflow menu.
 - English and Simplified Chinese, following the system locale.
 
@@ -70,6 +73,10 @@ putting the device down does not keep the radio or the decoder running.
   recordings, the minutes of a day with static/partial badges, and a minute
   played from a cached MP4 in a dialog. Video travels through the same
   `/api/v1` session as everything else; there is no camera login
+- Camera audio: a speaker button listens to the room, and a call button opens a
+  hold-to-talk intercom with the camera's speaker. Both use the same session
+  and the shared `:senses-audio` module; the wake-word service is paused while
+  either is active
 - Reminders from the server: a foreground service holds the push WebSocket,
   posts alerts, and wakes the phone to run a confirmed command immediately
 - Wake word: say "winnie" and the chat opens a hands-free turn. The keyword is
@@ -88,6 +95,45 @@ attachments, SMS delivery receipts, a command poll separate from the data sync,
 offline cache, export/share, speaker labels, certificate pinning, and automatic
 recovery from an expired session. The meeting language is fixed to `zh` (the
 server's local language) in this MVP.
+
+## Live audio and calls
+
+Both apps can hear the room and talk back through the camera's own speaker. The
+transport and the call screen live once in the `:senses-audio` Android library;
+the two apps only add the buttons and the permission entry.
+
+- **Listen** starts a WebSocket (`mode=listen`) and plays the room through the
+  loudspeaker. No microphone frames are uploaded.
+- **Call** opens a full-screen intercom (`mode=call`). The big button is
+  **hold to talk**: while it is held the phone uploads 20 ms PCM frames and
+  discards the room downlink; when released it stops uploading and plays the
+  room again. Half-duplex is deliberate — the camera speaker and microphone are
+  the same device, and a full-duplex call would feed the phone's voice back
+  through the room.
+- The session is 16 kHz mono s16le PCM. `AudioTrack` plays it, `AudioRecord`
+  captures it with `VOICE_COMMUNICATION` and acoustic echo cancellation when the
+  ROM provides it, and audio focus is requested for the whole session: losing it
+  ends the call rather than holding the microphone silently.
+- `RECORD_AUDIO` and `MODIFY_AUDIO_SETTINGS` come from the library's manifest.
+  A call requests the microphone at the moment it starts; a refused permission
+  shows a sentence in the camera tab instead of opening a silent call.
+- In the assistant client the wake word is paused while listening or calling,
+  because it and the call would otherwise compete for the microphone. It is
+  resumed when the stream ends, including on error.
+- Monitoring off disables both buttons, and `POST /release` cuts an open stream
+  on the server. A call does not stop the continuous recorder; the speaker's
+  output is part of the room recording like any other sound.
+
+The call screen has no video, on purpose: the live view's frame polling is
+stopped while a call is open, so the radio and decoder are not doing two jobs.
+The server bridges the phone to the daemon and enforces four simultaneous
+listen/talk links; a fifth gets HTTP 429. One call is 32 KB/s down and 32 KB/s
+up while the button is held — about 115 MB per hour each way at full talk time,
+which is a LAN/Wi-Fi design, not a mobile-data one.
+
+The server side is part of this checkout: restart `winnie-roomd` (the
+`/audio/live` and `/audio/talk` routes) and `winnie-api` (the WebSocket bridge)
+before installing the new APKs, or the buttons will answer 404/401.
 
 ## Sign-in and remembered credentials
 
@@ -380,6 +426,7 @@ older versions the system locale is the only control.
 ```bash
 ./gradlew :app:testDebugUnitTest
 ./gradlew :monitor:testDebugUnitTest
+./gradlew :senses-audio:testDebugUnitTest
 ```
 
 - `WinnieApiTest` — request/response handling against an in-process HTTP server,
@@ -435,6 +482,16 @@ The monitor has its own suite, because it shares no code with the client:
 - `MonitorScreenshotTest` — renders login and the live view at 360×800 dp into
   `monitor/build/screenshots/`
 
+The shared audio library has its own tests, because both APKs depend on it:
+
+- `AudioEndpointTest` — `http`/`https` to `ws`/`wss`, the mode query, the
+  640-byte 20 ms frame
+- `RoomAudioSessionPermissionTest` — a call without `RECORD_AUDIO` ends in an
+  error with a reason instead of opening a silent microphone
+- `CallScreenTest` — Robolectric render of connected, muted-adjacent and error
+  states, and the mute/end callbacks
+- `StringResourceParityTest` — the call strings exist in both languages
+
 ```bash
 WINNIE_ANDROID_BASE_URL=http://[::1]:8000 \
   ./gradlew :app:testDebugUnitTest --rerun
@@ -478,6 +535,16 @@ monitor/src/main/java/dev/winnie/monitor/
     ├── MonitorRoot.kt   login gate
     ├── login/           sign-in and remembered credentials
     └── camera/          live view, monitoring switch, recorded minutes
+```
+
+The live-audio transport and call UI are shared:
+
+```text
+senses-audio/src/main/java/dev/winnie/senses/audio/
+├── AudioEndpoint.kt      server URL + token to a WebSocket URL
+├── RoomAudioSession.kt   listen/call state, frames, half-duplex talk
+├── AndroidAudioEngine.kt AudioTrack/AudioRecord, focus, call audio mode
+└── ui/CallScreen.kt      status, hold-to-talk, mute, hang up
 ```
 
 Recording stops when the activity is destroyed; the follow-up is a foreground

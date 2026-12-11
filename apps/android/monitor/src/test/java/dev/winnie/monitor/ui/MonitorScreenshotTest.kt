@@ -19,6 +19,8 @@ import dev.winnie.monitor.ui.camera.MonitorUiState
 import dev.winnie.monitor.ui.login.LoginScreen
 import dev.winnie.monitor.ui.login.LoginUiState
 import dev.winnie.monitor.ui.theme.WinnieMonitorTheme
+import dev.winnie.senses.audio.RoomAudioState
+import dev.winnie.senses.audio.ui.CallScreen
 import java.io.File
 import org.junit.Rule
 import org.junit.Test
@@ -92,6 +94,7 @@ class MonitorScreenshotTest {
                 Surface(modifier = Modifier.fillMaxSize()) {
                     LiveContent(
                         state = state,
+                        audioError = null,
                         modifier = Modifier.fillMaxSize(),
                         onToggleMonitoring = {},
                     )
@@ -99,6 +102,25 @@ class MonitorScreenshotTest {
             }
         }
         capture("monitor-live")
+    }
+
+    @Test
+    fun callScreen() {
+        compose.setContent {
+            WinnieMonitorTheme {
+                CallScreen(
+                    state = RoomAudioState(
+                        phase = RoomAudioState.Phase.Connected,
+                        elapsedSeconds = 65,
+                    ),
+                    onTalkStart = {},
+                    onTalkEnd = {},
+                    onToggleMute = {},
+                    onEnd = {},
+                )
+            }
+        }
+        capture("monitor-call")
     }
 
     /** A room-like gradient so the frame overlays are readable in the PNG. */

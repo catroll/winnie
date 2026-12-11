@@ -56,6 +56,10 @@
     <string name="camera_turn_off_title">Turn off monitoring?</string>
     <string name="camera_turn_off_message">The camera stops recording until you turn it back on.</string>
     <string name="camera_not_available">The camera is not available.</string>
+    <string name="camera_listen">Listen to the room</string>
+    <string name="camera_listen_stop">Stop listening</string>
+    <string name="camera_call">Call the room</string>
+    <string name="camera_mic_denied">Microphone permission is required for a call.</string>
 
     <!-- Login -->
     <string name="login_tagline">Your assistant, your meetings, your data.</string>

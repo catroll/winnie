@@ -2,9 +2,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android"
     xmlns:tools="http://schemas.android.com/tools">
 
-    <!-- Viewing the room camera is the whole app: it needs HTTP and nothing
-         else. There is no microphone, no storage, no location and no phone
-         data permission in this APK. -->
+    <!-- Watching the room needs HTTP.  Talking to it also needs the microphone
+         and the audio-routing permission; those two are declared by the shared
+         :senses-audio manifest and merge into this APK.  There is still no
+         storage, location, notification or phone-data permission. -->
     <uses-permission android:name="android.permission.INTERNET" />
 
     <application

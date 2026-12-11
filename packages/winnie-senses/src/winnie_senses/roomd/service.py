@@ -13,13 +13,22 @@ import logging
 import os
 import queue
 import shutil
+import subprocess
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
 
 from . import change
-from .audio import AudioRecorder, slice_for
+from .audio import (
+    AudioLink,
+    AudioRecorder,
+    capture_command,
+    playback_command,
+    sink_name,
+    slice_for,
+    source_name,
+)
 from .config import Config
 from .detect import activity
 from .frames import CaptureStalled, FfmpegCapture, jpeg_size
@@ -34,6 +43,14 @@ from .segment import (
 )
 
 log = logging.getLogger("winnie_senses.roomd")
+
+
+class AudioUnavailable(RuntimeError):
+    """Live audio cannot start: monitoring is off, or the device is missing."""
+
+
+class AudioBusy(RuntimeError):
+    """Too many live audio links are already open."""
 
 
 class RoomService:
@@ -83,6 +100,13 @@ class RoomService:
         self._audio_enabled = config.record_audio
         self._recorder: AudioRecorder | None = None
         self._audio_status: str | None = None
+        # Live links are separate from the recorder: a listener and a talk
+        # stream each own a subprocess, and `release()` must cut all of them.
+        self._audio_links: set[AudioLink] = set()
+        self._audio_links_lock = threading.Lock()
+        self._audio_slots = threading.BoundedSemaphore(
+            max(1, config.live_audio_streams)
+        )
 
         self._state: dict = {
             "camera": "starting",
@@ -121,6 +145,8 @@ class RoomService:
             "paused_until": None,
             "audio": "off",
             "audio_source": None,
+            "audio_sink": None,
+            "audio_streams": 0,
             "audio_file": None,
             "audio_error": None,
             "record_audio": config.record_audio,
@@ -171,6 +197,7 @@ class RoomService:
         if self._audio_thread is not None:
             self._audio_thread.join(timeout=5)
             self._audio_thread = None
+        self._close_all_audio_links()
         self._stop_recorder()
         capture = self._capture
         if capture is not None:
@@ -255,6 +282,87 @@ class RoomService:
     def audio_slice(self, moment: float):
         """The recorded audio covering `moment`, or None when there is none."""
         return slice_for(self.cfg.out_dir, moment)
+
+    def open_live_audio(self) -> AudioLink:
+        """Start one microphone listener, or raise why it cannot start."""
+        return self._open_audio("live")
+
+    def open_talk_audio(self) -> AudioLink:
+        """Start one speaker writer, or raise why it cannot start."""
+        return self._open_audio("talk")
+
+    def _open_audio(self, kind: str) -> AudioLink:
+        if self._monitoring_paused():
+            raise AudioUnavailable("monitoring is off")
+
+        if kind == "live":
+            source = (
+                self.cfg.audio_source
+                or (self._recorder.source if self._recorder is not None else None)
+                or source_name(self.cfg.audio_source_match)
+            )
+            if source is None:
+                raise AudioUnavailable("camera microphone not found")
+            command = capture_command(source, self.cfg.audio_rate)
+            name = source
+        else:
+            sink = self.cfg.audio_sink or sink_name(self.cfg.audio_sink_match)
+            if sink is None:
+                raise AudioUnavailable("camera speaker not found")
+            command = playback_command(sink, self.cfg.audio_rate)
+            name = sink
+
+        if shutil.which(command[0]) is None:
+            raise AudioUnavailable(f"{command[0]} is not installed")
+        if not self._audio_slots.acquire(blocking=False):
+            raise AudioBusy("too many live audio streams")
+
+        try:
+            proc = subprocess.Popen(
+                command,
+                stdin=subprocess.PIPE if kind == "talk" else subprocess.DEVNULL,
+                stdout=subprocess.PIPE if kind == "live" else subprocess.DEVNULL,
+                stderr=subprocess.DEVNULL,
+                start_new_session=True,
+            )
+        except OSError as exc:
+            self._audio_slots.release()
+            raise AudioUnavailable(f"cannot start {command[0]}: {exc}") from exc
+
+        link = AudioLink(proc, name, kind)
+        with self._audio_links_lock:
+            self._audio_links.add(link)
+            count = len(self._audio_links)
+        self._set(
+            audio_streams=count,
+            **({"audio_source": name} if kind == "live" else {"audio_sink": name}),
+        )
+
+        # A release can land between the pause check and the registration.  The
+        # second check closes the process instead of leaving a microphone open
+        # after the owner turned monitoring off.
+        if self._monitoring_paused():
+            self.close_audio_link(link)
+            raise AudioUnavailable("monitoring is off")
+        return link
+
+    def close_audio_link(self, link: AudioLink) -> None:
+        with self._audio_links_lock:
+            if link not in self._audio_links:
+                return
+            self._audio_links.discard(link)
+            count = len(self._audio_links)
+        try:
+            link.close()
+        finally:
+            self._audio_slots.release()
+            self._set(audio_streams=count)
+
+    def _close_all_audio_links(self) -> None:
+        with self._audio_links_lock:
+            links = list(self._audio_links)
+        for link in links:
+            self.close_audio_link(link)
 
     def _audio_loop(self) -> None:
         """Keep one continuous recording alive while monitoring is on.
@@ -364,6 +472,7 @@ class RoomService:
         self._release_requested = True
         self._wake.set()
         # The microphone is a privacy switch too: drop it before answering.
+        self._close_all_audio_links()
         self._stop_recorder()
         capture = self._capture
         if capture is not None:
@@ -503,6 +612,16 @@ class RoomService:
             if self._paused_until is None:
                 return None
             return self._paused_until - time.time()
+
+    def _monitoring_paused(self) -> bool:
+        """True while the owner's off switch is in force.
+
+        A temporary release keeps `_paused_until` in the past for the moment
+        between expiry and the capture loop's `resume()`.  That is not "off",
+        and refusing a listener then would make the switch look stuck.
+        """
+        remaining = self._pause_remaining()
+        return remaining is not None and remaining > 0
 
     def _capture_once(self) -> None:
         capture = FfmpegCapture(

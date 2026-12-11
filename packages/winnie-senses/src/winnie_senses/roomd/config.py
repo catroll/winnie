@@ -57,9 +57,18 @@ class Config:
     # Explicit Pulse source; None means "find the camera microphone by name".
     audio_source: str | None = None
     audio_source_match: str = "2K USB Camera"
+    # The camera's own speaker, used only for a live call.  It is a different
+    # Pulse object from the microphone: the mic is `alsa_input.*`, the speaker
+    # `alsa_output.*`, and the lookup must never pick the output's monitor.
+    audio_sink: str | None = None
+    audio_sink_match: str = "2K USB Camera"
     # 24 kbit/s mono Opus is about 0.26 GB/day — the owner accepted the storage.
     audio_bitrate: str = "24k"
     audio_rate: int = 16000
+    # Each live listener and each talk stream holds a subprocess and a Pulse
+    # connection.  Four is enough for two phones in a call plus a listener, and
+    # it bounds what a runaway client can spawn.
+    live_audio_streams: int = 4
 
     def __post_init__(self) -> None:
         for name in ("width", "height"):
@@ -104,6 +113,9 @@ class Config:
             "record_audio": self.record_audio,
             "audio_source": self.audio_source,
             "audio_source_match": self.audio_source_match,
+            "audio_sink": self.audio_sink,
+            "audio_sink_match": self.audio_sink_match,
             "audio_bitrate": self.audio_bitrate,
             "audio_rate": self.audio_rate,
+            "live_audio_streams": self.live_audio_streams,
         }

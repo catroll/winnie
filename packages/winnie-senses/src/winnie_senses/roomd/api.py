@@ -11,12 +11,14 @@ from __future__ import annotations
 
 import json
 import re
+from contextlib import suppress
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
 from . import clips
-from .service import RoomService
+from .audio import LIVE_RATE
+from .service import AudioBusy, AudioUnavailable, RoomService
 
 _DAY = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 _SEGMENT = re.compile(r"^\d{4}(-\d+)?\.mkv$")
@@ -126,6 +128,96 @@ class _Handler(BaseHTTPRequestHandler):
         except (BrokenPipeError, ConnectionResetError):
             return  # the viewer closed the player mid-clip; not an error here
 
+    def _live_audio(self) -> None:
+        """Stream microphone PCM until the listener goes away.
+
+        A call is not a request/response pair: the phone keeps this response
+        open and reads 20 ms frames, so the body is chunked and flushed per
+        read.  The process is closed in `finally` even when the phone vanishes
+        without a FIN the kernel notices.
+        """
+        try:
+            link = self.service.open_live_audio()
+        except AudioUnavailable as exc:
+            self._json({"error": str(exc)}, status=409)
+            return
+        except AudioBusy as exc:
+            self._json({"error": str(exc)}, status=429)
+            return
+
+        self.send_response(200)
+        self.send_header(
+            "Content-Type",
+            f"audio/L16;rate={LIVE_RATE};channels=1",
+        )
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "close")
+        self.end_headers()
+        self.close_connection = True
+        try:
+            while True:
+                data = link.read(4096)
+                if not data:
+                    break
+                # HTTP/1.0 close-delimited streaming: no length is known, so
+                # the body ends when the socket closes.  This keeps the old
+                # HTTP/1.0 daemon contract that the rest of the routes use, and
+                # still lets a phone read 20 ms frames as they arrive.
+                self.wfile.write(data)
+                self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            self.service.close_audio_link(link)
+
+    def _talk_audio(self) -> None:
+        """Play phone PCM into the camera speaker until the phone hangs up."""
+        try:
+            link = self.service.open_talk_audio()
+        except AudioUnavailable as exc:
+            self._json({"error": str(exc)}, status=409)
+            return
+        except AudioBusy as exc:
+            self._json({"error": str(exc)}, status=429)
+            return
+
+        received = 0
+        error: str | None = None
+        try:
+            for chunk in self._request_chunks():
+                if not chunk:
+                    continue
+                link.write(chunk)
+                received += len(chunk)
+        except (BrokenPipeError, ConnectionResetError):
+            pass
+        except (RuntimeError, ValueError) as exc:
+            error = str(exc)
+        finally:
+            self.service.close_audio_link(link)
+
+        with suppress(OSError):
+            if error is not None:
+                self._json({"error": error}, status=502)
+            else:
+                self._json({"ok": True, "bytes": received})
+
+    def _request_chunks(self):
+        """Yield the request body, whether it is chunked or length-delimited."""
+        if "chunked" in self.headers.get("Transfer-Encoding", "").lower():
+            yield from _iter_chunked(self.rfile)
+            return
+        try:
+            length = int(self.headers.get("Content-Length", "0") or "0")
+        except ValueError:
+            length = 0
+        while length > 0:
+            data = self.rfile.read(min(length, 65536))
+            if not data:
+                return
+            length -= len(data)
+            yield data
+
     # ---- routes --------------------------------------------------------
 
     def do_GET(self) -> None:  # noqa: N802 - stdlib name
@@ -149,6 +241,8 @@ class _Handler(BaseHTTPRequestHandler):
             self._clip((params.get("date") or [""])[0], (params.get("name") or [""])[0])
         elif url.path == "/snapshot":
             self._snapshot()
+        elif url.path == "/audio/live":
+            self._live_audio()
         elif url.path == "/audio":
             self._json(
                 {
@@ -167,6 +261,8 @@ class _Handler(BaseHTTPRequestHandler):
                         "/days",
                         "/segments",
                         "/clip",
+                        "/audio/live",
+                        "/audio/talk",
                         "/audio",
                     ],
                 }
@@ -205,8 +301,44 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"error": "audio needs on=0 or on=1"}, status=400)
                 return
             self._json(self.service.set_audio(on))
+        elif url.path == "/audio/talk":
+            self._talk_audio()
         else:
             self._not_found()
+
+
+def _iter_chunked(reader):
+    """Decode an HTTP/1.1 chunked request body.
+
+    `BaseHTTPRequestHandler` leaves chunk framing in `rfile`; the phone's
+    streaming request body is chunked because its length is unknown until the
+    call ends.  Trailer headers are read and discarded.
+    """
+    while True:
+        line = reader.readline(65536)
+        if not line:
+            return
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            size = int(line.split(b";", 1)[0], 16)
+        except ValueError as exc:
+            raise ValueError("invalid chunk size") from exc
+        if size == 0:
+            # The last chunk is followed by optional trailers and a blank line.
+            while True:
+                trailer = reader.readline(65536)
+                if trailer in (b"", b"\r\n", b"\n"):
+                    return
+        remaining = size
+        while remaining > 0:
+            data = reader.read(min(remaining, 65536))
+            if not data:
+                raise ValueError("truncated chunk")
+            remaining -= len(data)
+            yield data
+        reader.read(2)  # the CRLF after each chunk
 
 
 def _float_param(query: str, name: str) -> float | None:

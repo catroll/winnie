@@ -123,6 +123,22 @@ def build_parser() -> argparse.ArgumentParser:
         default=defaults.audio_bitrate,
         help="Opus bitrate for the stored audio",
     )
+    parser.add_argument(
+        "--audio-sink",
+        default=defaults.audio_sink,
+        help="Pulse sink name for calls; default finds the camera speaker",
+    )
+    parser.add_argument(
+        "--audio-sink-match",
+        default=defaults.audio_sink_match,
+        help="substring of the speaker name to look for",
+    )
+    parser.add_argument(
+        "--live-audio-streams",
+        type=int,
+        default=defaults.live_audio_streams,
+        help="maximum simultaneous listen/talk links",
+    )
     parser.add_argument("--log-level", default="INFO")
     return parser
 
@@ -156,6 +172,9 @@ def main(argv: list[str] | None = None) -> int:
         audio_source=args.audio_source,
         audio_source_match=args.audio_source_match,
         audio_bitrate=args.audio_bitrate,
+        audio_sink=args.audio_sink,
+        audio_sink_match=args.audio_sink_match,
+        live_audio_streams=args.live_audio_streams,
     )
 
     service = RoomService(config)

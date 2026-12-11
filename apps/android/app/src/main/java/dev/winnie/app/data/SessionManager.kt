@@ -2,6 +2,7 @@ package dev.winnie.app.data
 
 import dev.winnie.app.AppStrings
 import dev.winnie.app.R
+import dev.winnie.senses.audio.AudioEndpoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +41,7 @@ class SessionManager(
 
     private val restoreLock = Mutex()
     private var api: WinnieApi? = null
+    private var bearerToken: String? = null
 
     suspend fun restore() {
         restoreLock.withLock {
@@ -55,6 +57,7 @@ class SessionManager(
                 val candidate = WinnieApi(serverUrl, token)
                 val user = candidate.me()
                 api = candidate
+                bearerToken = token
                 _state.value = SessionState.LoggedIn(Session(serverUrl, user))
             } catch (e: UnauthorizedException) {
                 tokenStore.clear()
@@ -119,6 +122,7 @@ class SessionManager(
             }
             settings.serverUrl = normalized
             api = WinnieApi(normalized, token.accessToken)
+            bearerToken = token.accessToken
             _state.value = SessionState.LoggedIn(Session(normalized, token.user))
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -131,6 +135,12 @@ class SessionManager(
     fun requireApi(): WinnieApi =
         api ?: throw IllegalStateException("No signed-in session")
 
+    /** Where the live-audio WebSocket connects, or null when signed out. */
+    fun audioEndpoint(): AudioEndpoint? {
+        val token = bearerToken ?: return null
+        return AudioEndpoint(settings.serverUrl, token)
+    }
+
     /** The live client, or null when no session is established. */
     fun apiOrNull(): WinnieApi? = api
 
@@ -140,6 +150,7 @@ class SessionManager(
         // wait on an unreachable server.
         tokenStore.clear()
         api = null
+        bearerToken = null
         // The open conversation belongs to this session. Another account can
         // sign in on the same phone, and the server keeps one history, so a
         // stale id would show that account the previous owner's transcript.
@@ -152,6 +163,7 @@ class SessionManager(
     fun onUnauthorized() {
         tokenStore.clear()
         api = null
+        bearerToken = null
         settings.lastConversationId = null
         _state.value = SessionState.LoggedOut(
             settings.serverUrl,

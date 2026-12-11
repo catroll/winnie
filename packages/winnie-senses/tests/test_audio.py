@@ -6,6 +6,7 @@ import datetime as dt
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from winnie_senses.roomd import audio
 
@@ -83,6 +84,60 @@ class RecordingCommandTest(unittest.TestCase):
         self.assertIn("24k", command)
         self.assertEqual(command[-1], "/tmp/a.opus")
         self.assertNotIn("-t", command, "continuous: no fixed duration")
+
+
+class LiveAudioTest(unittest.TestCase):
+    """The two directions of a call are named processes, not a new protocol."""
+
+    def test_the_speaker_is_a_sink_and_its_monitor_is_ignored(self) -> None:
+        listed = (
+            "0\talsa_output.usb-2K_USB_Camera-02.mono-fallback\tPipeWire\n"
+            "1\talsa_output.usb-2K_USB_Camera-02.mono-fallback.monitor\tPipeWire\n"
+            "2\talsa_output.pci-hdmi\tPipeWire\n"
+        )
+        with mock.patch.object(
+            audio.subprocess,
+            "run",
+            return_value=mock.Mock(returncode=0, stdout=listed),
+        ):
+            self.assertEqual(
+                audio.sink_name(),
+                "alsa_output.usb-2K_USB_Camera-02.mono-fallback",
+            )
+
+    def test_no_matching_sink_is_none_not_the_default(self) -> None:
+        with mock.patch.object(
+            audio.subprocess,
+            "run",
+            return_value=mock.Mock(
+                returncode=0, stdout="0\talsa_output.hdmi\tPipeWire\n"
+            ),
+        ):
+            self.assertIsNone(audio.sink_name())
+
+    def test_capture_command_is_raw_16k_mono(self) -> None:
+        command = audio.capture_command("alsa_input.camera")
+
+        self.assertEqual(command[0], "parec")
+        self.assertIn("--device=alsa_input.camera", command)
+        self.assertIn("--format=s16le", command)
+        self.assertIn("--rate=16000", command)
+        self.assertIn("--channels=1", command)
+        self.assertIn("--raw", command)
+
+    def test_playback_command_is_raw_16k_mono(self) -> None:
+        command = audio.playback_command("alsa_output.camera")
+
+        self.assertEqual(command[0], "pacat")
+        self.assertIn("--playback", command)
+        self.assertIn("--device=alsa_output.camera", command)
+        self.assertIn("--format=s16le", command)
+        self.assertIn("--rate=16000", command)
+        self.assertIn("--channels=1", command)
+
+    def test_a_twenty_ms_frame_is_640_bytes(self) -> None:
+        self.assertEqual(audio.LIVE_RATE, 16000)
+        self.assertEqual(audio.LIVE_FRAME_BYTES, 640)
 
 
 if __name__ == "__main__":

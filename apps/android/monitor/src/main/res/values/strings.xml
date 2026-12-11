@@ -25,6 +25,10 @@
     <string name="monitor_keep_screen_on">Keep the screen on</string>
     <string name="monitor_sign_out">Sign out</string>
     <string name="monitor_more">More actions</string>
+    <string name="monitor_listen">Listen to the room</string>
+    <string name="monitor_listen_stop">Stop listening</string>
+    <string name="monitor_call">Call the room</string>
+    <string name="monitor_mic_denied">Microphone permission is required for a call.</string>
 
     <!-- History -->
     <string name="monitor_history">Recordings</string>

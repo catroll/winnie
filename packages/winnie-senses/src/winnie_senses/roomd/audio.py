@@ -28,10 +28,12 @@ not recorded must not look like a quiet one.
 from __future__ import annotations
 
 import logging
+import os
 import re
 import shutil
 import subprocess
 import threading
+from contextlib import suppress
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
@@ -44,6 +46,15 @@ AUDIO_DIR = "audio"
 # never a capture source and is excluded explicitly.
 DEFAULT_SOURCE_MATCH = "2K USB Camera"
 STAMP = re.compile(r"^(\d{6})(?:-(\d+))?\.opus$")
+
+# The one format the live call uses end to end: 16 kHz mono signed 16-bit PCM.
+# It is what the camera microphone already delivers, what the Android
+# AudioRecord/AudioTrack pair expects, and what `parec`/`pacat` can carry
+# without a container.  A 20 ms frame is 640 bytes.
+LIVE_RATE = 16000
+LIVE_CHANNELS = 1
+LIVE_FRAME_MS = 20
+LIVE_FRAME_BYTES = LIVE_RATE * 2 * LIVE_CHANNELS * LIVE_FRAME_MS // 1000
 
 
 @dataclass(frozen=True)
@@ -122,6 +133,44 @@ def source_name(match: str = DEFAULT_SOURCE_MATCH) -> str | None:
             # Prefer a real capture source over anything that merely mentions
             # the product; the camera exposes capture as `alsa_input.*`.
             if name.startswith("alsa_input.") or "input" in name:
+                return name
+            fallback = fallback or name
+    return fallback
+
+
+def sink_name(match: str = DEFAULT_SOURCE_MATCH) -> str | None:
+    """The Pulse sink name of the camera's speaker, or None.
+
+    This is the microphone's mirror image: the same USB device exposes
+    `alsa_output.*` for playback and `alsa_input.*` for capture.  A monitor
+    source is never a sink here, and an explicit `alsa_output` match wins over
+    anything that merely mentions the product.
+    """
+    pactl = shutil.which("pactl")
+    if pactl is None:
+        return None
+    try:
+        listed = subprocess.run(
+            [pactl, "list", "short", "sinks"],
+            capture_output=True,
+            text=True,
+            timeout=10,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if listed.returncode != 0:
+        return None
+    wanted = normalise(match)
+    fallback: str | None = None
+    for line in listed.stdout.splitlines():
+        parts = line.split("\t")
+        if len(parts) < 2:
+            continue
+        name = parts[1].strip()
+        if not name or name.endswith(".monitor"):
+            continue
+        if wanted in normalise(name):
+            if name.startswith("alsa_output.") or "output" in name:
                 return name
             fallback = fallback or name
     return fallback
@@ -209,6 +258,93 @@ def recording_command(source: str, path: Path, bitrate: str, rate: int) -> list[
         "-y",
         str(path),
     ]
+
+
+def capture_command(source: str, rate: int = LIVE_RATE, latency_ms: int = 50) -> list[str]:
+    """`parec` straight from the camera microphone as raw PCM.
+
+    `parec` writes as soon as a period is available and has no container
+    buffering, which is what a call needs; the recorder uses ffmpeg because it
+    stores Opus, but a live frame must not wait for a file to be flushed.
+    """
+    return [
+        "parec",
+        f"--device={source}",
+        "--format=s16le",
+        f"--rate={rate}",
+        f"--channels={LIVE_CHANNELS}",
+        f"--latency-msec={latency_ms}",
+        "--raw",
+        "--client-name=winnie-live",
+    ]
+
+
+def playback_command(sink: str, rate: int = LIVE_RATE, latency_ms: int = 50) -> list[str]:
+    """`pacat` from raw PCM to the camera speaker."""
+    return [
+        "pacat",
+        "--playback",
+        f"--device={sink}",
+        "--format=s16le",
+        f"--rate={rate}",
+        f"--channels={LIVE_CHANNELS}",
+        f"--latency-msec={latency_ms}",
+        "--raw",
+        "--client-name=winnie-talk",
+    ]
+
+
+class AudioLink:
+    """One live direction: a capture process to read, or a playback to write."""
+
+    def __init__(self, proc: subprocess.Popen[bytes], name: str, kind: str) -> None:
+        self.proc = proc
+        self.name = name
+        self.kind = kind
+        self._closed = False
+        self._lock = threading.Lock()
+
+    def read(self, size: int = 4096) -> bytes:
+        stdout = self.proc.stdout
+        if stdout is None or self._closed:
+            return b""
+        try:
+            return os.read(stdout.fileno(), size)
+        except OSError:
+            return b""
+
+    def write(self, data: bytes) -> None:
+        stdin = self.proc.stdin
+        if stdin is None or self._closed or self.proc.poll() is not None:
+            raise RuntimeError("audio playback stopped")
+        try:
+            stdin.write(data)
+            stdin.flush()
+        except (BrokenPipeError, OSError) as exc:
+            raise RuntimeError("audio playback stopped") from exc
+
+    def close(self) -> None:
+        with self._lock:
+            if self._closed:
+                return
+            self._closed = True
+        proc = self.proc
+        # Closing stdin is what lets `pacat` drain and exit; terminate is the
+        # fallback for a process that is not reading.
+        if proc.stdin is not None:
+            with suppress(OSError):
+                proc.stdin.close()
+        if proc.poll() is None:
+            proc.terminate()
+            try:
+                proc.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                proc.kill()
+                with suppress(subprocess.TimeoutExpired):
+                    proc.wait(timeout=2)
+        if proc.stdout is not None:
+            with suppress(OSError):
+                proc.stdout.close()
 
 
 class AudioRecorder:

@@ -26,3 +26,6 @@ include(":app")
 // camera, so it can be installed next to the assistant client without the
 // wake-word library, phone permissions or a 70 MB download.
 include(":monitor")
+// The live-audio transport and call UI are shared by both APKs; the microphone
+// and speaker code must not exist twice.
+include(":senses-audio")

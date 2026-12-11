@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="call_title">Call</string>
+    <string name="call_connecting">Connecting…</string>
+    <string name="call_connected">Connected to the room</string>
+    <string name="call_talking">Talking…</string>
+    <string name="call_hold">Hold to talk</string>
+    <string name="call_muted">Room audio is muted</string>
+    <string name="call_mute">Mute room</string>
+    <string name="call_unmute">Unmute room</string>
+    <string name="call_end">End call</string>
+    <string name="call_ended">Call ended</string>
+    <string name="call_failed">The call failed</string>
+
+    <string name="senses_audio_mic_permission">Microphone permission is required to talk.</string>
+    <string name="senses_audio_focus_lost">Another app took the audio focus; the call ended.</string>
+    <string name="senses_audio_start_failed">The phone could not start the audio session.</string>
+    <string name="senses_audio_session_failed">The room audio session failed.</string>
+    <string name="senses_audio_connection_failed">Could not connect to the room audio.</string>
+    <string name="senses_audio_closed">The room audio connection closed.</string>
+</resources>

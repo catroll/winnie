@@ -1,6 +1,10 @@
 package dev.winnie.app.ui.camera
 
+import android.Manifest
+import android.content.pm.PackageManager
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -36,6 +40,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -49,13 +54,19 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import dev.winnie.app.AppContainer
 import dev.winnie.app.R
+import dev.winnie.app.audio.WakeWordController
 import dev.winnie.app.data.CameraStatus
+import dev.winnie.senses.audio.AudioMode
+import dev.winnie.senses.audio.RoomAudioSession
+import dev.winnie.senses.audio.RoomAudioState
+import dev.winnie.senses.audio.ui.CallScreen
 import java.io.File
 import java.util.Locale
 
@@ -77,7 +88,8 @@ fun CameraScreen(
     container: AppContainer,
     bottomBar: @Composable () -> Unit,
 ) {
-    val clipDir = File(LocalContext.current.cacheDir, "camera")
+    val context = LocalContext.current
+    val clipDir = File(context.cacheDir, "camera")
     val viewModel: CameraViewModel = viewModel(
         factory = viewModelFactory {
             initializer { CameraViewModel(container.sessions, clipDir) }
@@ -85,21 +97,146 @@ fun CameraScreen(
     )
     val state by viewModel.state.collectAsStateWithLifecycle()
 
+    val endpoint = remember { container.sessions.audioEndpoint() }
     var showHistory by rememberSaveable { mutableStateOf(false) }
+    var showCall by rememberSaveable { mutableStateOf(false) }
     var confirmOff by remember { mutableStateOf(false) }
+    var listenSession by remember { mutableStateOf<RoomAudioSession?>(null) }
+    var listenState by remember { mutableStateOf(RoomAudioState()) }
+    var audioError by remember { mutableStateOf<String?>(null) }
+    val micDenied = stringResource(R.string.camera_mic_denied)
+
+    LaunchedEffect(listenSession) {
+        val session = listenSession ?: return@LaunchedEffect
+        session.state.collect { listenState = it }
+    }
+    val latestListen by rememberUpdatedState(listenSession)
+    DisposableEffect(Unit) {
+        // Leaving the camera tab must also give the wake word back; the
+        // detector and the listen stream cannot share the microphone.
+        onDispose {
+            latestListen?.stop()
+            WakeWordController.resume(context)
+        }
+    }
+    // A failed listen must give the wake word its microphone back; otherwise
+    // saying "winnie" stays dead for the rest of the app's life.
+    LaunchedEffect(listenState.phase) {
+        if (
+            listenState.phase == RoomAudioState.Phase.Error ||
+            listenState.phase == RoomAudioState.Phase.Ended
+        ) {
+            WakeWordController.resume(context)
+        }
+    }
+
+    val micPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            showCall = true
+        } else {
+            audioError = micDenied
+        }
+    }
+
+    fun toggleListen() {
+        val current = listenSession
+        if (current != null) {
+            current.stop()
+            listenSession = null
+            listenState = RoomAudioState()
+            WakeWordController.resume(context)
+            return
+        }
+        val audioEndpoint = container.sessions.audioEndpoint() ?: return
+        audioError = null
+        // The wake word service and the listen stream would both hold the
+        // microphone; pause the detector while the room is being heard.
+        WakeWordController.pause(context)
+        val session = RoomAudioSession(context, audioEndpoint, AudioMode.LISTEN)
+        listenSession = session
+        session.start()
+    }
+
+    fun startCall() {
+        if (container.sessions.audioEndpoint() == null) return
+        listenSession?.stop()
+        listenSession = null
+        listenState = RoomAudioState()
+        audioError = null
+        val granted = ContextCompat.checkSelfPermission(
+            context,
+            Manifest.permission.RECORD_AUDIO,
+        ) == PackageManager.PERMISSION_GRANTED
+        if (granted) {
+            // Release the detector before the call opens the microphone; the
+            // service takes a moment to drop it.
+            WakeWordController.pause(context)
+            showCall = true
+        } else {
+            micPermission.launch(Manifest.permission.RECORD_AUDIO)
+        }
+    }
+
+    LaunchedEffect(state.status?.camera) {
+        if (state.status?.camera == "paused" && listenSession != null) {
+            listenSession?.stop()
+            listenSession = null
+            WakeWordController.resume(context)
+        }
+    }
 
     // The loop belongs to the screen, not the view model: leaving the tab must
-    // stop decoding frames, and coming back must start again.
-    DisposableEffect(Unit) {
-        viewModel.startLive()
+    // stop decoding frames, and coming back must start again.  A call or the
+    // history screen is not a live view.
+    DisposableEffect(showHistory, showCall) {
+        if (!showHistory && !showCall) viewModel.startLive()
         onDispose { viewModel.stopLive() }
     }
 
-    LaunchedEffect(Unit) { viewModel.refresh() }
+    LaunchedEffect(showHistory, showCall) {
+        if (!showHistory && !showCall) viewModel.refresh()
+    }
 
-    BackHandler(enabled = showHistory) { showHistory = false }
+    BackHandler(enabled = showHistory || showCall) {
+        when {
+            showCall -> showCall = false
+            showHistory -> showHistory = false
+        }
+    }
 
-    if (showHistory) {
+    if (showCall && endpoint != null) {
+        val callSession = remember {
+            RoomAudioSession(context, endpoint, AudioMode.CALL)
+        }
+        val callState by callSession.state.collectAsStateWithLifecycle()
+        LaunchedEffect(callSession) {
+            WakeWordController.pause(context)
+            callSession.start()
+        }
+        DisposableEffect(callSession) {
+            onDispose {
+                callSession.stop()
+                WakeWordController.resume(context)
+            }
+        }
+        LaunchedEffect(callState.phase) {
+            if (
+                callState.phase == RoomAudioState.Phase.Error ||
+                callState.phase == RoomAudioState.Phase.Ended
+            ) {
+                WakeWordController.resume(context)
+            }
+        }
+        CallScreen(
+            state = callState,
+            onTalkStart = { callSession.setTalking(true) },
+            onTalkEnd = { callSession.setTalking(false) },
+            onToggleMute = { callSession.setMuted(!callState.muted) },
+            onEnd = { showCall = false },
+        )
+    } else if (showHistory) {
         CameraHistoryScreen(
             state = state,
             onBack = { showHistory = false },
@@ -143,6 +280,43 @@ fun CameraScreen(
                         )
                     },
                     actions = {
+                        IconButton(
+                            onClick = ::toggleListen,
+                            enabled = state.status != null &&
+                                state.status?.camera != "paused",
+                        ) {
+                            Icon(
+                                painterResource(
+                                    if (listenSession != null) {
+                                        R.drawable.ic_volume_off
+                                    } else {
+                                        R.drawable.ic_volume_up
+                                    },
+                                ),
+                                contentDescription = stringResource(
+                                    if (listenSession != null) {
+                                        R.string.camera_listen_stop
+                                    } else {
+                                        R.string.camera_listen
+                                    },
+                                ),
+                                tint = if (listenSession != null) {
+                                    MaterialTheme.colorScheme.primary
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                },
+                            )
+                        }
+                        IconButton(
+                            onClick = ::startCall,
+                            enabled = state.status != null &&
+                                state.status?.camera != "paused",
+                        ) {
+                            Icon(
+                                painterResource(R.drawable.ic_call),
+                                contentDescription = stringResource(R.string.camera_call),
+                            )
+                        }
                         IconButton(onClick = { showHistory = true }) {
                             Icon(
                                 painterResource(R.drawable.ic_history),
@@ -194,6 +368,17 @@ fun CameraScreen(
                     item {
                         Text(
                             text = state.error.orEmpty(),
+                            color = MaterialTheme.colorScheme.error,
+                            style = MaterialTheme.typography.bodyMedium,
+                        )
+                    }
+                }
+
+                val audioFailure = audioError ?: listenState.error
+                if (audioFailure != null) {
+                    item {
+                        Text(
+                            text = audioFailure,
                             color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodyMedium,
                         )

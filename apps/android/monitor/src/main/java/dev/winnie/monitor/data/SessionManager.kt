@@ -2,6 +2,7 @@ package dev.winnie.monitor.data
 
 import dev.winnie.monitor.AppStrings
 import dev.winnie.monitor.R
+import dev.winnie.senses.audio.AudioEndpoint
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -40,6 +41,7 @@ class SessionManager(
 
     private val restoreLock = Mutex()
     private var api: MonitorApi? = null
+    private var bearerToken: String? = null
 
     suspend fun restore() {
         restoreLock.withLock {
@@ -55,6 +57,7 @@ class SessionManager(
                 val candidate = MonitorApi(serverUrl, token)
                 val user = candidate.me()
                 api = candidate
+                bearerToken = token
                 _state.value = SessionState.LoggedIn(Session(serverUrl, user))
             } catch (e: UnauthorizedException) {
                 tokenStore.clear()
@@ -116,6 +119,7 @@ class SessionManager(
             }
             settings.serverUrl = normalized
             api = MonitorApi(normalized, token.accessToken)
+            bearerToken = token.accessToken
             _state.value = SessionState.LoggedIn(Session(normalized, token.user))
             Result.success(Unit)
         } catch (e: CancellationException) {
@@ -128,12 +132,19 @@ class SessionManager(
     fun requireApi(): MonitorApi =
         api ?: throw IllegalStateException("No signed-in session")
 
+    /** Where the live-audio WebSocket connects, or null when signed out. */
+    fun audioEndpoint(): AudioEndpoint? {
+        val token = bearerToken ?: return null
+        return AudioEndpoint(settings.serverUrl, token)
+    }
+
     suspend fun logout() {
         val client = api
         // Clear local state first: revoking the token must never make the user
         // wait on an unreachable server.
         tokenStore.clear()
         api = null
+        bearerToken = null
         _state.value = SessionState.LoggedOut(settings.serverUrl)
         runCatching { client?.logout() }
     }
@@ -142,6 +153,7 @@ class SessionManager(
     fun onUnauthorized() {
         tokenStore.clear()
         api = null
+        bearerToken = null
         _state.value = SessionState.LoggedOut(
             settings.serverUrl,
             AppStrings.get(R.string.session_expired),

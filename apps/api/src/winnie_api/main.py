@@ -73,6 +73,7 @@ from winnie_api.proactive.adapters import (
 )
 from winnie_api.schedule.router import router as schedule_router
 from winnie_api.schedule.service import ScheduleService, ScheduleUnavailable
+from winnie_api.senses.audio_ws import router as senses_audio_router
 from winnie_api.senses.router import router as senses_router
 from winnie_api.settings import Settings, load_settings
 from winnie_api.usage.balances import BalanceService
@@ -500,6 +501,9 @@ def create_app(
     # reaches it without a session.
     if resolved.senses.enabled:
         app.include_router(senses_router, prefix="/api/v1")
+        # The call is a WebSocket, not a request/response pair, so it lives on
+        # its own small router without the request-shaped auth dependency.
+        app.include_router(senses_audio_router, prefix="/api/v1")
     if resolved.ai.enabled:
         app.include_router(ai_router, prefix="/api/v1")
         # Voice chat is a short ASR call on the same binding as meeting notes,

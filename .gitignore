@@ -46,6 +46,7 @@ apps/android/.kotlin/
 apps/android/build/
 apps/android/app/build/
 apps/android/monitor/build/
+apps/android/senses-audio/build/
 apps/android/.test-home/
 apps/android/app/release/
 # The sherpa-onnx AAR is a 47 MB third-party release artifact. It is fetched by
