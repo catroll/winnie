@@ -75,6 +75,10 @@ eqr.hosts.d3v.cn {
 		not header Authorization *
 		not header x-api-key *
 		not header x-winnie-key *
+		# The Android app redeems tinyauth's authorization code here before it
+		# has a session; the one-time code is the credential and the API checks
+		# it with the OIDC client secret. Everything else stays gated.
+		not path /api/v1/auth/oidc/*
 	}
 	@winnie_api path /api /api/*
 	handle @winnie_api {

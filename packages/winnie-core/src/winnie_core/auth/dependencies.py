@@ -76,7 +76,16 @@ def proxy_username(request: Request, service) -> str | None:
     username = (request.headers.get("remote-user") or "").strip()
     if not username:
         return None
-    aliases = getattr(service.config, "proxy_user_map", None) or {}
+    return map_identity(service.config, username)
+
+
+def map_identity(config, username: str) -> str:
+    """Apply ``auth.proxy_user_map``: the gate's name to the local account name.
+
+    Shared by the header path and the OIDC exchange so a person has one account
+    whichever way they sign in.
+    """
+    aliases = getattr(config, "proxy_user_map", None) or {}
     return aliases.get(username, username)
 
 

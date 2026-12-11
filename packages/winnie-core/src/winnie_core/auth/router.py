@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import logging
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 
-from winnie_core.auth.dependencies import bearer_token, get_current_user
+from winnie_core.auth.dependencies import bearer_token, get_current_user, map_identity
 from winnie_core.auth.errors import (
     InvalidCredentials,
     LoginLocked,
@@ -14,14 +15,18 @@ from winnie_core.auth.errors import (
     UsernameTaken,
 )
 from winnie_core.auth.models import User
+from winnie_core.auth.oidc import OidcRejected, OidcUnavailable, exchange_code
 from winnie_core.auth.schemas import (
     LoginRequest,
+    OidcExchangeRequest,
     PasswordChangeRequest,
     RegisterRequest,
     TokenRead,
     UserRead,
 )
 from winnie_core.auth.service import AuthService
+
+logger = logging.getLogger(__name__)
 
 router = APIRouter(prefix="/auth", tags=["auth"])
 
@@ -92,6 +97,49 @@ async def login(
             detail="too many failed login attempts",
             headers={"Retry-After": str(exc.retry_after_seconds)},
         ) from exc
+    return _token_response(user, token, expires_at)
+
+
+@router.post("/oidc/exchange", response_model=TokenRead)
+async def oidc_exchange(
+    payload: OidcExchangeRequest,
+    request: Request,
+    service: AuthService = Depends(get_service),
+) -> TokenRead:
+    """Turn a tinyauth authorization code into a normal Winnie session.
+
+    The app never holds the OIDC client secret: it sends the one-time code and
+    this endpoint redeems it over loopback. The tinyauth user is mapped through
+    ``auth.proxy_user_map`` exactly like a ``Remote-User`` header, so one person
+    keeps one Winnie account whichever way they sign in.
+    """
+    settings = getattr(service.config, "oidc", None)
+    if settings is None:
+        raise HTTPException(status_code=503, detail="OIDC sign-in is not configured")
+    http = getattr(request.app.state, "http", None)
+    if http is None:
+        raise HTTPException(status_code=503, detail="OIDC sign-in is not available")
+    try:
+        edge_name = await exchange_code(
+            http,
+            settings,
+            code=payload.code,
+            code_verifier=payload.code_verifier,
+        )
+    except OidcRejected as exc:
+        raise HTTPException(status_code=401, detail="tinyauth rejected this sign-in") from exc
+    except OidcUnavailable as exc:
+        raise HTTPException(status_code=502, detail="tinyauth is unreachable") from exc
+
+    issued = await service.issue_session_for_identity(map_identity(service.config, edge_name))
+    if issued is None:
+        logger.info("oidc sign-in refused: no active account for %r", edge_name)
+        raise HTTPException(
+            status_code=403,
+            detail="no Winnie account for this tinyauth user",
+        )
+    user, token, expires_at = issued
+    logger.info("oidc sign-in: edge=%s account=%s", edge_name, user.username)
     return _token_response(user, token, expires_at)
 
 

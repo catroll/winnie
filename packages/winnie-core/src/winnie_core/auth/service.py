@@ -137,8 +137,30 @@ class AuthService:
     async def user_by_username(self, username: str) -> User | None:
         """Look up an active-or-not user by name, for proxy identity mapping."""
         normalized = normalize_username(username)
+
         async with self.session_factory() as session:
             return await AuthRepository(session).get_user_by_username(normalized)
+
+    async def issue_session_for_identity(
+        self, username: str
+    ) -> tuple[User, str, datetime] | None:
+        """Issue a session for an identity already proven upstream.
+
+        The OIDC exchange calls this after tinyauth vouched for the person, so no
+        password is checked here. Returns ``None`` when the mapped name has no
+        active account, which keeps unknown tinyauth users failing closed.
+        """
+        try:
+            normalized = normalize_username(username)
+        except ValueError:
+            return None
+
+        async with self.session_factory() as session:
+            user = await AuthRepository(session).get_user_by_username(normalized)
+        if user is None or not user.is_active:
+            return None
+        token, expires_at = await self._issue_session(user.id)
+        return user, token, expires_at
 
     async def authenticate(self, token: str) -> User | None:
         token_hash = hash_token(token)

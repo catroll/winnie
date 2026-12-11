@@ -14,6 +14,23 @@ class JobsConfig(BaseModel):
     redis_url: str = ""
 
 
+class OidcConfig(BaseModel):
+    """Authorization-code client for the local tinyauth provider.
+
+    tinyauth only accepts a confidential client, so the secret stays on the
+    server and the app sends its one-time code here for the exchange.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    issuer: str
+    token_endpoint: str
+    userinfo_endpoint: str
+    client_id: str
+    client_secret: str
+    redirect_uri: str
+
+
 class AuthConfig(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -33,3 +50,7 @@ class AuthConfig(BaseModel):
     # administrator act as the app's admin). Unmapped names resolve as-is;
     # an alias must still name an existing active account.
     proxy_user_map: dict[str, str] = Field(default_factory=dict)
+    # When set, POST /auth/oidc/exchange redeems a tinyauth authorization code
+    # and issues a normal Winnie session, so the Android app signs in with the
+    # same account as the console.
+    oidc: OidcConfig | None = None
