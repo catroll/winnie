@@ -7,6 +7,7 @@
          :senses-audio manifest and merge into this APK.  There is still no
          storage, location, notification or phone-data permission. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
 
     <application
         android:name=".MonitorApplication"

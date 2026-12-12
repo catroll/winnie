@@ -170,6 +170,23 @@ class SessionManager(
         }
     }
 
+    /** The watcher chose a different deployment; rebuild against it. */
+    suspend fun adopt(endpoint: Endpoint) {
+        if (normalizeServerUrl(settings.serverUrl) == endpoint.baseUrl) return
+        settings.serverUrl = endpoint.baseUrl
+        when (val state = _state.value) {
+            is SessionState.LoggedIn -> {
+                val token = bearerToken ?: return
+                api = MonitorApi(endpoint.baseUrl, token)
+                _state.value = SessionState.LoggedIn(state.session.copy(serverUrl = endpoint.baseUrl))
+            }
+            is SessionState.LoggedOut -> {
+                _state.value = SessionState.LoggedOut(endpoint.baseUrl, state.message)
+            }
+            SessionState.Restoring -> Unit
+        }
+    }
+
     fun requireApi(): MonitorApi =
         api ?: throw IllegalStateException("No signed-in session")
 

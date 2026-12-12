@@ -2,9 +2,12 @@ package dev.winnie.monitor
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import dev.winnie.monitor.data.AppSettings
 import dev.winnie.monitor.data.CredentialStore
 import dev.winnie.monitor.data.EndpointResolver
+import dev.winnie.monitor.data.EndpointWatcher
 import dev.winnie.monitor.data.KeystoreSecretBox
 import dev.winnie.monitor.data.OidcSignIn
 import dev.winnie.monitor.data.OidcStateStore
@@ -12,7 +15,9 @@ import dev.winnie.monitor.data.SessionManager
 import dev.winnie.monitor.data.TokenStore
 import dev.winnie.monitor.data.issuerFor
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -84,4 +89,37 @@ class AppContainer(context: Context) {
 
     /** The issuer that belongs to the deployment currently in use. */
     fun currentIssuer(): String = issuerFor(settings.serverUrl)
+
+    private val watchScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val endpointWatcher = EndpointWatcher(
+        resolver = endpoints,
+        scope = watchScope,
+        onEndpoint = { sessions.adopt(it) },
+    )
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    /** Probe on a timer and on a network change while the app is visible. */
+    fun startEndpointWatch() {
+        endpointWatcher.start()
+        if (networkCallback != null) return
+        val manager = appContext.getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                endpointWatcher.kick()
+            }
+        }
+        runCatching { manager.registerDefaultNetworkCallback(callback) }
+            .onSuccess { networkCallback = callback }
+    }
+
+    fun stopEndpointWatch() {
+        endpointWatcher.stop()
+        networkCallback?.let { callback ->
+            runCatching {
+                appContext.getSystemService(ConnectivityManager::class.java)
+                    ?.unregisterNetworkCallback(callback)
+            }
+        }
+        networkCallback = null
+    }
 }

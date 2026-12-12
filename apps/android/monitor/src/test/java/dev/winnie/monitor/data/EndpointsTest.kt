@@ -81,6 +81,42 @@ class EndpointsTest {
     }
 
     @Test
+    fun refreshKeepsTheRelayWhileTheDirectNameStaysDown() = runBlocking {
+        var directReachable = false
+        val resolver = EndpointResolver(probe = { base ->
+            if (base == DIRECT_BASE_URL) directReachable else true
+        })
+
+        val relay = resolver.resolve()
+        assertEquals(RELAY_BASE_URL, relay.baseUrl)
+        assertEquals(RELAY_BASE_URL, resolver.refresh(relay).baseUrl)
+
+        directReachable = true
+        assertEquals(DIRECT_BASE_URL, resolver.refresh(relay).baseUrl)
+    }
+
+    @Test
+    fun refreshFallsBackToTheRelayWhenTheDirectNameStopsAnswering() = runBlocking {
+        var directReachable = true
+        val resolver = EndpointResolver(probe = { base ->
+            if (base == DIRECT_BASE_URL) directReachable else true
+        })
+
+        assertEquals(DIRECT_BASE_URL, resolver.resolve().baseUrl)
+
+        directReachable = false
+        assertEquals(RELAY_BASE_URL, resolver.refresh(resolver.cached()).baseUrl)
+    }
+
+    @Test
+    fun refreshKeepsTheCurrentEndpointWhenBothAreDown() = runBlocking {
+        val resolver = EndpointResolver(probe = { false })
+        val relay = Endpoint(RELAY_BASE_URL, RELAY_ISSUER)
+
+        assertEquals(relay, resolver.refresh(relay))
+    }
+
+    @Test
     fun theIssuerFollowsTheBaseUrl() {
         assertEquals(DIRECT_ISSUER, issuerFor(DIRECT_BASE_URL))
         assertEquals(RELAY_ISSUER, issuerFor("$RELAY_BASE_URL/"))

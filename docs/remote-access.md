@@ -153,19 +153,28 @@ hand-edited on the VPS.
   and only falls back to `https://winnie.markjour.com`; the OIDC issuer follows
   the chosen host (`auth.eqr...` or `auth.markjour.com`). A stored URL that is
   neither deployment (a development server) is used as-is.
+- While the app is visible, `EndpointWatcher` re-probes every 30 s and on every
+  connectivity change, switches back to the direct name as soon as it answers,
+  and rebuilds the live client through `SessionManager.adopt`. Both apps do
+  this, so the relay is only in the path when the direct name is down.
+- The SPA's "Invalid Domain" banner on `auth.markjour.com` came from
+  `/api/context/app` returning the direct `appUrl` and `cookieDomain`; the
+  relay vhost now rewrites that JSON (`sub_filter`, JSON type enabled), so the
+  relay host presents itself consistently and the banner does not appear.
 - Verified: `curl --resolve winnie.markjour.com:443:120.48.97.18` gives
-  `healthz=200`, `readyz=200`, `http=301`; `auth.markjour.com/` answers 200 and
-  its `/authorize` 302 carries the relay name; both `:app:testDebugUnitTest`
-  and `:monitor:testDebugUnitTest` are green; `app-debug.apk` (74 MB, sha256
-  `4446f596d0a35ff8178a90c9bf3f6191a781afceba68ca9c76e4c00fb2b0b47a`) and
+  `healthz=200`, `readyz=200`, `http=301`; `auth.markjour.com/api/context/app`
+  now reports `appUrl=https://auth.markjour.com` and
+  `cookieDomain=markjour.com`; both `:app:testDebugUnitTest` and
+  `:monitor:testDebugUnitTest` are green; `app-debug.apk` (74 MB, sha256
+  `7bb5fa8fff6554ed48bd4e720b1b077f969397feccea3f0b6e7645a6c2d0f8da`) and
   `monitor-debug.apk` (13 MB, sha256
-  `539953cf76c2338a461a1dd151c5c4e4a68a7eea6056c041d051194f1a857df3`) are
-  built. The monitor app carries the same resolver and issuer switch.
-- Missing: `auth.markjour.com` has no DNS record yet (the Aliyun key is
-  disabled), so the relay login cannot resolve. Add
-  `auth.markjour.com A 120.48.97.18`. A successful relay login also needs one
-  real phone run: the cookie-domain rewrite is configured but not exercised
-  with credentials here.
+  `84c98f6fd5df224dd3ef562ea279e8fd117e717908ae6794c8cc71abe10f70a1`) are
+  built.
+- DNS for `auth.markjour.com A 120.48.97.18` is in place (owner, 2026-12-12).
+- Remaining: one real phone login through the relay. The cookie-domain and
+  Location rewrites are configured and the app context is consistent, but no
+  credential has been used here to walk the whole authorize → login → code →
+  token path.
 
 ### Phase 0 — choose the transport and prove it (about 30 minutes)
 

@@ -30,6 +30,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        container.startEndpointWatch()
+    }
+
+    override fun onStop() {
+        container.stopEndpointWatch()
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)

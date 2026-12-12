@@ -175,6 +175,26 @@ class SessionManager(
         }
     }
 
+    /**
+     * The watcher chose a different deployment. Rebuild the live client and
+     * the visible session against it without touching the token or the user.
+     */
+    suspend fun adopt(endpoint: Endpoint) {
+        if (normalizeServerUrl(settings.serverUrl) == endpoint.baseUrl) return
+        settings.serverUrl = endpoint.baseUrl
+        when (val state = _state.value) {
+            is SessionState.LoggedIn -> {
+                val token = bearerToken ?: return
+                api = WinnieApi(endpoint.baseUrl, token)
+                _state.value = SessionState.LoggedIn(state.session.copy(serverUrl = endpoint.baseUrl))
+            }
+            is SessionState.LoggedOut -> {
+                _state.value = SessionState.LoggedOut(endpoint.baseUrl, state.message)
+            }
+            SessionState.Restoring -> Unit
+        }
+    }
+
     fun requireApi(): WinnieApi =
         api ?: throw IllegalStateException("No signed-in session")
 

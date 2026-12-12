@@ -2,12 +2,15 @@ package dev.winnie.app
 
 import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
 import dev.winnie.app.audio.AudioRecorder
 import dev.winnie.app.audio.WakePrefs
 import dev.winnie.app.audio.WavAudioRecorder
 import dev.winnie.app.data.AppSettings
 import dev.winnie.app.data.CredentialStore
 import dev.winnie.app.data.EndpointResolver
+import dev.winnie.app.data.EndpointWatcher
 import dev.winnie.app.data.KeystoreSecretBox
 import dev.winnie.app.data.OidcSignIn
 import dev.winnie.app.data.OidcStateStore
@@ -20,7 +23,9 @@ import dev.winnie.app.phone.PhonePrefs
 import dev.winnie.app.phone.PhoneSyncEngine
 import dev.winnie.app.push.PushPrefs
 import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -136,6 +141,42 @@ class AppContainer(context: Context) {
 
     /** The issuer that belongs to the deployment currently in use. */
     fun currentIssuer(): String = issuerFor(settings.serverUrl)
+
+    private val watchScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private val endpointWatcher = EndpointWatcher(
+        resolver = endpoints,
+        scope = watchScope,
+        onEndpoint = { sessions.adopt(it) },
+    )
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+
+    /**
+     * Probe on a timer and immediately on a network change, so returning to
+     * the home network switches back to the direct name within seconds.
+     */
+    fun startEndpointWatch() {
+        endpointWatcher.start()
+        if (networkCallback != null) return
+        val manager = appContext.getSystemService(ConnectivityManager::class.java) ?: return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                endpointWatcher.kick()
+            }
+        }
+        runCatching { manager.registerDefaultNetworkCallback(callback) }
+            .onSuccess { networkCallback = callback }
+    }
+
+    fun stopEndpointWatch() {
+        endpointWatcher.stop()
+        networkCallback?.let { callback ->
+            runCatching {
+                appContext.getSystemService(ConnectivityManager::class.java)
+                    ?.unregisterNetworkCallback(callback)
+            }
+        }
+        networkCallback = null
+    }
 }
 
 /** One pending hands-free turn, with the audio captured before the detection. */

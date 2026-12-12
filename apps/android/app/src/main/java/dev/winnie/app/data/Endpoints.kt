@@ -50,12 +50,27 @@ class EndpointResolver(
     suspend fun resolve(): Endpoint {
         cached?.let { return it }
         return lock.withLock {
-            cached ?: when {
-                probe(direct) -> Endpoint(direct, DIRECT_ISSUER)
-                probe(relay) -> Endpoint(relay, RELAY_ISSUER)
-                else -> Endpoint(direct, DIRECT_ISSUER)
-            }.also { cached = it }
+            cached ?: pick(fallback = null).also { cached = it }
         }
+    }
+
+    /**
+     * Re-probe and update the cache. [current] is the deployment in use: when
+     * it is the relay and the direct name is still down, keep the relay instead
+     * of treating "both down" as a reason to drop it.
+     */
+    suspend fun refresh(current: Endpoint? = null): Endpoint = lock.withLock {
+        pick(fallback = current).also { cached = it }
+    }
+
+    /** The endpoint chosen most recently, or null before the first probe. */
+    fun cached(): Endpoint? = cached
+
+    private suspend fun pick(fallback: Endpoint?): Endpoint {
+        if (probe(direct)) return Endpoint(direct, DIRECT_ISSUER)
+        if (fallback?.isRelay == true) return fallback
+        if (probe(relay)) return Endpoint(relay, RELAY_ISSUER)
+        return fallback ?: Endpoint(direct, DIRECT_ISSUER)
     }
 
     /** Forget the answer so the next [resolve] probes again. */

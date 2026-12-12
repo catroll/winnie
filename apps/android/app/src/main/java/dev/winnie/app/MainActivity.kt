@@ -37,6 +37,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    override fun onStart() {
+        super.onStart()
+        // The endpoint watcher only runs while the app is visible; a background
+        // probe would wake the radio for a choice the user cannot see.
+        container.startEndpointWatch()
+    }
+
+    override fun onStop() {
+        container.stopEndpointWatch()
+        super.onStop()
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
