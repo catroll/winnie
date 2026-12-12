@@ -37,6 +37,7 @@ class LoginScreenTest {
                 LoginScreen(
                     ui = state.value,
                     notice = notice,
+                    serverUrl = "https://eqr.hosts.d3v.cn",
                     onSignIn = {
                         signIns += 1
                         "https://auth.example/authorize?state=s"

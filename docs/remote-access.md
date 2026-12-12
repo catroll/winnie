@@ -155,9 +155,12 @@ hand-edited on the VPS.
   neither deployment (a development server) is used as-is.
 - Verified: `curl --resolve winnie.markjour.com:443:120.48.97.18` gives
   `healthz=200`, `readyz=200`, `http=301`; `auth.markjour.com/` answers 200 and
-  its `/authorize` 302 carries the relay name; `:app:testDebugUnitTest` is
-  green; `app-debug.apk` built (74 MB,
-  sha256 `4446f596d0a35ff8178a90c9bf3f6191a781afceba68ca9c76e4c00fb2b0b47a`).
+  its `/authorize` 302 carries the relay name; both `:app:testDebugUnitTest`
+  and `:monitor:testDebugUnitTest` are green; `app-debug.apk` (74 MB, sha256
+  `4446f596d0a35ff8178a90c9bf3f6191a781afceba68ca9c76e4c00fb2b0b47a`) and
+  `monitor-debug.apk` (13 MB, sha256
+  `539953cf76c2338a461a1dd151c5c4e4a68a7eea6056c041d051194f1a857df3`) are
+  built. The monitor app carries the same resolver and issuer switch.
 - Missing: `auth.markjour.com` has no DNS record yet (the Aliyun key is
   disabled), so the relay login cannot resolve. Add
   `auth.markjour.com A 120.48.97.18`. A successful relay login also needs one

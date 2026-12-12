@@ -26,7 +26,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import dev.winnie.monitor.R
-import dev.winnie.monitor.data.DEFAULT_SERVER_URL
 
 /**
  * One action: hand the sign-in to tinyauth in the browser.
@@ -39,6 +38,7 @@ import dev.winnie.monitor.data.DEFAULT_SERVER_URL
 fun LoginScreen(
     ui: LoginUiState,
     notice: String?,
+    serverUrl: String,
     onSignIn: () -> String?,
 ) {
     val context = LocalContext.current
@@ -70,7 +70,7 @@ fun LoginScreen(
             )
             Spacer(Modifier.height(32.dp))
             Text(
-                text = DEFAULT_SERVER_URL,
+                text = serverUrl,
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
             )

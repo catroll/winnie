@@ -27,7 +27,7 @@ class OidcSignIn(
     private val random = SecureRandom()
 
     /** The `/authorize` URL, with a fresh state remembered for the redirect. */
-    fun authorizationUrl(): String {
+    fun authorizationUrl(issuer: String = this.issuer): String {
         val state = ByteArray(16).also(random::nextBytes)
             .joinToString("") { "%02x".format(it) }
         states.write(state)

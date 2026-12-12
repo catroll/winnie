@@ -4,14 +4,21 @@ import android.content.Context
 import android.content.Intent
 import dev.winnie.monitor.data.AppSettings
 import dev.winnie.monitor.data.CredentialStore
+import dev.winnie.monitor.data.EndpointResolver
 import dev.winnie.monitor.data.KeystoreSecretBox
 import dev.winnie.monitor.data.OidcSignIn
 import dev.winnie.monitor.data.OidcStateStore
 import dev.winnie.monitor.data.SessionManager
 import dev.winnie.monitor.data.TokenStore
+import dev.winnie.monitor.data.issuerFor
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 /**
  * Manual dependency container. The app has one graph and no annotation
@@ -28,7 +35,15 @@ class AppContainer(context: Context) {
     private val secretBox = KeystoreSecretBox()
     val tokenStore = TokenStore(appContext, secretBox)
     val credentials = CredentialStore(appContext, secretBox)
-    val sessions = SessionManager(tokenStore, settings, credentials)
+
+    /**
+     * The direct deployment wins whenever it answers; the relay is only used
+     * when the direct name is unreachable. `/healthz` needs no credential and
+     * every deployment serves it.
+     */
+    val endpoints = EndpointResolver(probe = ::probeHealth)
+
+    val sessions = SessionManager(tokenStore, settings, credentials, endpoints)
 
     /** tinyauth's authorization-code flow; the API redeems the code. */
     val oidc = OidcSignIn(object : OidcStateStore {
@@ -53,4 +68,20 @@ class AppContainer(context: Context) {
     fun consumeOidcCode() {
         _oidcCode.value = null
     }
+
+    private val probeClient = OkHttpClient.Builder()
+        .connectTimeout(1_500, TimeUnit.MILLISECONDS)
+        .readTimeout(1_500, TimeUnit.MILLISECONDS)
+        .callTimeout(2_500, TimeUnit.MILLISECONDS)
+        .build()
+
+    private suspend fun probeHealth(base: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder().url("$base/healthz").get().build()
+            probeClient.newCall(request).execute().use { it.code == 200 }
+        }.getOrDefault(false)
+    }
+
+    /** The issuer that belongs to the deployment currently in use. */
+    fun currentIssuer(): String = issuerFor(settings.serverUrl)
 }

@@ -22,6 +22,7 @@ class SessionViewModel(
     private val oidc: OidcSignIn,
     oidcCodes: StateFlow<String?>,
     private val consumeOidcCode: () -> Unit,
+    private val issuer: () -> String,
 ) : ViewModel() {
 
     val sessionState: StateFlow<SessionState> = sessions.state
@@ -41,7 +42,7 @@ class SessionViewModel(
     }
 
     /** The URL to open for a tinyauth sign-in, or null when it cannot be built. */
-    fun startOidc(): String? = runCatching { oidc.authorizationUrl() }.getOrNull()
+    fun startOidc(): String? = runCatching { oidc.authorizationUrl(issuer()) }.getOrNull()
 
     private fun completeOidc(code: String) {
         if (_ui.value.submitting) return

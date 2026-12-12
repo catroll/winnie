@@ -62,6 +62,7 @@ class MonitorScreenshotTest {
                 LoginScreen(
                     ui = LoginUiState(),
                     notice = null,
+                    serverUrl = "https://eqr.hosts.d3v.cn",
                     onSignIn = { null },
                 )
             }

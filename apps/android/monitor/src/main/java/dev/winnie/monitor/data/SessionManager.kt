@@ -35,6 +35,7 @@ class SessionManager(
     private val tokenStore: TokenStore,
     private val settings: AppSettings,
     private val credentials: CredentialStore,
+    private val endpoints: EndpointResolver = EndpointResolver(probe = { false }),
 ) {
     private val _state = MutableStateFlow<SessionState>(SessionState.Restoring)
     val state: StateFlow<SessionState> = _state.asStateFlow()
@@ -43,12 +44,25 @@ class SessionManager(
     private var api: MonitorApi? = null
     private var bearerToken: String? = null
 
+    /**
+     * The base URL for this attempt. A stored URL that is neither deployment is
+     * an explicit choice (a development server); otherwise the resolver picks
+     * the direct name when it answers and the relay when it does not.
+     */
+    private suspend fun baseUrl(): String {
+        val configured = normalizeServerUrl(settings.serverUrl)
+        val explicit = configured != DIRECT_BASE_URL && configured != RELAY_BASE_URL
+        val chosen = if (explicit) configured else endpoints.resolve().baseUrl
+        if (chosen != settings.serverUrl) settings.serverUrl = chosen
+        return chosen
+    }
+
     suspend fun restore() {
         restoreLock.withLock {
             if (_state.value !is SessionState.Restoring) return
             // Reading the token decrypts it with the Keystore key.
             val token = withContext(Dispatchers.IO) { tokenStore.read() }
-            val serverUrl = settings.serverUrl
+            val serverUrl = baseUrl()
             if (token == null) {
                 _state.value = SessionState.LoggedOut(serverUrl)
                 return
@@ -98,7 +112,7 @@ class SessionManager(
      * the identity lives in tinyauth, not in this app's store.
      */
     suspend fun loginWithOidc(code: String): Result<Unit> {
-        val normalized = normalizeServerUrl(settings.serverUrl)
+        val normalized = baseUrl()
         val client = MonitorApi(normalized)
         return try {
             val token = client.exchangeOidcCode(code, OidcSignIn.REDIRECT_URI)
@@ -106,6 +120,7 @@ class SessionManager(
                 tokenStore.save(token.accessToken)
                 credentials.clear()
             }
+            settings.serverUrl = normalized
             api = MonitorApi(normalized, token.accessToken)
             bearerToken = token.accessToken
             _state.value = SessionState.LoggedIn(Session(normalized, token.user))
