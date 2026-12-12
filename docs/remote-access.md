@@ -24,30 +24,26 @@ Consequences:
 
 The gap is a public IPv4 endpoint, not a protocol.
 
-### 1.1 Direct cause found (2026-12-12)
+### 1.1 What the upstream allows (2026-12-12)
 
-The IPv6 half of that gap is a firewall rule, not the network. `ufw status
-verbose` shows the default incoming policy is deny and the only 443 rule is
-`443/tcp ALLOW IN 192.168.0.0/16` — IPv4 LAN only, with no IPv6 counterpart.
-The kernel log has 74 `[UFW BLOCK] ... DPT=443` lines in seven days, all from
-the home /64: LAN devices (the phone on Wi-Fi among them) resolve the public
-AAAA, are dropped, and then fall back to the LAN `A` record.
+SSH from a China Telecom mobile address (`240e:45d:1450:3843:...`) succeeded
+repeatedly on 2026-12-11, so the mobile network has IPv6 and inbound TCP 22
+reaches the host. No external request has ever reached Caddy on 443: the only
+443 drops in the kernel log are LAN clients, and the access log contains no
+off-LAN client. The owner confirms that the national/ISP filter blocks inbound
+HTTP on 80 and 443; that filter sits upstream of this host, so a local
+firewall rule cannot change it.
 
-No external client has reached Caddy in that window. The address plumbing is
-fine — IPv6 egress works and the AAAA currently matches the interface — but the
-public path is blocked twice: a LAN-only `A` record on IPv4 and a missing IPv6
-allow rule on the host.
+What follows from that:
 
-The cheap fix, before any tunnel:
-
-1. `sudo ufw allow 443/tcp` creates the IPv4 and IPv6 rules (the IPv4 one is
-   moot because the host has no public IPv4). This also matches the end state
-   `H-005` already asks for: web ports 22/80/443, every subdomain reachable.
-2. Test from the phone with Wi-Fi off. If the carrier hands the phone no IPv6,
-   the relay below is still required for that network.
-3. Pin the AAAA to the stable `::5` address instead of the temporary privacy
-   address, which changes on a prefix change or reconnect (already recorded on
-   2026-11-05).
+- A new inbound listener on the home host is not a solution by itself: the
+  port has to pass the upstream filter, and only 22 is proven.
+- The forwarder therefore either rides the proven SSH port (the client opens
+  the tunnel with `ssh -L`) or the home host connects outbound to a relay (the
+  client talks to the relay and never to the home line).
+- The AAAA record should still be pinned to the stable `::5` address: the
+  temporary privacy address changes on a prefix change or reconnect
+  (recorded 2026-11-05).
 
 ## 2. The protocol is not the lever
 
@@ -132,35 +128,49 @@ hand-edited on the VPS.
    client protocol.
 2. Use the existing `woodyhosted01` relay (120.48.97.18, Beijing, ICP-filed
    `markjour.com`) and the existing wildcard certificate.
-3. Prove the path with SSH -R first; replace it with frp once it works.
-4. Route the tunnelled request through Caddy, not straight to the API, so the
-   tinyauth gate, the `Remote-*` stripping and the identity headers behave
-   exactly as they do today. Caddy listens on a loopback HTTPS port with
-   `tls internal`, so the request keeps its real scheme and no header needs
-   rewriting.
+3. Keep one systemd user unit and one least-privilege key. frp is not needed
+   while the relay's nginx already does the HTTP routing; revisit it only if
+   the tunnel needs multiplexed TCP/UDP beyond HTTP.
+4. Point the tunnel straight at the API (`127.0.0.1:8000`) for the app. The
+   console and tinyauth keep their own names on the home host until the issuer
+   moves to `auth.markjour.com`; only then does the browser login work from a
+   network the filter applies to.
 
-### Phase 0 — proof (about 30 minutes, no new component)
+**Status 2026-12-12.** The home side and the relay edge are implemented and
+verified:
 
-First open the existing path; the tunnel is only needed if this fails:
+- `scripts/api-relay.sh` creates the restricted remote account `winnie-api`
+  and the key `~/.ssh/winnie-api-relay`, installs
+  `winnie-api-tunnel.service`, and its `test` subcommand proves `/healthz`
+  through the relay.
+- `staticize/nginx.conf` gained the `winnie.markjour.com` vhost (80 → 301,
+  443 with the wildcard certificate, WebSocket/SSE settings, 200m bodies) and
+  is deployed; `www.markjour.com` checks still pass.
+- Verified with `curl --resolve winnie.markjour.com:443:120.48.97.18`:
+  `https=200 tls=0`, `readyz=200`, `http=301`; the relay listener is
+  loopback-only (`127.0.0.1:18000`).
+- Missing: the public DNS record. The Aliyun access key in `acme.sh` is
+  disabled, so the record has to be added in the console
+  (`winnie.markjour.com A 120.48.97.18`) or after the key is rotated.
+- Still needed for the phone: rebuild the APK with
+  `WINNIE_PUBLIC_URL=https://winnie.markjour.com`, and move the OIDC issuer to
+  `auth.markjour.com` so login works from a filtered network.
 
-- Owner runs `sudo ufw allow 443/tcp`, then tests `https://eqr.hosts.d3v.cn/healthz`
-  from the phone with Wi-Fi off.
-- Pin the AAAA to `::5` in ddns-go so a prefix change does not leave a stale
-  record.
+### Phase 0 — choose the transport and prove it (about 30 minutes)
 
-If that works on the mobile network, the tunnel is only needed for IPv4-only
-clients. The rest of this phase is the tunnel proof.
+The upstream filter leaves two working shapes; the local forwarder is the same
+component in both, only the far end differs:
 
-- Relay nginx `server` for `winnie.markjour.com`, `proxy_pass
-  https://127.0.0.1:18000`, `proxy_http_version 1.1`, Upgrade/Connection
-  headers, `proxy_buffering off`, `proxy_read_timeout 3600s`,
-  `client_max_body_size 200m`.
-- Home Caddy site `https://winnie.markjour.com:8443` with `bind 127.0.0.1` and
-  `tls internal`, repeating the console/API routes with the same
-  `forward_auth` block.
-- `ssh -R 127.0.0.1:18000:127.0.0.1:8443` with a dedicated key restricted to
-  `permitlisten="127.0.0.1:18000"`, the pattern `scripts/calendar-relay.sh`
-  already provisions.
+- **Outbound relay (recommended).** A systemd user unit on the home host keeps
+  an SSH reverse tunnel to `woodyhosted01` (`127.0.0.1:18000` →
+  `127.0.0.1:8000`), using a least-privilege key and a dedicated remote
+  account. The relay's nginx serves a filed name over 443. No inbound port and
+  no phone-side software; the phone talks to the relay.
+- **SSH on 22 (no relay).** The client opens `ssh -L` against the existing
+  sshd; the home side only needs a restricted account or key. Works today, but
+  the phone needs an SSH client and the browser login flow has to ride the
+  same tunnel.
+
 - Verify from an IPv4-only network: `GET /healthz`, a console login, one
   assistant SSE turn, one push WebSocket, one meeting upload.
 
@@ -228,9 +238,9 @@ existing per-address auth budget belongs to the API, not to the relay.
 1. Which clients actually fail today, and where: the owner's phone on mobile
    data, office Wi-Fi, or a third party? That decides whether one relay is
    enough and whether multi-user identity (Pangolin) is ever needed.
-2. Does the mobile carrier hand the phone IPv6 at all? With Wi-Fi off,
-   `https://test-ipv6.com` answers it in a minute; if the answer is no, the
-   relay is the only fix for that network.
+2. Which shape does the owner want: the outbound relay (no phone-side
+   software, but a DNS record and the OIDC issuer move) or SSH on 22 (no
+   relay, but an SSH client on the phone)?
 3. Is the relay's bandwidth package known? It sets the acceptable upload time
    for meeting audio.
 4. Is TLS termination on the relay acceptable, or is end-to-end TLS a

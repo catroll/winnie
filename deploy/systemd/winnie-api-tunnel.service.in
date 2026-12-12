@@ -1,0 +1,23 @@
+# Reverse tunnel that makes the local Winnie API reachable through the
+# markjour web host, the only public entry the upstream filter does not drop.
+#
+# The home line keeps no inbound port: the home host dials out to the relay,
+# and the remote listener is restricted to 127.0.0.1:18000. The relay's nginx
+# terminates TLS on a filed name and proxies to that loopback port.
+#
+# Key-only, no shell on the remote, forwarding restricted to the API port.
+# Installed by scripts/api-relay.sh.
+[Unit]
+Description=Winnie API reverse tunnel to woodyhosted01 (markjour.com relay)
+Documentation=file://@ROOT@/docs/remote-access.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/ssh -F @HOME@/.ssh/config -i @HOME@/.ssh/winnie-api-relay -N -T -o BatchMode=yes -o ExitOnForwardFailure=yes -o ServerAliveInterval=30 -o ServerAliveCountMax=3 -o IdentitiesOnly=yes -o ControlMaster=no -o ControlPath=none -R 127.0.0.1:18000:127.0.0.1:8000 winnie-api@woodyhosted01.hosts.d3v.cn
+Restart=always
+RestartSec=5
+
+[Install]
+WantedBy=default.target
