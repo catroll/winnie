@@ -136,25 +136,33 @@ hand-edited on the VPS.
    moves to `auth.markjour.com`; only then does the browser login work from a
    network the filter applies to.
 
-**Status 2026-12-12.** The home side and the relay edge are implemented and
-verified:
+**Status 2026-12-12.** The relay edge and the client preference are implemented:
 
-- `scripts/api-relay.sh` creates the restricted remote account `winnie-api`
-  and the key `~/.ssh/winnie-api-relay`, installs
-  `winnie-api-tunnel.service`, and its `test` subcommand proves `/healthz`
-  through the relay.
-- `staticize/nginx.conf` gained the `winnie.markjour.com` vhost (80 → 301,
-  443 with the wildcard certificate, WebSocket/SSE settings, 200m bodies) and
-  is deployed; `www.markjour.com` checks still pass.
-- Verified with `curl --resolve winnie.markjour.com:443:120.48.97.18`:
-  `https=200 tls=0`, `readyz=200`, `http=301`; the relay listener is
-  loopback-only (`127.0.0.1:18000`).
-- Missing: the public DNS record. The Aliyun access key in `acme.sh` is
-  disabled, so the record has to be added in the console
-  (`winnie.markjour.com A 120.48.97.18`) or after the key is rotated.
-- Still needed for the phone: rebuild the APK with
-  `WINNIE_PUBLIC_URL=https://winnie.markjour.com`, and move the OIDC issuer to
-  `auth.markjour.com` so login works from a filtered network.
+- Home side: `scripts/api-relay.sh` creates the restricted remote account
+  `winnie-api` and the key `~/.ssh/winnie-api-relay`; the key may only open
+  `127.0.0.1:18000` (API) and `127.0.0.1:18001` (tinyauth). The user unit
+  `winnie-api-tunnel.service` keeps both forwards up.
+- Relay edge: `staticize/nginx.conf` serves `winnie.markjour.com` (API) and
+  `auth.markjour.com` (tinyauth) with the wildcard certificate. The auth vhost
+  rewrites tinyauth's APP_URL-derived `Location` and cookie domain from
+  `auth.eqr.hosts.d3v.cn` to `auth.markjour.com`/`markjour.com`, so the browser
+  flow works on the relay name while the existing console keeps its own host
+  and cookie domain. This avoids changing `TINYAUTH_APPURL`, which would move
+  the `*.eqr.hosts.d3v.cn` console cookies to `markjour.com` and break them.
+- Client: `EndpointResolver` probes `https://eqr.hosts.d3v.cn/healthz` first
+  and only falls back to `https://winnie.markjour.com`; the OIDC issuer follows
+  the chosen host (`auth.eqr...` or `auth.markjour.com`). A stored URL that is
+  neither deployment (a development server) is used as-is.
+- Verified: `curl --resolve winnie.markjour.com:443:120.48.97.18` gives
+  `healthz=200`, `readyz=200`, `http=301`; `auth.markjour.com/` answers 200 and
+  its `/authorize` 302 carries the relay name; `:app:testDebugUnitTest` is
+  green; `app-debug.apk` built (74 MB,
+  sha256 `4446f596d0a35ff8178a90c9bf3f6191a781afceba68ca9c76e4c00fb2b0b47a`).
+- Missing: `auth.markjour.com` has no DNS record yet (the Aliyun key is
+  disabled), so the relay login cannot resolve. Add
+  `auth.markjour.com A 120.48.97.18`. A successful relay login also needs one
+  real phone run: the cookie-domain rewrite is configured but not exercised
+  with credentials here.
 
 ### Phase 0 — choose the transport and prove it (about 30 minutes)
 

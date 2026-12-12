@@ -7,19 +7,26 @@ import dev.winnie.app.audio.WakePrefs
 import dev.winnie.app.audio.WavAudioRecorder
 import dev.winnie.app.data.AppSettings
 import dev.winnie.app.data.CredentialStore
+import dev.winnie.app.data.EndpointResolver
 import dev.winnie.app.data.KeystoreSecretBox
 import dev.winnie.app.data.OidcSignIn
 import dev.winnie.app.data.OidcStateStore
 import dev.winnie.app.data.SessionManager
 import dev.winnie.app.data.TokenStore
 import dev.winnie.app.data.WinnieApi
+import dev.winnie.app.data.issuerFor
 import dev.winnie.app.phone.PhoneChangeDetector
 import dev.winnie.app.phone.PhonePrefs
 import dev.winnie.app.phone.PhoneSyncEngine
 import dev.winnie.app.push.PushPrefs
+import java.util.concurrent.TimeUnit
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
 
 /**
  * Manual dependency container. The app has one graph and no annotation
@@ -36,7 +43,15 @@ class AppContainer(context: Context) {
     private val secretBox = KeystoreSecretBox()
     val tokenStore = TokenStore(appContext, secretBox)
     val credentials = CredentialStore(appContext, secretBox)
-    val sessions = SessionManager(tokenStore, settings, credentials)
+
+    /**
+     * The direct deployment wins whenever it answers; the relay is only used
+     * when the direct name is unreachable. The probe is a plain `/healthz`
+     * because it needs no credential and every deployment serves it.
+     */
+    val endpoints = EndpointResolver(probe = ::probeHealth)
+
+    val sessions = SessionManager(tokenStore, settings, credentials, endpoints)
     val phonePrefs = PhonePrefs(appContext)
     val pushPrefs = PushPrefs(appContext)
     val wakePrefs = WakePrefs(appContext)
@@ -105,6 +120,22 @@ class AppContainer(context: Context) {
 
     fun newPhoneSyncEngine(): PhoneSyncEngine =
         PhoneSyncEngine(appContext, phonePrefs) { phoneApi() }
+
+    private val probeClient = OkHttpClient.Builder()
+        .connectTimeout(1_500, TimeUnit.MILLISECONDS)
+        .readTimeout(1_500, TimeUnit.MILLISECONDS)
+        .callTimeout(2_500, TimeUnit.MILLISECONDS)
+        .build()
+
+    private suspend fun probeHealth(base: String): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val request = Request.Builder().url("$base/healthz").get().build()
+            probeClient.newCall(request).execute().use { it.code == 200 }
+        }.getOrDefault(false)
+    }
+
+    /** The issuer that belongs to the deployment currently in use. */
+    fun currentIssuer(): String = issuerFor(settings.serverUrl)
 }
 
 /** One pending hands-free turn, with the audio captured before the detection. */

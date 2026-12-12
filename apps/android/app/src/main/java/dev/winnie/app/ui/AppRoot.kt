@@ -29,6 +29,7 @@ fun WinnieRoot(container: AppContainer) {
                     oidc = container.oidc,
                     oidcCodes = container.oidcCode,
                     consumeOidcCode = container::consumeOidcCode,
+                    issuer = container::currentIssuer,
                 )
             }
         },
@@ -43,6 +44,7 @@ fun WinnieRoot(container: AppContainer) {
             LoginScreen(
                 ui = loginUi,
                 notice = state.message,
+                serverUrl = state.serverUrl,
                 onSignIn = sessionViewModel::startOidc,
             )
         }

@@ -38,6 +38,7 @@ class LoginScreenTest {
                 LoginScreen(
                     ui = state.value,
                     notice = notice,
+                    serverUrl = DEFAULT_SERVER_URL,
                     onSignIn = {
                         signIns += 1
                         "https://auth.example/authorize?state=s"

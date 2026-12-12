@@ -291,18 +291,20 @@ class LayoutScreenshotTest {
     }
 
     @Test
-    fun loginWithRememberedForm() {
+    fun loginScreen() {
         compose.setContent {
             WinnieTheme {
                 LoginScreen(
                     ui = LoginUiState(),
                     notice = null,
+                    serverUrl = "https://eqr.hosts.d3v.cn",
                     onSignIn = { null },
                 )
             }
         }
-        // The screenshot the owner sees: a prefilled form and the eye icon.
-        compose.onNodeWithText("Remember username and password").assertExists()
+        // The screenshot the owner sees: the deployment address and one
+        // tinyauth sign-in button.
+        compose.onNodeWithTag("signIn").assertExists()
         capture("login")
     }
 
