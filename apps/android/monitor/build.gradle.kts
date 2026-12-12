@@ -119,3 +119,13 @@ tasks.withType<Test>().configureEach {
         "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
     )
 }
+
+// Name the artifact after the product, not the module directory: the hand-off
+// instructions and `make android-monitor` point at ciwo-<buildType>.apk.
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            output.outputFileName.set("ciwo-${variant.buildType}.apk")
+        }
+    }
+}

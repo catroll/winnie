@@ -316,7 +316,7 @@ Gradle caches kept inside the checkout (see
 ```bash
 make android-kws   # once: the 47 MB sherpa-onnx AAR for the wake word
 make android
-# apps/android/app/build/outputs/apk/debug/app-debug.apk
+# apps/android/app/build/outputs/apk/debug/winnie-debug.apk
 ```
 
 The closing line says whether this run actually wrote the APK. Gradle skips
@@ -324,7 +324,7 @@ packaging when no input changed, so a build with nothing to do leaves the file
 untouched; that is reported instead of being left to a timestamp comparison:
 
 ```text
-APK unchanged — nothing to package, so it was not rewritten: …/app-debug.apk
+APK unchanged — nothing to package, so it was not rewritten: …/winnie-debug.apk
   built 2026-12-06 20:42:18, 74MB, sha256 e1493390…
   This is the same file as before this run: every Gradle task was up-to-date.
 ```
@@ -351,11 +351,11 @@ Or invoke Gradle directly (export `WINNIE_PUBLIC_URL` yourself in this case):
 cd apps/android
 echo "sdk.dir=/path/to/android-sdk" > local.properties   # or export ANDROID_HOME
 ./gradlew :app:assembleDebug
-# app/build/outputs/apk/debug/app-debug.apk
+# app/build/outputs/apk/debug/winnie-debug.apk
 ```
 
 The debug APK is signed with the debug key; install it with
-`adb install -r app/build/outputs/apk/debug/app-debug.apk`. The release build is
+`adb install -r app/build/outputs/apk/debug/winnie-debug.apk`. The release build is
 unsigned, and shrinking/obfuscation is not enabled yet.
 
 The monitor needs no wake-word library and no phone permissions, so it builds
@@ -363,8 +363,8 @@ with one target and without the 47 MB AAR:
 
 ```bash
 make android-monitor
-# apps/android/monitor/build/outputs/apk/debug/monitor-debug.apk
-adb install -r apps/android/monitor/build/outputs/apk/debug/monitor-debug.apk
+# apps/android/monitor/build/outputs/apk/debug/ciwo-debug.apk
+adb install -r apps/android/monitor/build/outputs/apk/debug/ciwo-debug.apk
 ```
 
 Both targets read `WINNIE_PUBLIC_URL` from `apps/api/.env` (when present) and

@@ -141,3 +141,13 @@ tasks.withType<Test>().configureEach {
         "--add-opens=java.base/jdk.internal.access=ALL-UNNAMED",
     )
 }
+
+// Name the artifact after the product, not the module directory: the hand-off
+// instructions and `make android` point at winnie-<buildType>.apk.
+androidComponents {
+    onVariants { variant ->
+        variant.outputs.forEach { output ->
+            output.outputFileName.set("winnie-${variant.buildType}.apk")
+        }
+    }
+}

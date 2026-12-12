@@ -172,7 +172,7 @@ android: ## Build the debug APK at apps/android/app/build/outputs/apk/debug/
 	@if [ ! -f '$(ANDROID_DIR)/local.properties' ]; then \
 		printf 'sdk.dir=%s\n' '$(ANDROID_HOME)' > '$(ANDROID_DIR)/local.properties'; \
 	fi
-	@apk='$(ANDROID_DIR)/app/build/outputs/apk/debug/app-debug.apk'; \
+	@apk='$(ANDROID_DIR)/app/build/outputs/apk/debug/winnie-debug.apk'; \
 	before=$$(stat -c %Y "$$apk" 2>/dev/null); \
 	before=$${before:-0}; \
 	cd '$(ANDROID_DIR)' && \
@@ -201,7 +201,7 @@ android-monitor: ## Build the standalone camera-monitor debug APK
 	@if [ ! -f '$(ANDROID_DIR)/local.properties' ]; then \
 		printf 'sdk.dir=%s\n' '$(ANDROID_HOME)' > '$(ANDROID_DIR)/local.properties'; \
 	fi
-	@apk='$(ANDROID_DIR)/monitor/build/outputs/apk/debug/monitor-debug.apk'; \
+	@apk='$(ANDROID_DIR)/monitor/build/outputs/apk/debug/ciwo-debug.apk'; \
 	before=$$(stat -c %Y "$$apk" 2>/dev/null); \
 	before=$${before:-0}; \
 	cd '$(ANDROID_DIR)' && \

@@ -286,7 +286,7 @@ Verified:
   `apps/android/app/build/screenshots/` are the only visual check available on
   this machine.
 - The debug APK builds at
-  `apps/android/app/build/outputs/apk/debug/app-debug.apk`.
+  `apps/android/app/build/outputs/apk/debug/winnie-debug.apk`.
 - The file flow has been exercised from a physical phone against the LAN API
   (login, create, upload, transcribe); the first attempt exposed the missing
   server ASR key, and the same meeting reached `ready` after the key was fixed.
@@ -764,7 +764,7 @@ Open:
 | Live streaming ASR | Doubao SAUC 2.0 via the WebSocket | `ready` → partial → `你好。` → `final` |
 | Realtime final pass | `/meetings/{id}/audio` + `/transcribe` on a `realtime` meeting | `uploaded` → `ready` |
 | Android JVM tests | `./gradlew testDebugUnitTest` | Passed |
-| Android APK | `make android` | `app-debug.apk` built |
+| Android APK | `make android` | `winnie-debug.apk` built |
 | API liveness | `curl http://[::1]:8000/healthz` | `{"status":"ok","version":"0.1.0"}` |
 | Admin console build | `cd apps/admin && npm run build` | TypeScript + Vite build passed |
 | Admin console flows | Firefox against a disposable API copy | Login, meetings, export/regenerate/delete, routes, account, password change, dark mode, mobile, revoked session passed |

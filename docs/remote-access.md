@@ -165,10 +165,10 @@ hand-edited on the VPS.
   `healthz=200`, `readyz=200`, `http=301`; `auth.markjour.com/api/context/app`
   now reports `appUrl=https://auth.markjour.com` and
   `cookieDomain=markjour.com`; both `:app:testDebugUnitTest` and
-  `:monitor:testDebugUnitTest` are green; `app-debug.apk` (74 MB, sha256
-  `7bb5fa8fff6554ed48bd4e720b1b077f969397feccea3f0b6e7645a6c2d0f8da`) and
-  `monitor-debug.apk` (13 MB, sha256
-  `84c98f6fd5df224dd3ef562ea279e8fd117e717908ae6794c8cc71abe10f70a1`) are
+  `:monitor:testDebugUnitTest` are green; `winnie-debug.apk` (74 MB, sha256
+  `e5c758a7bb6fa6e542c410df8dd5ef8bc1ee3c280f11b23c7e6f144c590ed8cd`) and
+  `ciwo-debug.apk` (13 MB, sha256
+  `f169c5e6d87e3aaf4e1da359e942711b99ca8c0be0aeb03d26a335db9467c612`) are
   built.
 - DNS for `auth.markjour.com A 120.48.97.18` is in place (owner, 2026-12-12).
 - Remaining: one real phone login through the relay. The cookie-domain and
