@@ -136,13 +136,32 @@ the system calendar app showed no such calendar, and the bridge stayed at
 `linked: 0`. Radicale saw DAVx⁵ discovery (`PROPFIND /winnie/`) but never a
 request for `/winnie/wlb/`.
 
-**Cause.** DAVx⁵ creates the Android calendar row during its **calendar sync**,
-not when the account is added. The system calendar app lists rows in
-`CalendarContract`, so until that sync runs the collection exists on the
-server but not on the phone. On this Huawei ROM the first one-time sync was
-deferred by WorkManager/battery policy, which made the account look connected
-while no calendar existed. The collection toggle also has to be on; a
-collection left unchecked at account creation never syncs.
+**Cause.** Two conditions, both required, and both independent of the account
+existing:
+
+1. DAVx⁵ creates the Android calendar row during its **calendar sync**, not
+   when the account is added. The system calendar app lists rows in
+   `CalendarContract`, so until that sync runs the collection exists on the
+   server but not on the phone. The collection toggle also has to be on; a
+   collection left unchecked at account creation never syncs.
+2. The sync cannot insert that row without `WRITE_CALENDAR`. The owner reports
+   the calendar and contacts permissions were switched off before this
+   session; granting them after the account already existed removed the
+   blocker, and the first manual sync then created the calendar.
+
+The account looked healthy throughout because discovery only needs the network
+and the credentials. Check the permission state before blaming the network:
+
+```bash
+$ADB shell dumpsys package com.cozyla.davx | grep -A12 'runtime permissions'
+```
+
+Expected: `READ_CALENDAR`, `WRITE_CALENDAR`, `READ_CONTACTS` and
+`WRITE_CONTACTS` all `granted=true`. `POST_NOTIFICATIONS` is still `false` on
+this phone, which only hides DAVx⁵'s own sync-error notifications; it does not
+affect calendar sync. Both DAVx⁵ and the Winnie app are already on the Doze
+allowlist (`dumpsys deviceidle whitelist`), so battery policy was not the
+cause here.
 
 **Fix.** Check the collection toggle in the account page, then tap
 **Synchronize now**. Verify the row:
@@ -236,6 +255,11 @@ only a read.
 - The DAVx⁵ package on this phone is `com.cozyla.davx` (account type still
   `bitfire.at.davdroid`), not `at.bitfire.davdroid`; look for the account type,
   not the package name.
+- Grant `READ_CALENDAR`/`WRITE_CALENDAR` and `READ_CONTACTS`/`WRITE_CONTACTS`
+  **before** adding the account. A missing write permission is invisible in
+  the DAVx⁵ collection list and only surfaces as a missing CalendarContract
+  row. `POST_NOTIFICATIONS` can stay off if its own error notices are not
+  wanted.
 - The account URL used the legacy alias
   `https://www.markjour.com/winnie-cal/`; it works, but the neutral
   `/winnie-dav/` is the one to use on a reinstall.
