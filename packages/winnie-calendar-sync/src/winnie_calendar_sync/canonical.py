@@ -17,6 +17,11 @@ WEEKDAY_TAGS = frozenset(f"周{name}" for name in "一二三四五六日天")
 # It is a reference link with no target, so the general Markdown-link stripper
 # would leave it in a calendar SUMMARY.
 PRIORITY_MARKER_RE = re.compile(r"!?\[重点\]")
+# A portable visual marker: every calendar client shows a summary, while
+# Huawei's "重点提醒" flag lives only in its own app database and is not
+# transported over CalDAV.
+PRIORITY_PREFIX = "【重点】"
+PRIORITY_PREFIX_RE = re.compile(r"^\s*(?:【重点】|\[重点\])\s*")
 PLACEHOLDER_RE = re.compile(r"^x{2,}$", re.IGNORECASE)
 MARKDOWN_LINK_RE = re.compile(r"!?\[(?P<text>[^\]]*)\]\([^)]*\)")
 ANGLE_LINK_RE = re.compile(r"<([^>\s]+)>")
@@ -58,6 +63,14 @@ def strip_inline_markdown(text: str) -> str:
 def is_priority(text: str) -> bool:
     """True when the item carries the ``![重点]`` badge."""
     return bool(PRIORITY_MARKER_RE.search(text))
+
+
+def split_priority_prefix(text: str) -> tuple[str, bool]:
+    """Strip a leading ``【重点】``/``[重点]`` marker from a calendar title."""
+    match = PRIORITY_PREFIX_RE.match(text)
+    if match is None:
+        return text, False
+    return text[match.end():].strip(), True
 
 
 def is_placeholder(text: str) -> bool:
@@ -178,15 +191,17 @@ def from_component(component, *, timezone: ZoneInfo, default_duration_minutes: i
     uid = str(component.get("UID") or "").strip()
     if not uid:
         raise UnsupportedEvent("event has no UID")
-    summary = str(component.get("SUMMARY") or "").strip()
+    summary, prefixed = split_priority_prefix(
+        str(component.get("SUMMARY") or "").strip()
+    )
     note = str(component.get("DESCRIPTION") or "").strip()
     tags = normalize_tags(_categories(component))
     done = str(component.get("X-WINNIE-DONE") or "").strip().upper() in {"TRUE", "1", "YES"}
-    priority = str(component.get("X-WINNIE-PRIORITY") or "").strip().upper() in {
+    priority = prefixed or str(component.get("X-WINNIE-PRIORITY") or "").strip().upper() in {
         "TRUE",
         "1",
         "YES",
-    }
+    } or "重点" in _categories(component)
 
     start_value = component.decoded("DTSTART")
     if isinstance(start_value, datetime):

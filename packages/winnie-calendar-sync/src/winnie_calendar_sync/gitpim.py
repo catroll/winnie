@@ -20,7 +20,7 @@ from winnie_schedule import layout
 from winnie_schedule.model import DAY_SCOPE
 from winnie_schedule.parser import parse_file
 
-from .canonical import Item, from_markdown, is_placeholder, is_priority
+from .canonical import Item, from_markdown, is_placeholder, is_priority, split_priority_prefix
 
 UID_TAG_PREFIX = "winnie-uid:"
 
@@ -207,8 +207,9 @@ def observe(
     for uid in both:
         item, event = local_by[uid], remote_by[uid]
         fields: dict[str, object] = {}
-        if item.summary != event.title:
-            fields["title"] = [item.summary, event.title]
+        title, _ = split_priority_prefix(event.title)
+        if item.summary != title:
+            fields["title"] = [item.summary, title]
         if item.date != event.date:
             fields["date"] = [item.date.isoformat(), event.date.isoformat()]
         if item.all_day != event.all_day:

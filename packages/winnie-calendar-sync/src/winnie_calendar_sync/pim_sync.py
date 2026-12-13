@@ -24,7 +24,7 @@ from winnie_schedule import editor
 from winnie_schedule.lock import tree_lock
 from winnie_schedule.parser import parse_file
 
-from .canonical import Item, add_minutes, markdown_time
+from .canonical import PRIORITY_PREFIX, Item, add_minutes, markdown_time, split_priority_prefix
 from .gitpim import GitPimClient, GitPimError, PimEvent, select_items
 from .weeks import ensure_week
 
@@ -50,14 +50,16 @@ def calendar_for_item(item: Item, default: str) -> str:
 
 
 def item_from_event(event: PimEvent) -> Item:
+    summary, prefixed = split_priority_prefix(event.title)
+    tags = tuple(tag for tag in event.visible_tags if tag != "重点")
     return Item(
         uid=event.uid,
         date=event.date,
-        summary=event.title,
+        summary=summary,
         note=event.body,
-        tags=event.visible_tags,
+        tags=tags,
         done=event.done,
-        priority=event.priority,
+        priority=event.priority or prefixed or "重点" in event.tags,
         all_day=event.all_day,
         start=event.start or None,
         end=event.end or None,
@@ -69,6 +71,7 @@ def payload_from_item(
 ) -> dict:
     tags = [f"{UID_TAG}{item.uid}", *item.tags]
     if item.priority:
+        tags.append("重点")
         tags.append(PRIORITY_TAG)
     if item.done:
         tags.append(DONE_TAG)
@@ -82,7 +85,7 @@ def payload_from_item(
         end_clock = item.end or add_minutes(item.start, default_duration_minutes)
         end = f"{item.date.isoformat()}T{end_clock}:00"
     return {
-        "title": item.summary,
+        "title": f"{PRIORITY_PREFIX}{item.summary}" if item.priority else item.summary,
         "calendar": calendar,
         "all_day": item.all_day,
         "start": start,

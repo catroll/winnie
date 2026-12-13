@@ -7,7 +7,7 @@ from zoneinfo import ZoneInfo
 
 from icalendar import Alarm, Calendar, Event, Timezone
 
-from .canonical import Item
+from .canonical import PRIORITY_PREFIX, Item
 
 
 class ICSBuildError(ValueError):
@@ -34,14 +34,21 @@ def build_calendar(
         calendar.add("version", "2.0")
 
     _set(component, "UID", item.uid)
-    _set(component, "SUMMARY", item.summary)
+    summary = f"{PRIORITY_PREFIX}{item.summary}" if item.priority else item.summary
+    _set(component, "SUMMARY", summary)
     if item.note:
         _set(component, "DESCRIPTION", item.note)
     else:
         component.pop("DESCRIPTION", None)
     component.pop("CATEGORIES", None)
-    if item.tags:
-        component.add("CATEGORIES", list(item.tags))
+    categories = list(item.tags)
+    if item.priority and "重点" not in categories:
+        categories.append("重点")
+    if categories:
+        component.add("CATEGORIES", categories)
+    component.pop("PRIORITY", None)
+    if item.priority:
+        component.add("PRIORITY", 1)
 
     component.pop("DTSTART", None)
     component.pop("DTEND", None)

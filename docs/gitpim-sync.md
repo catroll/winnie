@@ -46,6 +46,7 @@ Verified in the running instance (`127.0.0.1:8795`, public
 
 Consequences:
 
+- **Priority is visible.** A `[重点]` line exports with a `【重点】` title prefix and a visible `重点` tag (plus the internal `winnie-priority`); import strips the prefix and restores the badge.
 - **Phone-local lines are included.** `[手机]` items from the phone snapshot are exported like any other active day item; they are not in `WLB 计划` (the mirror collection owns them), but GitPIM sees one copy.
 - **All three calendars are in scope.** `personal`, `work` and `family` are imported; each line gets a `gitpim-<calendar>` tag and export returns it to that calendar (default `work` for untagged lines).
 - **Identity has to ride in `tags`.** The bridge writes

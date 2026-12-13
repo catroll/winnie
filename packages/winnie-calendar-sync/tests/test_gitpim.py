@@ -471,3 +471,29 @@ def test_export_uses_the_gitpim_calendar_tag(tmp_path: Path) -> None:
         assert next(iter(fake.events.values()))["calendar"] == "family"
     finally:
         fake.close()
+
+
+def test_gitpim_uses_the_same_priority_title_and_tag(tmp_path: Path) -> None:
+    from winnie_calendar_sync.pim_sync import export, item_from_event
+
+    fake = FakeGitPim()
+    try:
+        root = tmp_path / "WLB"
+        monday = date.today() - timedelta(days=date.today().weekday())
+        uid = "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
+        write_week(
+            root,
+            monday,
+            {0: [f"- [ ] `{monday:%m/%d}` ![重点] 残联申请 <!-- winnie:uid={uid} -->"]},
+        )
+        report = export(**_export_config(tmp_path, fake, root))
+        assert report.ok, report.errors
+        event = next(iter(fake.events.values()))
+        assert event["title"].startswith("【重点】")
+        assert "重点" in event["tags"]
+
+        item = item_from_event(PimEvent.from_api(event))
+        assert item.priority is True
+        assert item.summary == "残联申请"
+    finally:
+        fake.close()

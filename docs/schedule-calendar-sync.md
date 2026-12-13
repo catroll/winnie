@@ -126,8 +126,27 @@ not check the Markdown item.
 ### Marked plans (`![重点]`)
 
 A day item carrying the badge is mirrored even without `[日程]`, so the plan
-reaches the phone calendar and its OS alarm. The event carries
-`X-WINNIE-PRIORITY:TRUE` and two alarms owned by the bridge:
+reaches the phone calendar and its OS alarm. The event carries three portable
+markers so every client can show it as important, plus two alarms owned by the
+bridge:
+
+| Layer | Value | Seen by |
+|---|---|---|
+| summary prefix | `【重点】…` | every client, including Huawei Calendar and GitPIM |
+| iCalendar priority | `PRIORITY:1` | clients that render priority |
+| category | `CATEGORIES:重点` | clients that show categories |
+| alarms | `VALARM` pair | the phone's OS |
+
+Huawei Calendar's own "重点提醒" toggle is stored inside the Huawei app, not
+in `CalendarContract` (the priority column is not exposed by this ROM) and it
+is not carried over CalDAV. It cannot be set from the server; the prefix and
+`PRIORITY` are the portable substitute.
+
+The bridge strips the prefix when it imports a calendar edit, so the week file
+keeps its `![重点]` badge rather than a duplicated title marker.
+
+The event also carries `X-WINNIE-PRIORITY:TRUE` and two alarms owned by the
+bridge:
 
 | Alarm | Local time | Trigger |
 |---|---|---|

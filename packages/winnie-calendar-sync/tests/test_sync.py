@@ -485,3 +485,32 @@ def test_a_mirror_import_stamps_the_phone_tag(tmp_path: Path) -> None:
         assert "Ubuntu 建到镜像" in markdown(root)
     finally:
         calendar.close()
+
+
+def test_a_priority_event_carries_a_portable_title_and_property() -> None:
+    from winnie_calendar_sync.canonical import from_component
+
+    item = Item(
+        uid="cccccccc-cccc-4ccc-8ccc-cccccccccccc",
+        date=date(2026, 12, 26),
+        summary="残联补贴申请",
+        all_day=True,
+        priority=True,
+    )
+    body = build_calendar(
+        item,
+        timezone=ZoneInfo("Asia/Shanghai"),
+        default_duration_minutes=30,
+        done_policy="keep",
+    )
+    assert "SUMMARY:【重点】残联补贴申请" in body.decode()
+    assert "PRIORITY:1" in body.decode()
+    assert "重点" in body.decode()
+
+    parsed = from_component(
+        Calendar.from_ical(body).walk("VEVENT")[0],
+        timezone=ZoneInfo("Asia/Shanghai"),
+        default_duration_minutes=30,
+    )
+    assert parsed.priority is True
+    assert parsed.summary == "残联补贴申请"
