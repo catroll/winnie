@@ -48,6 +48,12 @@ def test_phone_events_become_tagged_lines_and_follow_edits(tmp_path: Path) -> No
         starts=f"{day} 01:30:00.000000",
         ends=f"{day} 02:00:00.000000",
     )
+    _insert(
+        db,
+        title="留下的事件",
+        starts=f"{day + timedelta(days=1)} 01:30:00.000000",
+        ends=f"{day + timedelta(days=1)} 02:00:00.000000",
+    )
     config = dict(
         names=("Phone",),
         since=monday - timedelta(days=1),
@@ -58,16 +64,20 @@ def test_phone_events_become_tagged_lines_and_follow_edits(tmp_path: Path) -> No
 
     report = sync_phone(db, root, **config)
     assert report.ok, report.errors
-    assert len(report.created) == 1
+    assert len(report.created) == 2
     path = next((root / "work").rglob("*.md"))
     text = path.read_text(encoding="utf-8")
     assert "[手机]" in text and "东院带琪琪看牙齿" in text
+    assert "[09:30~10:00]" in text  # 01:30 UTC -> 09:30 Asia/Shanghai
 
     again = sync_phone(db, root, **config)
     assert again.created == [] and again.updated == []
 
     connection = sqlite3.connect(db)
-    connection.execute("UPDATE phone_calendar_events SET title = '改名后'")
+    connection.execute(
+        "UPDATE phone_calendar_events SET title = '改名后'"
+        " WHERE title = '东院带琪琪看牙齿'"
+    )
     connection.commit()
     connection.close()
     changed = sync_phone(db, root, **config)
@@ -75,9 +85,10 @@ def test_phone_events_become_tagged_lines_and_follow_edits(tmp_path: Path) -> No
     assert "改名后" in path.read_text(encoding="utf-8")
 
     connection = sqlite3.connect(db)
-    connection.execute("DELETE FROM phone_calendar_events")
+    connection.execute("DELETE FROM phone_calendar_events WHERE title = '改名后'")
     connection.commit()
     connection.close()
     removed = sync_phone(db, root, **config)
     assert removed.deleted
     assert "改名后" not in path.read_text(encoding="utf-8")
+    assert "留下的事件" in path.read_text(encoding="utf-8")

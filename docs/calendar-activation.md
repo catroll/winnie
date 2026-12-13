@@ -345,6 +345,12 @@ changed, the local line wins and the next export pushes it.
   the guard.
 - Deleting a **phone/Ubuntu event** removes the WLB line after copying it to
   `data/schedule-sync/trash/`.
+- Phone-local timestamps are UTC in `phone_calendar_events`; `phone_sync`
+  converts them to the row timezone. A time that is exactly 8 hours early means
+  an importer from before 2026-12-14 is running.
+- Editing a phone-local time replaces its line. If the old line survives, the
+  phone deletion guard was inverted; it was fixed on 2026-12-14. A stale batch
+  above the guard needs one `--approve-deletions` pass.
 - Deleting in **GitPIM** is currently not imported: the WLB line stays and the
   export half deliberately does not recreate the event. This is the remaining
   gap, not a mode to rely on.

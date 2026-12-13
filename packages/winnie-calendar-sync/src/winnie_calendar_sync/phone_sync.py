@@ -2,7 +2,9 @@
 
 The Huawei "Phone" calendar is not a CalDAV collection, so DAVx5 cannot publish
 it. The Winnie Android app already uploads it to `phone_calendar_events`; this
-module reads that snapshot and writes `[手机]` lines. Those lines are excluded
+module reads that snapshot and writes `[手机]` lines. The snapshot stores
+timed values in UTC (the all-day date is already a date); the importer converts
+them to the row timezone before writing the week file. Those lines are excluded
 from `WLB 计划` and published to the separate `手机镜像` collection instead, so
 the phone keeps one copy while Ubuntu and GitPIM see it.
 """
@@ -13,8 +15,9 @@ import hashlib
 import sqlite3
 import uuid
 from dataclasses import dataclass, field
-from datetime import date, datetime, time, timedelta
+from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from winnie_schedule import editor
 from winnie_schedule.lock import tree_lock
@@ -43,12 +46,24 @@ def _signature(calendar: str, starts: datetime, ends: datetime | None, all_day: 
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:20]
 
 
+def _local(value: datetime, zone_name: str, default_zone: str) -> datetime:
+    """The phone snapshot stores UTC; the week file needs local wall time."""
+    if value.tzinfo is None:
+        value = value.replace(tzinfo=dt_timezone.utc)
+    try:
+        zone = ZoneInfo(zone_name or default_zone)
+    except ZoneInfoNotFoundError:
+        zone = ZoneInfo(default_zone)
+    return value.astimezone(zone)
+
+
 def load_phone_events(
     db_path: Path,
     *,
     names: tuple[str, ...],
     since: date,
     until: date,
+    timezone: str = "Asia/Shanghai",
 ) -> list[PhoneEvent]:
     if not db_path.is_file() or not names:
         return []
@@ -57,7 +72,7 @@ def load_phone_events(
     connection.row_factory = sqlite3.Row
     try:
         rows = connection.execute(
-            f"SELECT calendar_name, title, description, starts_at, ends_at, all_day"
+            f"SELECT calendar_name, title, description, starts_at, ends_at, all_day, timezone"
             f" FROM phone_calendar_events"
             f" WHERE deleted_at IS NULL AND calendar_name IN ({placeholders})"
             f" AND date(starts_at) BETWEEN ? AND ?",
@@ -69,9 +84,17 @@ def load_phone_events(
     events: list[PhoneEvent] = []
     for row in rows:
         try:
-            starts = datetime.fromisoformat(str(row["starts_at"]))
+            starts = _local(
+                datetime.fromisoformat(str(row["starts_at"])),
+                str(row["timezone"] or ""),
+                timezone,
+            )
             ends = (
-                datetime.fromisoformat(str(row["ends_at"]))
+                _local(
+                    datetime.fromisoformat(str(row["ends_at"])),
+                    str(row["timezone"] or ""),
+                    timezone,
+                )
                 if row["ends_at"]
                 else None
             )
@@ -177,12 +200,15 @@ def sync_phone(
     since: date,
     until: date,
     state_path: Path,
+    timezone: str = "Asia/Shanghai",
     apply: bool = False,
     max_deletions: int = 3,
     max_fraction: float = 0.2,
 ) -> PhoneReport:
     report = PhoneReport()
-    events = load_phone_events(db_path, names=names, since=since, until=until)
+    events = load_phone_events(
+        db_path, names=names, since=since, until=until, timezone=timezone
+    )
     with tree_lock(root):
         state = PhoneState(state_path)
         try:
@@ -249,7 +275,7 @@ def sync_phone(
                 report.updated.append(uid)
 
             stale = [signature for signature in previous if signature not in current]
-            guarded = bool(stale) and not (
+            guarded = bool(stale) and (
                 not events
                 or len(stale) > max_deletions
                 or (len(previous) >= 10 and len(stale) / len(previous) > max_fraction)

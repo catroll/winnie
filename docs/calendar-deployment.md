@@ -295,6 +295,8 @@ GitPIM uses a separate `gpk_` key: update `主机/eqr/gitpim-api`, rebuild
 | Every update returns `412` | The ETag was quoted twice; fixed in `caldav.py` (2026-12-13). Update the checkout |
 | Alarms fire at the wrong hour | Absolute UTC triggers were misread by DAVx⁵; use the relative `-PT4H`/`PT9H` triggers already in `ics.py` |
 | Same event twice on a phone | The phone selected `手机镜像`; unselect it. Phones keep only `WLB 计划` |
+| Phone-local time is 8 hours early | `phone_calendar_events` stores UTC; the importer converts to the row timezone. Update the checkout after 2026-12-14 |
+| Editing a phone-local time left the old line | The phone deletion guard was inverted; fixed 2026-12-14. Re-run the importer; a stale batch above the guard needs one `--approve-deletions` |
 | Ubuntu has no `手机镜像` | GOA refresh; otherwise add the CalDAV calendar URL from §6 |
 | GitPIM `401` | The API key was taken from the "prefix" line; use the last line, rebuild the env |
 | GitPIM duplicates | A date move is held on import; change the date in WLB/CalDAV. Check `data/pim-sync` state |
