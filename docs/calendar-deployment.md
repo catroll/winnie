@@ -192,9 +192,12 @@ apps/api/.venv/bin/python scripts/schedule-sync.py --status
 - The importer reads the `Phone` calendar by default; `--phone-calendar`
   changes the name. `WLB 计划` is never imported (it is the bridge's own
   output).
-- It uses the most recently seen device by default; `--phone-device` selects a
-  specific one. Without that, rows left by a previous phone leak into the
-  schedule.
+- Pin the source phone explicitly: `WINNIE_PHONE_DEVICE=<device id>` in
+  `~/.config/winnie/pim-sync.env` (or `--phone-device`). With two active
+  phones, "most recently seen" flips as either one syncs and the importer
+  alternates between their calendars; that is exactly how a duplicate
+  `带图图去上课`/`带图图去知了上课` pair appeared. The value is not a secret;
+  find it in `phone_devices` (`select id, name, last_seen_at`).
 - A recurring phone event is expanded into the **next two weeks** as one
   `[手机] [系列实例]` line per occurrence. Those lines are WLB-only: the
   mirror excludes `系列实例` and GitPIM skips it. The series itself is written

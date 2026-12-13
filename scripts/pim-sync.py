@@ -101,7 +101,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument(
         "--phone-device",
         default="",
-        help="device id; empty means the most recently seen phone",
+        help="device id; empty uses WINNIE_PHONE_DEVICE, then the most recently seen phone",
     )
     parser.add_argument(
         "--import",
@@ -152,7 +152,11 @@ def main() -> int:
                 if caldav_password
                 else None
             )
-            device_id = args.phone_device or latest_device(args.phone_db)
+            device_id = (
+                args.phone_device
+                or os.environ.get("WINNIE_PHONE_DEVICE", "").strip()
+                or latest_device(args.phone_db)
+            )
             phone = sync_phone(
                 args.phone_db,
                 args.root,
