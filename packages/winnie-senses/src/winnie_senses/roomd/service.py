@@ -391,8 +391,25 @@ class RoomService:
                 self._stop_recorder()
                 self._stop.wait(self.cfg.retry_seconds)
                 continue
+            if self._recorder_day_changed(recorder):
+                # A clip finds its sound by the minute's own day, and retention
+                # deletes a day directory whole.  One file that keeps growing
+                # past midnight would be removed with its first day while the
+                # later days still needed it, so the session ends at midnight
+                # and the next minute opens the next day's file.
+                self._stop_recorder()
+                self._stop.wait(0.2)
+                continue
             self._set_audio("recording")
             self._stop.wait(1.0)
+
+    @staticmethod
+    def _recorder_day_changed(recorder: AudioRecorder) -> bool:
+        """Whether `recorder` is still writing into today's day directory."""
+        path = recorder.path
+        if path is None:
+            return False
+        return path.parent.name != datetime.now().strftime("%Y-%m-%d")
 
     def _ensure_recorder(self) -> AudioRecorder:
         recorder = self._recorder

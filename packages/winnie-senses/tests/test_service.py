@@ -180,6 +180,16 @@ class MinutePolicyTest(unittest.TestCase):
         self.assertFalse((self.root / "audio-off").exists())
         self.assertTrue(self.service.state()["record_audio"])
 
+    def test_the_audio_file_is_rotated_at_midnight(self) -> None:
+        # A file named for one day must not keep growing into the next: a clip
+        # looks its sound up by the minute's day, and retention deletes a whole
+        # day directory, so the recorder starts a new file at midnight.
+        recorder = mock.Mock()
+        recorder.path = self.root / "audio" / dt.date.today().isoformat() / "000815.opus"
+        self.assertFalse(self.service._recorder_day_changed(recorder))
+        recorder.path = self.root / "audio" / "2000-01-01" / "000815.opus"
+        self.assertTrue(self.service._recorder_day_changed(recorder))
+
     def test_release_reports_the_microphone_off_in_the_same_reply(self) -> None:
         # Monitoring off means both recorders are off; a reply that still said
         # "recording" would let the console claim the room is being listened to.

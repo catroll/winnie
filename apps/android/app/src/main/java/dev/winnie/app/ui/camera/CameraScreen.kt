@@ -285,11 +285,15 @@ fun CameraScreen(
                                 state.status?.camera != "paused",
                         ) {
                             Icon(
+                                // The glyph is the *state*, the description is
+                                // the action: a muted speaker over a room he is
+                                // hearing reads as "sound is off", which is the
+                                // opposite of what the button did.
                                 painterResource(
                                     if (listenSession != null) {
-                                        R.drawable.ic_volume_off
-                                    } else {
                                         R.drawable.ic_volume_up
+                                    } else {
+                                        R.drawable.ic_volume_off
                                     },
                                 ),
                                 contentDescription = stringResource(

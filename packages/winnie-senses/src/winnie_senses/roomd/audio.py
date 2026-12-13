@@ -20,7 +20,9 @@ Two decisions follow from that split:
 
 A session file is named by the wall clock it started at (`HHMMSS.opus` under the
 day directory), which is also how a clip finds the audio that belongs to a
-minute.  If the recorder is restarted there are two files and a gap between
+minute.  A session is rotated at local midnight, so a day directory holds that
+day's audio and retention can delete one day without taking another day's sound
+with it.  If the recorder is restarted there are two files and a gap between
 them; the gap is reported, never filled with silence, because a minute that was
 not recorded must not look like a quiet one.
 """
@@ -203,6 +205,20 @@ def list_files(root: Path) -> list[AudioFile]:
     return sorted(found, key=lambda item: item.start)
 
 
+# How far past a session's last write a minute still counts as covered.  The
+# recorder flushes every packet, so a live file's mtime trails the wall clock by
+# about a second; more than this and the recording had stopped before the minute.
+COVERAGE_SLACK = 120.0
+
+
+def written_at(path: Path) -> float | None:
+    """When the recorder last wrote `path`, or None when it cannot be read."""
+    try:
+        return path.stat().st_mtime
+    except OSError:
+        return None
+
+
 def slice_for(root: Path, moment: float) -> AudioSlice | None:
     """Audio covering `moment`, or None when no recording reaches it.
 
@@ -211,17 +227,21 @@ def slice_for(root: Path, moment: float) -> AudioSlice | None:
     When nothing started before the moment, the first session that starts
     *within* the minute is still used with a negative offset — the recorder was
     starting up — and the muxer delays its sound rather than shifting it.
+
+    How far a session reaches is read from its last write, not from its age: a
+    file the recorder is still writing has an mtime at the wall clock, and one
+    it stopped writing does not.  An age limit instead would be wrong in both
+    directions — a session can legitimately span days, while a restart leaves a
+    real gap inside the hour that must not borrow the previous file's sound.
     """
     files = list_files(root)
     candidates = [item for item in files if item.start <= moment]
     if candidates:
         latest = candidates[-1]
-        offset = moment - latest.start
-        if offset > 3 * 3600:
-            # A session file that old cannot still be growing; the recorder has
-            # been off for hours and this minute has no audio of its own.
+        written = written_at(latest.path)
+        if written is None or written + COVERAGE_SLACK < moment:
             return None
-        return AudioSlice(latest.path, offset)
+        return AudioSlice(latest.path, moment - latest.start)
     if files and files[0].start - moment < 60:
         return AudioSlice(files[0].path, -(files[0].start - moment))
     return None

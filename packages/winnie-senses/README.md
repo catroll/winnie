@@ -124,6 +124,12 @@ agree on; the Opus file stays the master and is retained with the segments.
 - **Gaps stay gaps.** A recorder restart produces a second file; a minute that
   falls in the hole gets no audio track rather than silence, so a quiet-looking
   minute can never be one that was not recorded.
+- **One file per day.** The recorder starts a new file at local midnight, so a
+  day directory holds that day's sound: retention can delete one day without
+  taking another day's audio with it. How far a file reaches is read from its
+  last write, not from its age — a session that has been writing for hours still
+  covers the minutes inside it, and a minute after the recorder stopped does not
+  borrow the sound of one before it.
 - **The source is found by name.** `pactl` lists the sources, the camera's
   microphone is picked by product string, and its monitor is never used. Open
   the raw ALSA device instead and the desktop's own level meter already holds

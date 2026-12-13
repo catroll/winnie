@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import datetime as dt
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -38,16 +39,19 @@ class SliceTest(unittest.TestCase):
     def tearDown(self) -> None:
         self._tmp.cleanup()
 
-    def _touch(self, day: str, name: str) -> Path:
+    def _touch(self, day: str, name: str, written: dt.datetime) -> Path:
+        """A session file whose last write is `written` (never "now")."""
         folder = self.root / audio.AUDIO_DIR / day
         folder.mkdir(parents=True, exist_ok=True)
         path = folder / name
         path.write_bytes(b"")
+        stamp = written.timestamp()
+        os.utime(path, (stamp, stamp))
         return path
 
     def test_a_minute_takes_the_session_that_contains_it(self) -> None:
-        self._touch("2026-12-08", "010000.opus")
-        late = self._touch("2026-12-08", "011500.opus")
+        self._touch("2026-12-08", "010000.opus", dt.datetime(2026, 12, 8, 1, 5))
+        late = self._touch("2026-12-08", "011500.opus", dt.datetime(2026, 12, 8, 1, 25))
         moment = dt.datetime(2026, 12, 8, 1, 20, 0).timestamp()
         found = audio.slice_for(self.root, moment)
         self.assertIsNotNone(found)
@@ -58,7 +62,7 @@ class SliceTest(unittest.TestCase):
     def test_a_session_that_started_after_the_minute_has_a_negative_offset(self) -> None:
         # The recorder was restarting: the minute began before the file did, and
         # the muxer must delay the sound, not shift it earlier.
-        self._touch("2026-12-08", "010700.opus")
+        self._touch("2026-12-08", "010700.opus", dt.datetime(2026, 12, 8, 1, 8))
         moment = dt.datetime(2026, 12, 8, 1, 6, 40).timestamp()
         found = audio.slice_for(self.root, moment)
         self.assertIsNotNone(found)
@@ -71,8 +75,30 @@ class SliceTest(unittest.TestCase):
     def test_a_stale_session_is_not_used_for_a_new_minute(self) -> None:
         # Recording stopped five hours ago; treating the old file as current
         # would label unrelated time with an offset far past its end.
-        self._touch("2026-12-08", "010000.opus")
+        self._touch("2026-12-08", "010000.opus", dt.datetime(2026, 12, 8, 1, 5))
         moment = dt.datetime(2026, 12, 8, 7, 0, 0).timestamp()
+        self.assertIsNone(audio.slice_for(self.root, moment))
+
+    def test_a_session_still_writing_covers_a_later_day(self) -> None:
+        # The regression this guards: a recorder that has been writing since
+        # Friday covers Saturday, and its age says nothing about its end.
+        self._touch(
+            "2026-12-12",
+            "000815.opus",
+            dt.datetime(2026, 12, 14, 1, 42),
+        )
+        moment = dt.datetime(2026, 12, 13, 21, 59, 0).timestamp()
+        found = audio.slice_for(self.root, moment)
+        self.assertIsNotNone(found)
+        assert found is not None
+        self.assertEqual(found.path.name, "000815.opus")
+        self.assertAlmostEqual(found.offset, moment - dt.datetime(2026, 12, 12, 0, 8, 15).timestamp())
+
+    def test_a_gap_after_a_restart_is_not_filled_from_the_older_file(self) -> None:
+        # The file stopped at 12:00; the minute at 12:05 was never recorded and
+        # must play silent rather than borrow sound from the morning.
+        self._touch("2026-12-13", "080000.opus", dt.datetime(2026, 12, 13, 12, 0))
+        moment = dt.datetime(2026, 12, 13, 12, 5, 0).timestamp()
         self.assertIsNone(audio.slice_for(self.root, moment))
 
 
