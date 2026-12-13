@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
-"""Compare the WLB schedule with GitPIM, read-only.
+"""Compare the WLB schedule with GitPIM, or export it with ``--apply``.
 
-This is the observation half of the GitPIM bridge. It never writes: it lists
-the day items the bridge would own, fetches the same window from GitPIM, and
-prints what a later write cycle would create, update or import. Run it for a
-few days and compare before enabling writes.
+Without ``--apply`` this is read-only: it lists the day items the bridge would
+own, fetches the same window from GitPIM, and prints what a write cycle would
+create, update or delete. With ``--apply`` it exports WLB -> GitPIM only;
+importing GitPIM edits back into Markdown is the next slice.
 
     python scripts/pim-sync.py
     python scripts/pim-sync.py --json
-    python scripts/pim-sync.py --days-back 14 --days-forward 30
+    python scripts/pim-sync.py --apply --dry-run
+    python scripts/pim-sync.py --apply
 """
 
 from __future__ import annotations
@@ -30,9 +31,11 @@ from winnie_calendar_sync.gitpim import (  # noqa: E402
     observe,
     select_items,
 )
+from winnie_calendar_sync.pim_sync import export, import_from_gitpim  # noqa: E402
 
 DEFAULT_ROOT = Path.home() / "Projects" / "Mine" / "WLB"
 ENV_FILE = Path.home() / ".config" / "winnie" / "pim-sync.env"
+STATE_FILE = ROOT / "data" / "pim-sync" / "state.sqlite3"
 
 
 def load_env(path: Path) -> None:
@@ -56,6 +59,25 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--days-back", type=int, default=56)
     parser.add_argument("--days-forward", type=int, default=112)
     parser.add_argument("--json", action="store_true")
+    parser.add_argument(
+        "--apply",
+        action="store_true",
+        help="write to GitPIM; without it nothing is changed",
+    )
+    parser.add_argument(
+        "--dry-run",
+        action="store_true",
+        help="with --apply, plan but do not write",
+    )
+    parser.add_argument("--calendar", default="work")
+    parser.add_argument("--state", type=Path, default=STATE_FILE)
+    parser.add_argument("--approve-deletions", action="store_true")
+    parser.add_argument(
+        "--import",
+        dest="do_import",
+        action="store_true",
+        help="also import GitPIM events and edits back into the week files",
+    )
     return parser.parse_args()
 
 
@@ -74,10 +96,57 @@ def main() -> int:
     until = today + timedelta(days=args.days_forward)
     selection = select_items(args.root, since=since, until=until)
     try:
-        remote = GitPimClient(args.url, token).events(since=since, until=until)
+        client = GitPimClient(args.url, token)
+        remote = client.events(since=since, until=until)
     except GitPimError as exc:
         print(f"gitpim: {exc}", file=sys.stderr)
         return 1
+    if args.apply:
+        try:
+            report = export(
+                args.root,
+                client,
+                since=since,
+                until=until,
+                state_path=args.state,
+                calendar=args.calendar,
+                apply=not args.dry_run,
+                approve_deletions=args.approve_deletions,
+            )
+        except GitPimError as exc:
+            print(f"gitpim: {exc}", file=sys.stderr)
+            return 1
+        payload = report.as_dict()
+        payload["window"] = {"from": since.isoformat(), "to": until.isoformat()}
+        if args.do_import:
+            imported = import_from_gitpim(
+                args.root,
+                client,
+                since=since,
+                until=until,
+                state_path=args.state,
+                calendar=args.calendar,
+                apply=not args.dry_run,
+            )
+            payload["import"] = imported.as_dict()
+        if args.json:
+            print(json.dumps(payload, ensure_ascii=False, indent=2))
+        else:
+            print(
+                f"window {since} .. {until}: created {len(report.created)}, "
+                f"updated {len(report.updated)}, deleted {len(report.deleted)}, "
+                f"held {len(report.held)}, skipped {report.skipped}"
+            )
+            if args.do_import:
+                print(
+                    f"  import: adopted {len(imported.adopted)}, "
+                    f"updated {len(imported.updated)}, "
+                    f"held {len(imported.held)}, skipped {imported.skipped}"
+                )
+            for error in report.errors:
+                print(f"  error {error}")
+        ok = report.ok and (not args.do_import or imported.ok)
+        return 0 if ok else 1
     report = observe(selection.items, remote)
     report["window"] = {"from": since.isoformat(), "to": until.isoformat()}
     report["unpaired"] = list(selection.unpaired)

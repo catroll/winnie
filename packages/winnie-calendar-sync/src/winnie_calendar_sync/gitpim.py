@@ -49,6 +49,18 @@ class PimEvent:
                 return tag[len(UID_TAG_PREFIX):]
         return ""
 
+    @property
+    def visible_tags(self) -> tuple[str, ...]:
+        return tuple(tag for tag in self.tags if not tag.startswith("winnie-"))
+
+    @property
+    def done(self) -> bool:
+        return "winnie-done" in self.tags
+
+    @property
+    def priority(self) -> bool:
+        return "winnie-priority" in self.tags
+
     @classmethod
     def from_api(cls, payload: dict) -> "PimEvent":
         raw = str(payload.get("start") or "")
@@ -71,13 +83,13 @@ class PimEvent:
             raise GitPimError(f"event {payload.get('id')} has an unreadable start: {raw}") from exc
         return cls(
             id=str(payload.get("id") or ""),
-            title=str(payload.get("title") or ""),
+            title=str(payload.get("title") or "").strip(),
             date=on,
             all_day=all_day,
             start=start,
             end=end,
             timezone=str(payload.get("timezone") or ""),
-            body=str(payload.get("body") or ""),
+            body=str(payload.get("body") or "").strip(),
             tags=tuple(str(tag) for tag in payload.get("tags") or ()),
             calendar=str(payload.get("calendar") or ""),
         )
@@ -93,22 +105,51 @@ class GitPimClient:
         query = urllib.parse.urlencode(
             {"from": since.isoformat(), "to": until.isoformat()}
         )
+        payload = self._request("GET", f"/api/v1/events?{query}")
+        if not isinstance(payload, list):
+            raise GitPimError("GitPIM returned something other than an event list")
+        return [PimEvent.from_api(row) for row in payload if isinstance(row, dict)]
+
+    def create(self, payload: dict) -> PimEvent:
+        created = self._request("POST", "/api/v1/events", payload)
+        if not isinstance(created, dict):
+            raise GitPimError("GitPIM did not return the created event")
+        return PimEvent.from_api(created)
+
+    def update(self, event_id: str, payload: dict) -> PimEvent:
+        updated = self._request("PUT", f"/api/v1/events/{event_id}", payload)
+        if not isinstance(updated, dict):
+            raise GitPimError("GitPIM did not return the updated event")
+        return PimEvent.from_api(updated)
+
+    def delete(self, event_id: str) -> None:
+        self._request("DELETE", f"/api/v1/events/{event_id}")
+
+    def _request(self, method: str, path: str, payload: dict | None = None):
+        data = None
+        headers = {
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "application/json",
+        }
+        if payload is not None:
+            data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+            headers["Content-Type"] = "application/json"
         request = urllib.request.Request(
-            f"{self.base_url}/api/v1/events?{query}",
-            headers={"Authorization": f"Bearer {self.token}", "Accept": "application/json"},
+            f"{self.base_url}{path}", data=data, headers=headers, method=method
         )
         try:
             with urllib.request.urlopen(request, timeout=self.timeout) as response:
-                payload = json.loads(response.read().decode("utf-8"))
+                raw = response.read().decode("utf-8").strip()
         except urllib.error.HTTPError as exc:
             raise GitPimError(f"GitPIM returned HTTP {exc.code}") from exc
         except (urllib.error.URLError, OSError) as exc:
             raise GitPimError(f"GitPIM is unreachable: {exc}") from exc
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
         except ValueError as exc:
             raise GitPimError(f"GitPIM returned invalid JSON: {exc}") from exc
-        if not isinstance(payload, list):
-            raise GitPimError("GitPIM returned something other than an event list")
-        return [PimEvent.from_api(row) for row in payload if isinstance(row, dict)]
 
 
 @dataclass(frozen=True)

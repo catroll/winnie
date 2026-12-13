@@ -1,9 +1,10 @@
 # GitPIM two-way sync (design)
 
-Status: **decided 2026-12-13; observation implemented, writes not.** The owner
-chose two-way sync, not the read-only mirror. The observation slice (phase 6.1)
-is in `winnie-calendar-sync.gitpim` and `scripts/pim-sync.py`; it never writes.
-The client activation checklist is
+Status: **two-way implemented, manual trigger (2026-12-13).** The owner chose
+two-way sync, not the read-only mirror. `scripts/pim-sync.py --apply --import`
+now exports WLB -> GitPIM and imports GitPIM -> WLB; without `--apply` it stays
+read-only. A systemd timer and deletion import are the remaining operational
+items. The client activation checklist is
 [calendar-activation.md](./calendar-activation.md); the Radicale hub is
 [schedule-calendar-sync.md](./schedule-calendar-sync.md).
 
@@ -107,9 +108,27 @@ window from GitPIM, keys both sides by `winnie-uid:<uid>`, and prints
 is reported, never given one; the week files stay untouched.
 
 First run (2026-12-13, window 2026-10-18 .. 2027-04-04): 1 local, 0 remote,
-`would_create` the 2026-12-26 plan. GitPIM's Data Repo still has no events.
+`would_create` the 2026-12-26 plan. After `--apply` the same window reports
+1 local, 1 remote, **in sync**; a second cycle is a no-op.
 
 ## 4. Reconciliation
+
+Implemented in `pim_sync.py`:
+
+| Direction | Rule |
+|---|---|
+| WLB -> GitPIM create | no remote event and no state row |
+| WLB -> GitPIM update | local differs from the state base (local wins) |
+| WLB -> GitPIM skip | only the remote changed; the import half owns it |
+| WLB -> GitPIM skip | state has an id but the event is gone: **never resurrect a GitPIM deletion** |
+| state loss | rebase on the remote event instead of overwriting it |
+| GitPIM -> WLB adopt | an untagged event in the mapped calendar becomes a `[日程]` line, capped at 10/cycle |
+| GitPIM -> WLB edit | applied only when the local line still equals the state base |
+| GitPIM -> WLB date move | held; the bridge never splices a line into another week file |
+| delete guard | >3 events, >20% of ten or more, or an empty selection: nothing is deleted |
+
+The original sketch below is kept for the parts not yet built: conflict logging,
+deletion import, and the automatic timer.
 
 Every 5 minutes, inside the shared `work/` flock:
 
@@ -149,10 +168,10 @@ equal `base` is a no-op, whatever changed them.
 | Phase | Work | Estimate |
 |---|---|---|
 | 6.1 | Observation mode: poll, diff, print; no writes | **Done 2026-12-13** |
-| 6.2 | Import GitPIM → WLB (create/update, tag identity) | 0.5–1 day |
-| 6.3 | Export WLB → GitPIM (create/update/delete) | 0.5 day |
-| 6.4 | Conflicts, guards, loop and failure tests | 1 day |
-| 6.5 | Real-event acceptance and evidence | 0.5 day |
+| 6.2 | Import GitPIM → WLB (create/update, tag identity) | **Done 2026-12-13** (date moves held) |
+| 6.3 | Export WLB → GitPIM (create/update/delete) | **Done 2026-12-13** (delete guard, no resurrection) |
+| 6.4 | Conflicts, guards, loop and failure tests | Partial: guard, local-wins, remote-only-skip, state-loss rebase; conflict log and deletion import open |
+| 6.5 | Real-event acceptance and evidence | Manual acceptance in sync; timer and deletion import open |
 
 ## 7. Risks
 
