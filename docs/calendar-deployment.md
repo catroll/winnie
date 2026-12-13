@@ -196,8 +196,10 @@ apps/api/.venv/bin/python scripts/schedule-sync.py --status
   specific one. Without that, rows left by a previous phone leak into the
   schedule.
 - A recurring phone event is expanded into the **next two weeks** as one
-  `[手机]` line per occurrence. Lines older than that stay as history; the
-  series identity keeps them from being deleted while the series still exists.
+  `[手机] [系列实例]` line per occurrence. Those lines are WLB-only: the
+  mirror excludes `系列实例` and GitPIM skips it. The series itself is written
+  **once** as an RRULE event to `手机镜像` and GitPIM, so Ubuntu/GitPIM show
+  one recurring entry, not two weeks of instances.
 - The import is one-way: the phone snapshot wins. The resulting WLB lines are
   tagged `[手机]` and only go to `手机镜像`.
 

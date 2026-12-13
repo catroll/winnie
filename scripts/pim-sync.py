@@ -26,6 +26,7 @@ ROOT = Path(__file__).resolve().parents[1]
 API_ROOT = ROOT / "apps" / "api"
 sys.path.insert(0, str(API_ROOT))
 
+from winnie_calendar_sync.caldav import CalDAVClient  # noqa: E402
 from winnie_calendar_sync.gitpim import (  # noqa: E402
     GitPimClient,
     GitPimError,
@@ -113,6 +114,7 @@ def parse_args() -> argparse.Namespace:
 
 def main() -> int:
     load_env(ENV_FILE)
+    load_env(API_ROOT / ".env")
     args = parse_args()
     token = os.environ.get("GITPIM_API_KEY", "").strip()
     if not token:
@@ -134,6 +136,22 @@ def main() -> int:
     if args.apply:
         phone_payload = None
         if args.phone:
+            from winnie_api.settings import load_settings
+
+            settings = load_settings()
+            caldav_password = os.environ.get(
+                settings.schedule_sync.password_env, ""
+            ).strip()
+            mirror_client = (
+                CalDAVClient(
+                    settings.schedule_sync.url,
+                    settings.schedule_sync.mirror_collection,
+                    settings.schedule_sync.username,
+                    caldav_password,
+                )
+                if caldav_password
+                else None
+            )
             device_id = args.phone_device or latest_device(args.phone_db)
             phone = sync_phone(
                 args.phone_db,
@@ -145,6 +163,10 @@ def main() -> int:
                 device_id=device_id,
                 approve_deletions=args.approve_deletions,
                 apply=not args.dry_run,
+                mirror_client=mirror_client,
+                mirror_collection=settings.schedule_sync.mirror_collection,
+                gitpim_client=client,
+                gitpim_calendar="work",
             )
             phone_payload = phone.as_dict()
         try:

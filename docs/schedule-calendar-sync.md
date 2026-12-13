@@ -80,6 +80,10 @@ design keeps the data on the home host and uses the already-filed domain.
 A second collection, `/winnie/phone/` (`手机镜像`), carries the phone-local
 calendar. Items tagged `[手机]` are excluded from `WLB 计划` and published
 there; the phone's DAVx⁵ does not select it, so the same phone keeps one copy.
+A recurring phone event is special: WLB gets two weeks of `[手机] [系列实例]`
+lines, the mirror gets **one RRULE event**, and GitPIM gets one event with
+`rrule`. The mirror excludes `系列实例` and GitPIM skips it, so the recurring
+class is not duplicated as two weeks of instances.
 A new event created in the mirror is imported with the `[手机]` tag, keeping
 routing stable.
 

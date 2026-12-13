@@ -20,15 +20,33 @@ from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from dateutil.rrule import rrulestr
+from icalendar import Calendar, Event, vRecur
 
 from winnie_schedule import editor
 from winnie_schedule.lock import tree_lock
 from winnie_schedule.parser import parse_file
 
+from .caldav import CalDAVError
 from .canonical import add_minutes
+from .gitpim import GitPimError
 from .weeks import ensure_week
 
 PHONE_TAG = "手机"
+SERIES_TAG = "系列实例"
+SERIES_META_TAG = "winnie-series"
+SERIES_GITPIM_TAG = "手机系列"
+
+
+@dataclass(frozen=True)
+class PhoneSeries:
+    series_id: str
+    title: str
+    note: str
+    starts: datetime
+    ends: datetime | None
+    all_day: bool
+    timezone: str
+    rrule: str
 
 
 @dataclass(frozen=True)
@@ -188,6 +206,68 @@ def load_phone_events(
     return events
 
 
+def load_phone_series(
+    db_path: Path,
+    *,
+    names: tuple[str, ...],
+    timezone: str = "Asia/Shanghai",
+    device_id: str = "",
+) -> list[PhoneSeries]:
+    """One row per recurring phone event, with the original RRULE."""
+    if not db_path.is_file() or not names:
+        return []
+    placeholders = ",".join("?" for _ in names)
+    connection = sqlite3.connect(db_path)
+    connection.row_factory = sqlite3.Row
+    try:
+        rows = connection.execute(
+            f"SELECT device_id, external_id, id, title, description, starts_at,"
+            f" ends_at, all_day, timezone, recurrence"
+            f" FROM phone_calendar_events"
+            f" WHERE deleted_at IS NULL AND calendar_name IN ({placeholders})"
+            f" AND recurrence IS NOT NULL AND recurrence != ''"
+            + (" AND device_id = ?" if device_id else ""),
+            (*names, *((device_id,) if device_id else ())),
+        ).fetchall()
+    finally:
+        connection.close()
+    found: list[PhoneSeries] = []
+    for row in rows:
+        try:
+            starts = _local(
+                datetime.fromisoformat(str(row["starts_at"])),
+                str(row["timezone"] or ""),
+                timezone,
+            )
+            ends = (
+                _local(
+                    datetime.fromisoformat(str(row["ends_at"])),
+                    str(row["timezone"] or ""),
+                    timezone,
+                )
+                if row["ends_at"]
+                else None
+            )
+        except ValueError:
+            continue
+        rule = str(row["recurrence"] or "").strip()
+        if rule.upper().startswith("RRULE:"):
+            rule = rule[7:]
+        found.append(
+            PhoneSeries(
+                series_id=_series_id(row),
+                title=str(row["title"] or "").strip() or "未命名日程",
+                note=str(row["description"] or "").strip(),
+                starts=starts,
+                ends=ends,
+                all_day=bool(row["all_day"]),
+                timezone=str(row["timezone"] or timezone),
+                rrule=rule,
+            )
+        )
+    return found
+
+
 class PhoneState:
     def __init__(self, path: Path) -> None:
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -197,6 +277,11 @@ class PhoneState:
             "CREATE TABLE IF NOT EXISTS links ("
             " signature TEXT PRIMARY KEY, uid TEXT NOT NULL, on_date TEXT NOT NULL,"
             " title TEXT NOT NULL, series_id TEXT NOT NULL DEFAULT '')"
+        )
+        self.connection.execute(
+            "CREATE TABLE IF NOT EXISTS series_links ("
+            " series_id TEXT PRIMARY KEY, mirror_uid TEXT NOT NULL,"
+            " gitpim_id TEXT NOT NULL DEFAULT '')"
         )
         columns = {
             str(row[1])
@@ -234,6 +319,30 @@ class PhoneState:
         self.connection.execute("DELETE FROM links WHERE signature = ?", (signature,))
         self.connection.commit()
 
+    def series_rows(self) -> dict[str, sqlite3.Row]:
+        return {
+            str(row["series_id"]): row
+            for row in self.connection.execute("SELECT * FROM series_links")
+        }
+
+    def save_series(
+        self, series_id: str, mirror_uid: str, gitpim_id: str = ""
+    ) -> None:
+        self.connection.execute(
+            "INSERT INTO series_links (series_id, mirror_uid, gitpim_id)"
+            " VALUES (?, ?, ?)"
+            " ON CONFLICT(series_id) DO UPDATE SET mirror_uid = excluded.mirror_uid,"
+            " gitpim_id = excluded.gitpim_id",
+            (series_id, mirror_uid, gitpim_id),
+        )
+        self.connection.commit()
+
+    def delete_series(self, series_id: str) -> None:
+        self.connection.execute(
+            "DELETE FROM series_links WHERE series_id = ?", (series_id,)
+        )
+        self.connection.commit()
+
 
 @dataclass
 class PhoneReport:
@@ -241,6 +350,7 @@ class PhoneReport:
     updated: list[str] = field(default_factory=list)
     deleted: list[str] = field(default_factory=list)
     held: list[str] = field(default_factory=list)
+    series: list[str] = field(default_factory=list)
     skipped: int = 0
     errors: list[str] = field(default_factory=list)
     actions: list[dict] = field(default_factory=list)
@@ -255,11 +365,55 @@ class PhoneReport:
             "updated": self.updated,
             "deleted": self.deleted,
             "held": self.held,
+            "series": self.series,
             "skipped": self.skipped,
             "errors": self.errors,
             "actions": self.actions,
             "ok": self.ok,
         }
+
+
+def _series_ics(series: PhoneSeries) -> tuple[str, bytes]:
+    uid = str(uuid.uuid5(uuid.NAMESPACE_URL, f"phone-series:{series.series_id}"))
+    calendar = Calendar()
+    calendar.add("prodid", "-//Winnie//Phone Mirror//EN")
+    calendar.add("version", "2.0")
+    event = Event()
+    event.add("uid", uid)
+    event.add("summary", series.title)
+    if series.all_day:
+        event.add("dtstart", series.starts.date())
+        event.add("dtend", series.starts.date() + timedelta(days=1))
+    else:
+        event.add("dtstart", series.starts)
+        event.add("dtend", series.ends or series.starts + timedelta(hours=1))
+    try:
+        event.add("rrule", vRecur.from_ical(series.rrule))
+    except ValueError:
+        return "", b""
+    event.add("x-winnie-series", "TRUE")
+    calendar.add_component(event)
+    return uid, calendar.to_ical()
+
+
+def _series_payload(series: PhoneSeries, *, calendar: str) -> dict:
+    if series.all_day:
+        start = series.starts.date().isoformat()
+        end = (series.starts.date() + timedelta(days=1)).isoformat()
+    else:
+        start = series.starts.isoformat()
+        end = (series.ends or series.starts + timedelta(hours=1)).isoformat()
+    return {
+        "title": series.title,
+        "calendar": calendar,
+        "all_day": series.all_day,
+        "start": start,
+        "end": end,
+        "timezone": series.timezone,
+        "rrule": series.rrule,
+        "tags": [SERIES_META_TAG, SERIES_GITPIM_TAG],
+        "body": series.note,
+    }
 
 
 def _find(week, uid: str):
@@ -283,6 +437,10 @@ def sync_phone(
     apply: bool = False,
     max_deletions: int = 3,
     max_fraction: float = 0.2,
+    mirror_client=None,
+    mirror_collection: str = "/winnie/phone/",
+    gitpim_client=None,
+    gitpim_calendar: str = "work",
 ) -> PhoneReport:
     report = PhoneReport()
     events = load_phone_events(
@@ -314,7 +472,11 @@ def sync_phone(
                             day=event.on,
                             start=event.start or "",
                             end=event.end,
-                            tags=(PHONE_TAG,),
+                            tags=(
+                                (PHONE_TAG, SERIES_TAG)
+                                if event.series_id
+                                else (PHONE_TAG,)
+                            ),
                             uid=uid,
                         )
                         if event.note and result.event is not None:
@@ -354,7 +516,11 @@ def sync_phone(
                         start=event.start or "",
                         end=end,
                         note_replace=event.note,
-                        tags_add=(PHONE_TAG,),
+                        tags_add=(
+                            (PHONE_TAG, SERIES_TAG)
+                            if event.series_id
+                            else (PHONE_TAG,)
+                        ),
                         uid=uid,
                     )
                     state.save(
@@ -362,7 +528,63 @@ def sync_phone(
                     )
                 report.updated.append(uid)
 
-            current_series = {event.series_id for event in events if event.series_id}
+            series_list = load_phone_series(
+                db_path,
+                names=names,
+                timezone=timezone,
+                device_id=device_id,
+            )
+            previous_series = state.series_rows()
+            current_series = {series.series_id for series in series_list}
+            for series in series_list:
+                uid, data = _series_ics(series)
+                if not uid:
+                    continue
+                report.series.append(series.series_id)
+                if apply and mirror_client is not None:
+                    href = f"{mirror_collection.rstrip('/')}/{uid}.ics"
+                    try:
+                        mirror_client.put(href, data)
+                    except CalDAVError as exc:
+                        report.errors.append(f"series {series.series_id}: {exc}")
+                row = previous_series.get(series.series_id)
+                gitpim_id = (
+                    str(row["gitpim_id"])
+                    if row is not None and row["gitpim_id"]
+                    else ""
+                )
+                if apply and gitpim_client is not None:
+                    payload = _series_payload(series, calendar=gitpim_calendar)
+                    try:
+                        if gitpim_id:
+                            updated = gitpim_client.update(gitpim_id, payload)
+                            gitpim_id = updated.id
+                        else:
+                            created = gitpim_client.create(payload)
+                            gitpim_id = created.id
+                    except GitPimError as exc:
+                        report.errors.append(f"series {series.series_id}: {exc}")
+                if apply:
+                    state.save_series(series.series_id, uid, gitpim_id)
+            for series_id, row in previous_series.items():
+                if series_id in current_series:
+                    continue
+                if apply and mirror_client is not None:
+                    href = (
+                        f"{mirror_collection.rstrip('/')}/"
+                        f"{row['mirror_uid']}.ics"
+                    )
+                    try:
+                        mirror_client.delete(href)
+                    except CalDAVError as exc:
+                        report.errors.append(f"series {series_id}: {exc}")
+                if apply and gitpim_client is not None and row["gitpim_id"]:
+                    try:
+                        gitpim_client.delete(str(row["gitpim_id"]))
+                    except GitPimError as exc:
+                        report.errors.append(f"series {series_id}: {exc}")
+                if apply:
+                    state.delete_series(series_id)
             stale = [
                 signature
                 for signature in previous

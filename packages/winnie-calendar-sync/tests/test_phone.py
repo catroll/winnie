@@ -160,3 +160,79 @@ def test_only_the_selected_phone_is_imported(tmp_path: Path) -> None:
     text = "\n".join(p.read_text(encoding="utf-8") for p in root.rglob("*.md"))
     assert "当前手机" in text
     assert "另一台手机" not in text
+
+
+class _MirrorStub:
+    def __init__(self) -> None:
+        self.puts: list[tuple[str, bytes]] = []
+        self.deletes: list[str] = []
+
+    def put(self, href: str, data: bytes, **_) -> tuple[int, str]:
+        self.puts.append((href, data))
+        return 201, "etag"
+
+    def delete(self, href: str, **_) -> None:
+        self.deletes.append(href)
+
+
+class _PimStub:
+    def __init__(self) -> None:
+        self.events: dict[str, dict] = {}
+        self.counter = 0
+
+    def create(self, payload: dict):
+        from types import SimpleNamespace
+
+        self.counter += 1
+        event_id = f"evt_{self.counter}"
+        self.events[event_id] = payload
+        return SimpleNamespace(id=event_id)
+
+    def update(self, event_id: str, payload: dict):
+        from types import SimpleNamespace
+
+        self.events[event_id] = payload
+        return SimpleNamespace(id=event_id)
+
+    def delete(self, event_id: str) -> None:
+        self.events.pop(event_id, None)
+
+
+def test_a_recurring_phone_event_writes_one_series_to_mirror_and_gitpim(tmp_path: Path) -> None:
+    monday = date.today() - timedelta(days=date.today().weekday())
+    root = tmp_path / "WLB"
+    write_week(root, monday, {0: [f"- [ ] `{monday:%m/%d}` 普通任务"]})
+    db = _database(tmp_path / "phone.db")
+    old_start = date.today() - timedelta(days=60)
+    _insert(
+        db,
+        title="带图图去知了上课",
+        starts=f"{old_start} 07:50:00.000000",
+        ends=None,
+        recurrence="FREQ=WEEKLY;WKST=MO;BYDAY=MO,TU,WE,TH,FR",
+    )
+    mirror, pim = _MirrorStub(), _PimStub()
+    config = dict(
+        names=("Phone",),
+        since=date.today() - timedelta(days=1),
+        until=date.today() + timedelta(days=7),
+        state_path=tmp_path / "state.sqlite3",
+        apply=True,
+        mirror_client=mirror,
+        gitpim_client=pim,
+    )
+
+    first = sync_phone(db, root, **config)
+    assert first.ok, first.errors
+    assert len(mirror.puts) == 1
+    assert b"RRULE:FREQ=WEEKLY" in mirror.puts[0][1]
+    assert len(pim.events) == 1
+    assert next(iter(pim.events.values()))["rrule"].startswith("FREQ=WEEKLY")
+    text = "\n".join(p.read_text(encoding="utf-8") for p in root.rglob("*.md"))
+    assert "[系列实例]" in text
+
+    second = sync_phone(db, root, **config)
+    assert second.ok, second.errors
+    assert len(mirror.puts) == 2  # updated in place, not a second UID
+    assert len({href for href, _ in mirror.puts}) == 1
+    assert len(pim.events) == 1

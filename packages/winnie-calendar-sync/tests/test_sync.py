@@ -514,3 +514,40 @@ def test_a_priority_event_carries_a_portable_title_and_property() -> None:
     )
     assert parsed.priority is True
     assert parsed.summary == "残联补贴申请"
+
+
+def test_series_occurrences_stay_out_of_the_mirror(tmp_path: Path) -> None:
+    from tests.conftest import FakeCalDAV
+
+    root = tmp_path / "WLB"
+    monday = date.today() - timedelta(days=date.today().weekday())
+    normal = "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
+    series = "ffffffff-ffff-4fff-8fff-ffffffffffff"
+    write_week(
+        root,
+        monday,
+        {
+            0: [
+                f"- [ ] `{monday:%m/%d}` [手机] 普通手机事件 <!-- winnie:uid={normal} -->",
+                f"- [ ] `{monday:%m/%d}` [手机] [系列实例] 系列实例行 <!-- winnie:uid={series} -->",
+            ]
+        },
+    )
+    calendar = FakeCalDAV()
+    try:
+        report = run(
+            make_config(
+                root,
+                calendar,
+                tmp_path,
+                include_tag="手机",
+                exclude_tag="系列实例",
+            )
+        )
+        assert report.ok, report.errors
+        assert report.pushed == 1
+        body = next(iter(calendar.items.values()))[0].decode()
+        assert "普通手机事件" in body
+        assert "系列实例行" not in body
+    finally:
+        calendar.close()

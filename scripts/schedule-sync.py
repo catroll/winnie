@@ -102,7 +102,9 @@ def main() -> int:
                     state_dir=settings.resolve_schedule_mirror_state_dir(),
                     include_tag=section.mirror_scope_tag,
                     import_tag=section.mirror_scope_tag,
-                    exclude_tag="",
+                    # Expanded phone-series occurrences are WLB-only; the
+                    # mirror carries one RRULE event for the series.
+                    exclude_tag="系列实例",
                 ),
             )
         )

@@ -41,6 +41,7 @@ class PimEvent:
     body: str
     tags: tuple[str, ...]
     calendar: str
+    rrule: str = ""
 
     @property
     def uid(self) -> str:
@@ -92,6 +93,7 @@ class PimEvent:
             body=str(payload.get("body") or "").strip(),
             tags=tuple(str(tag) for tag in payload.get("tags") or ()),
             calendar=str(payload.get("calendar") or ""),
+            rrule=str(payload.get("rrule") or ""),
         )
 
 
@@ -185,6 +187,10 @@ def select_items(
                 continue
             if (event.every or event.weekday_tag) and not (tagged or priority):
                 continue
+            if "系列实例" in event.tags:
+                # Expanded series occurrences are WLB-only; the recurring
+                # event in GitPIM represents the series.
+                continue
             if event.done and not event.uid:
                 continue
             if not event.uid:
@@ -231,7 +237,9 @@ def observe(
         ],
         "would_update": updates,
         "untagged_remote": [
-            {"id": event.id, "title": event.title} for event in remote if not event.uid
+            {"id": event.id, "title": event.title}
+            for event in remote
+            if not event.uid and not event.rrule
         ],
     }
 

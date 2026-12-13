@@ -497,3 +497,19 @@ def test_gitpim_uses_the_same_priority_title_and_tag(tmp_path: Path) -> None:
         assert item.summary == "残联申请"
     finally:
         fake.close()
+
+
+def test_gitpim_selection_ignores_series_occurrences(tmp_path: Path) -> None:
+    from winnie_calendar_sync.gitpim import select_items
+
+    root = tmp_path / "WLB"
+    monday = date.today() - timedelta(days=date.today().weekday())
+    write_week(
+        root,
+        monday,
+        {0: [f"- [ ] `{monday:%m/%d}` [手机] [系列实例] 系列实例行 <!-- winnie:uid=abababab-abab-4bab-8bab-abababababab -->"]},
+    )
+    selection = select_items(
+        root, since=monday - timedelta(days=1), until=monday + timedelta(days=7)
+    )
+    assert selection.items == ()

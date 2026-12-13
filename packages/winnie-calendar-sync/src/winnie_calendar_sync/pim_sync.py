@@ -359,6 +359,9 @@ def import_from_gitpim(
         state = PimState(state_path)
         try:
             for event in remote:
+                if event.rrule or "winnie-series" in event.tags:
+                    report.skipped += 1
+                    continue
                 if not event.uid:
                     if len(report.adopted) >= limit:
                         report.skipped += 1
