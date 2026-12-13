@@ -61,7 +61,7 @@ The account already exists, so edit it instead of adding a second one.
 ## 5. Fixture
 
 The bridge selects only day items carrying `[日程]`, inside the sync window
-(back 8 weeks, forward 16 weeks). Run:
+(back 8 weeks, forward 52). Run:
 
 ```bash
 WS=~/Projects/Mine/winnie/packages/winnie-schedule
@@ -310,11 +310,12 @@ bridge; everything else is ignored by design.
 
 | Condition | Detail |
 |---|---|
-| Day item | A line under `### MM/DD`; `## 工作事项`, `[每天]` and `[周X]` items never sync |
-| Selector | `[日程]` in the tag list **or** the `![重点]` badge in the text; `[重点]` as a tag is not a selector |
-| Week file exists | The bridge never invents a week skeleton; a missing file is held |
+| Day item | A line under `### MM/DD`; `## 工作事项` never syncs |
+| Active item | Not the `xxx` template placeholder; not done unless it already has a UID (a completed one-off is history) |
+| Routine | `[每天]`/`[周X]` without `[日程]` or `![重点]` stays a routine and does not become a calendar event |
+| Week file | Created as a minimal skeleton when an imported event has no week file |
 | UID | The invisible `<!-- winnie:uid=... -->` comment is assigned on the first pass. Do not edit, copy or delete it |
-| Window | GitPIM only: 8 weeks back to 16 weeks forward. The CalDAV bridge pushes a `[日程]` line regardless, but imports a calendar-only event only inside the same window |
+| Window | Both bridges: 8 weeks back to 52 weeks forward |
 | GitPIM calendar | Only `work`; events in `personal`/`family` are ignored, and an untagged `work` event is adopted as a new line |
 
 ### Who owns which field

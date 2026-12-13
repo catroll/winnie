@@ -45,15 +45,15 @@ def markdown(root: Path) -> str:
     return next((root / "work").rglob("*.md")).read_text(encoding="utf-8")
 
 
-def test_first_run_pushes_only_tagged_items(schedule: Path, calendar: FakeCalDAV, tmp_path: Path) -> None:
+def test_first_run_pushes_active_day_items(schedule: Path, calendar: FakeCalDAV, tmp_path: Path) -> None:
     config = make_config(schedule, calendar, tmp_path)
     report = run(config)
     assert report.ok, report.errors
-    assert report.pushed == 2
-    assert len(calendar.items) == 2
+    assert report.pushed == 3
+    assert len(calendar.items) == 3
     text = markdown(schedule)
-    assert text.count("winnie:uid=") == 2
-    assert "普通任务" in text and "winnie:uid" not in text.split("普通任务")[0].splitlines()[-1]
+    assert text.count("winnie:uid=") == 3
+    assert "普通任务" in text
     remote = b"".join(body for body, _ in calendar.items.values())
     assert "周会".encode() in remote
     assert "评审".encode() in remote
@@ -66,7 +66,7 @@ def test_second_run_is_a_no_op(schedule: Path, calendar: FakeCalDAV, tmp_path: P
     report = run(config)
     assert report.ok
     assert report.pushed == 0 and report.pulled == 0 and report.merged == 0
-    assert [kind for kind, _ in calendar.requests[before:]] == ["PROPFIND", "PROPFIND", "GET", "GET"]
+    assert [kind for kind, _ in calendar.requests[before:]] == ["PROPFIND", "PROPFIND", "GET", "GET", "GET"]
 
 
 def test_markdown_edit_pushes(schedule: Path, calendar: FakeCalDAV, tmp_path: Path) -> None:
@@ -141,7 +141,7 @@ def test_deletion_guard_stops_a_mass_delete(schedule: Path, calendar: FakeCalDAV
 def test_dry_run_writes_nothing(schedule: Path, calendar: FakeCalDAV, tmp_path: Path) -> None:
     config = make_config(schedule, calendar, tmp_path, dry_run=True)
     report = run(config)
-    assert report.pushed == 2
+    assert report.pushed == 3
     assert calendar.items == {}
     assert "winnie:uid" not in markdown(schedule)
 
@@ -293,7 +293,7 @@ def test_ticking_the_plan_removes_only_the_bridge_alarms(
     assert b"X-WINNIE-DONE:TRUE" in body
 
 
-def test_removing_the_badge_deletes_the_mirrored_event(
+def test_removing_the_badge_keeps_the_event_and_drops_its_alarms(
     tmp_path: Path, calendar: FakeCalDAV
 ) -> None:
     root = tmp_path / "WLB"
@@ -304,9 +304,11 @@ def test_removing_the_badge_deletes_the_mirrored_event(
     path.write_text(path.read_text(encoding="utf-8").replace("![重点] ", ""), encoding="utf-8")
     report = run(config)
 
-    assert report.deleted == 1
-    assert calendar.items == {}
-    assert "残联补贴申请" in markdown(root)  # the plan line itself is kept
+    assert report.pushed == 1
+    body = next(iter(calendar.items.values()))[0]
+    assert b"X-WINNIE-PRIORITY:FALSE" in body
+    assert b"X-WINNIE-ALARM:TRUE" not in body
+    assert "残联补贴申请" in markdown(root)
 
 
 def test_a_plan_ticked_before_its_first_sync_creates_no_event(
@@ -342,3 +344,59 @@ def test_an_old_ticked_plan_is_left_untouched(
     assert report.ok, report.errors
     assert calendar.items == {}
     assert "winnie:uid" not in markdown(root)
+
+
+def test_placeholders_and_routines_are_not_calendar_items(
+    tmp_path: Path, calendar: FakeCalDAV
+) -> None:
+    root = tmp_path / "WLB"
+    monday = date.today() - timedelta(days=date.today().weekday())
+    write_week(
+        root,
+        monday,
+        {
+            0: [
+                f"- [ ] `{monday:%m/%d}` xxx",
+                f"- [ ] `{monday:%m/%d}` [每天] 值班巡检",
+                f"- [ ] `{monday:%m/%d}` [周一] 周会",
+                f"- [ ] `{monday:%m/%d}` 真任务",
+            ]
+        },
+    )
+    report = run(make_config(root, calendar, tmp_path))
+
+    assert report.ok, report.errors
+    assert report.pushed == 1
+    assert len(calendar.items) == 1
+    text = markdown(root)
+    assert text.count("winnie:uid=") == 1
+    assert "真任务" in text
+
+
+def test_a_distant_remote_event_gets_a_week_skeleton(
+    tmp_path: Path, calendar: FakeCalDAV
+) -> None:
+    from winnie_schedule import layout
+
+    root = tmp_path / "WLB"
+    monday = date.today() - timedelta(days=date.today().weekday())
+    write_week(root, monday, {0: [f"- [ ] `{monday:%m/%d}` 普通任务"]})
+    day = date.today() + timedelta(weeks=20)
+    uid = "88888888-8888-4888-8888-888888888888"
+    item = Item(uid=uid, date=day, summary="远期事项", all_day=True)
+    calendar.put(
+        uid,
+        build_calendar(
+            item,
+            timezone=ZoneInfo("Asia/Shanghai"),
+            default_duration_minutes=30,
+            done_policy="keep",
+        ),
+    )
+
+    report = run(make_config(root, calendar, tmp_path))
+
+    assert report.ok, report.errors
+    path = layout.week_path(root, day)
+    assert path.is_file()
+    assert "远期事项" in path.read_text(encoding="utf-8")

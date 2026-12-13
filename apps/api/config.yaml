@@ -399,7 +399,7 @@ schedule_sync:
   scope_tag: 日程
   timezone: Asia/Shanghai
   window_back_weeks: 8
-  window_forward_weeks: 16
+  window_forward_weeks: 52
   default_duration_minutes: 30
   done_policy: keep
   max_deletions_per_cycle: 3

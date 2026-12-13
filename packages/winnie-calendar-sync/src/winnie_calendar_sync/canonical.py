@@ -17,6 +17,7 @@ WEEKDAY_TAGS = frozenset(f"周{name}" for name in "一二三四五六日天")
 # It is a reference link with no target, so the general Markdown-link stripper
 # would leave it in a calendar SUMMARY.
 PRIORITY_MARKER_RE = re.compile(r"!?\[重点\]")
+PLACEHOLDER_RE = re.compile(r"^x{2,}$", re.IGNORECASE)
 MARKDOWN_LINK_RE = re.compile(r"!?\[(?P<text>[^\]]*)\]\([^)]*\)")
 ANGLE_LINK_RE = re.compile(r"<([^>\s]+)>")
 INLINE_MARKS_RE = re.compile(r"(\*\*|__|~~|`)")
@@ -57,6 +58,11 @@ def strip_inline_markdown(text: str) -> str:
 def is_priority(text: str) -> bool:
     """True when the item carries the ``![重点]`` badge."""
     return bool(PRIORITY_MARKER_RE.search(text))
+
+
+def is_placeholder(text: str) -> bool:
+    """The weekly template's ``xxx`` rows are not real plans."""
+    return not text.strip() or bool(PLACEHOLDER_RE.match(text.strip()))
 
 
 def normalize_tags(tags: object) -> tuple[str, ...]:

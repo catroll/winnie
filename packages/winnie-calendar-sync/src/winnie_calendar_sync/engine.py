@@ -26,12 +26,14 @@ from .canonical import (
     add_minutes,
     from_component,
     from_markdown,
+    is_placeholder,
     is_priority,
     markdown_time,
 )
 from .config import RunReport, SyncConfig
 from .ics import ICSBuildError, build_calendar
 from .state import State
+from .weeks import ensure_week
 
 FIELDS = ("summary", "note", "tags", "done", "priority", "date", "start", "end", "all_day")
 MARKDOWN_FIELDS = frozenset({"summary", "note", "tags", "done", "priority"})
@@ -114,19 +116,22 @@ class Engine:
             except ParseError as exc:
                 raise SyncError(f"cannot parse {path}: {exc}") from exc
             for event in list(week.all_events(DAY_SCOPE)):
+                text = event.text.strip()
                 tagged = self.config.scope_tag in event.tags
-                priority = is_priority(event.text)
-                if event.day is None or not (tagged or priority):
+                priority = is_priority(text)
+                if event.day is None or not self._in_window(event.day):
                     continue
-                if priority and not tagged:
-                    # A marked plan joins the calendar only inside the sync
-                    # window, and a historical, already-ticked plan must not
-                    # even receive a UID comment: the marker exists on many
-                    # old lines that were never calendar items.
-                    if not self._in_window(event.day):
-                        continue
-                    if event.done and not event.uid:
-                        continue
+                if is_placeholder(text):
+                    continue
+                if (event.every or event.weekday_tag) and not (tagged or priority):
+                    # A routine without the calendar selector stays a routine;
+                    # with [日程]/[重点] it is a real repeated appointment.
+                    continue
+                if event.done and not event.uid:
+                    # A task ticked before it ever reached a calendar has
+                    # nothing to maintain; a paired done item still syncs so
+                    # its event can follow the completion policy.
+                    continue
                 if not event.uid:
                     if self.config.dry_run:
                         event.uid = f"dry-{uuid.uuid4()}"
@@ -514,11 +519,8 @@ class Engine:
             weeks=self.config.window_forward_weeks
         )
 
-    def _week_path(self, day: date) -> Path | None:
-        try:
-            return layout.find_week(self.config.root, day)
-        except layout.LayoutError:
-            return None
+    def _week_path(self, day: date) -> Path:
+        return ensure_week(self.config.root, day)
 
 
 def _same(left: Item, right: Item) -> bool:

@@ -75,9 +75,14 @@ design keeps the data on the home host and uses the already-filed domain.
 
 ## 3. What maps, and what does not
 
-A day item is a candidate when it carries `[日程]` or the `![重点]` badge.
-Week-level items (`## 工作事项`), routine items (`[每天]`, `[周X]`) and all
-other tasks are ignored, whatever their date.
+A day item is a candidate when it is an **active plan**: not the `xxx`
+template placeholder, not a routine (unless it also carries `[日程]` or
+`![重点]`), and not a completed one-off without a UID. Week-level items
+(`## 工作事项`) never sync: they have no date.
+
+The sync window is 8 weeks back to 52 weeks forward. A remote event that falls
+in a week with no file gets a minimal skeleton from `ensure_week`; the WLB
+weekly generator can fill the rest later.
 
 Time syntax:
 

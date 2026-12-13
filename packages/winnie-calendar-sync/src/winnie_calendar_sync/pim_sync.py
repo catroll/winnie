@@ -20,16 +20,33 @@ from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from winnie_schedule import editor, layout
+from winnie_schedule import editor
 from winnie_schedule.lock import tree_lock
 from winnie_schedule.parser import parse_file
 
 from .canonical import Item, add_minutes, markdown_time
 from .gitpim import GitPimClient, GitPimError, PimEvent, select_items
+from .weeks import ensure_week
 
 UID_TAG = "winnie-uid:"
 PRIORITY_TAG = "winnie-priority"
 DONE_TAG = "winnie-done"
+CALENDARS = ("personal", "work", "family")
+CALENDAR_TAG_PREFIX = "gitpim-"
+
+
+def calendar_tag(calendar: str) -> str:
+    return f"{CALENDAR_TAG_PREFIX}{calendar}"
+
+
+def calendar_for_item(item: Item, default: str) -> str:
+    """Honour a `gitpim-<calendar>` tag, otherwise use the default."""
+    for tag in item.tags:
+        if tag.startswith(CALENDAR_TAG_PREFIX):
+            name = tag[len(CALENDAR_TAG_PREFIX):]
+            if name in CALENDARS:
+                return name
+    return default
 
 
 def item_from_event(event: PimEvent) -> Item:
@@ -189,7 +206,9 @@ def export(
                 known = by_id.get(state.event_id(item.uid))
                 event = known if known is not None else None
             desired = payload_from_item(
-                item, calendar=calendar, timezone=timezone
+                item,
+                calendar=calendar_for_item(item, calendar),
+                timezone=timezone,
             )
             known_id = state.event_id(item.uid)
             try:
@@ -337,11 +356,6 @@ def import_from_gitpim(
         state = PimState(state_path)
         try:
             for event in remote:
-                if event.calendar and event.calendar != calendar:
-                    # GitPIM has personal/work/family; only the mapped one is
-                    # the WLB mirror. Never adopt a personal event by accident.
-                    report.skipped += 1
-                    continue
                 if not event.uid:
                     if len(report.adopted) >= limit:
                         report.skipped += 1
@@ -349,13 +363,12 @@ def import_from_gitpim(
                     if not (since <= event.date <= until):
                         report.skipped += 1
                         continue
-                    try:
-                        week_path = layout.find_week(root, event.date)
-                    except layout.LayoutError:
-                        report.held.append(event.id)
-                        continue
+                    week_path = ensure_week(root, event.date)
                     uid = str(uuid.uuid4())
                     item = replace(item_from_event(event), uid=uid)
+                    source = calendar_tag(event.calendar) if event.calendar in CALENDARS else ""
+                    if source and source not in item.tags:
+                        item = replace(item, tags=(*item.tags, source))
                     report.actions.append(
                         {"action": "import-create", "uid": uid, "summary": item.summary}
                     )
@@ -377,7 +390,9 @@ def import_from_gitpim(
                         if item.note and result.event is not None:
                             editor.set_event_note(result.week, result.event.id, item.note)
                         payload = payload_from_item(
-                            item, calendar=calendar, timezone=timezone
+                            item,
+                            calendar=calendar_for_item(item, event.calendar or calendar),
+                            timezone=timezone,
                         )
                         client.update(event.id, payload)
                         state.save(uid, event.id, item)
@@ -407,7 +422,7 @@ def import_from_gitpim(
                     {"action": "import-update", "uid": event.uid, "summary": remote_item.summary}
                 )
                 if apply:
-                    week_path = layout.find_week(root, item.date)
+                    week_path = ensure_week(root, item.date)
                     week = parse_file(week_path)
                     target = _find_event(week, item.uid)
                     if target is None:

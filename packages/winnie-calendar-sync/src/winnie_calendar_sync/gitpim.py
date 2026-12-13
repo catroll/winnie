@@ -20,7 +20,7 @@ from winnie_schedule import layout
 from winnie_schedule.model import DAY_SCOPE
 from winnie_schedule.parser import parse_file
 
-from .canonical import Item, from_markdown, is_priority
+from .canonical import Item, from_markdown, is_placeholder, is_priority
 
 UID_TAG_PREFIX = "winnie-uid:"
 
@@ -176,15 +176,16 @@ def select_items(
     for path in layout.week_files(root):
         week = parse_file(path)
         for event in week.all_events(DAY_SCOPE):
+            text = event.text.strip()
+            tagged = scope_tag in event.tags
+            priority = is_priority(text)
             if event.day is None or not (since <= event.day <= until):
                 continue
-            tagged = scope_tag in event.tags
-            priority = is_priority(event.text)
-            if not tagged and not priority:
+            if is_placeholder(text):
                 continue
-            if priority and not tagged and event.done and not event.uid:
-                # A historical ticked plan is not an unpaired candidate; the
-                # bridge itself skips it (engine._local_items).
+            if (event.every or event.weekday_tag) and not (tagged or priority):
+                continue
+            if event.done and not event.uid:
                 continue
             if not event.uid:
                 unpaired.append(f"{path.name}: {event.text}")

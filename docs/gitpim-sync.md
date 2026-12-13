@@ -45,6 +45,7 @@ Verified in the running instance (`127.0.0.1:8795`, public
 
 Consequences:
 
+- **All three calendars are in scope.** `personal`, `work` and `family` are imported; each line gets a `gitpim-<calendar>` tag and export returns it to that calendar (default `work` for untagged lines).
 - **Identity has to ride in `tags`.** The bridge writes
   `winnie-uid:<uid>` on create and re-sends the complete tag list on every
   update, because a `PUT` replaces the resource.
@@ -54,7 +55,7 @@ Consequences:
 - **Deletion is absence from a complete window listing.** A failed or partial
   listing must change nothing (fail-closed). An event moved outside the window
   looks deleted, so the window is part of the sync contract and stays fixed
-  (±16 weeks, the same as the Radicale bridge).
+  (back 8 weeks, forward 52, the same as the Radicale bridge).
 - **No ICS/CalDAV.** The phone and Ubuntu keep using Radicale; GitPIM cannot
   serve them without a new Go feature, which is why the hub stays Radicale.
 

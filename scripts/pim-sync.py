@@ -57,7 +57,7 @@ def parse_args() -> argparse.Namespace:
         default=os.environ.get("GITPIM_URL", "http://127.0.0.1:8795"),
     )
     parser.add_argument("--days-back", type=int, default=56)
-    parser.add_argument("--days-forward", type=int, default=112)
+    parser.add_argument("--days-forward", type=int, default=364)
     parser.add_argument("--json", action="store_true")
     parser.add_argument(
         "--apply",

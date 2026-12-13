@@ -33,8 +33,9 @@ def test_selection_keeps_calendar_and_marked_items_and_reports_unpaired(tmp_path
     )
 
     assert {item.uid for item in selection.items} == {"11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"}
-    assert len(selection.unpaired) == 1
-    assert "还没配对的重点" in selection.unpaired[0]
+    assert len(selection.unpaired) == 2
+    assert any("还没配对的重点" in line for line in selection.unpaired)
+    assert any("普通任务" in line for line in selection.unpaired)
 
 
 def test_observation_reports_both_directions() -> None:
@@ -416,7 +417,7 @@ def test_export_does_not_resurrect_an_event_deleted_in_gitpim(tmp_path: Path) ->
         fake.close()
 
 
-def test_import_ignores_an_untagged_event_in_another_calendar(tmp_path: Path) -> None:
+def test_import_adopts_an_untagged_event_from_any_calendar(tmp_path: Path) -> None:
     from winnie_calendar_sync.pim_sync import import_from_gitpim
 
     fake = FakeGitPim()
@@ -443,8 +444,30 @@ def test_import_ignores_an_untagged_event_in_another_calendar(tmp_path: Path) ->
             state_path=tmp_path / "state.sqlite3",
             apply=True,
         )
-        assert report.adopted == []
-        assert report.skipped == 1
-        assert "私人事件" not in next((root / "work").rglob("*.md")).read_text(encoding="utf-8")
+        assert report.adopted
+        text = next((root / "work").rglob("*.md")).read_text(encoding="utf-8")
+        assert "私人事件" in text and "gitpim-personal" in text
+        assert any(tag.startswith("winnie-uid:") for tag in fake.events["evt_personal"]["tags"])
+    finally:
+        fake.close()
+
+
+def test_export_uses_the_gitpim_calendar_tag(tmp_path: Path) -> None:
+    from winnie_calendar_sync.pim_sync import export
+
+    fake = FakeGitPim()
+    try:
+        root = tmp_path / "WLB"
+        monday = date.today() - timedelta(days=date.today().weekday())
+        uid = "77777777-7777-4777-8777-777777777777"
+        write_week(
+            root,
+            monday,
+            {0: [f"- [ ] `{monday:%m/%d}` [日程] [gitpim-family] 家庭事 <!-- winnie:uid={uid} -->"]},
+        )
+        report = export(**_export_config(tmp_path, fake, root))
+
+        assert report.ok, report.errors
+        assert next(iter(fake.events.values()))["calendar"] == "family"
     finally:
         fake.close()

@@ -26,7 +26,7 @@ class SyncConfig:
     scope_tag: str = "日程"
     timezone: str = "Asia/Shanghai"
     window_back_weeks: int = 8
-    window_forward_weeks: int = 16
+    window_forward_weeks: int = 52
     default_duration_minutes: int = 30
     done_policy: str = "keep"
     max_deletions_per_cycle: int = 3
