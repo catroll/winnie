@@ -5,7 +5,7 @@ from __future__ import annotations
 from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 from zoneinfo import ZoneInfo
 
-from icalendar import Calendar, Event, Timezone
+from icalendar import Alarm, Calendar, Event, Timezone
 
 from .canonical import Item
 
@@ -60,7 +60,9 @@ def build_calendar(
 
     component.pop("X-WINNIE-DONE", None)
     component.add("X-WINNIE-DONE", "TRUE" if item.done else "FALSE")
+    _set(component, "X-WINNIE-PRIORITY", "TRUE" if item.priority else "FALSE")
     _apply_done_policy(component, item, done_policy)
+    _apply_priority_alarms(component, item, timezone)
 
     sequence = component.get("SEQUENCE")
     try:
@@ -120,3 +122,51 @@ def _apply_done_policy(component, item: Item, done_policy: str) -> None:
         _set(component, "TRANSP", "TRANSPARENT" if item.done else "OPAQUE")
         return
     raise ICSBuildError(f"unknown done policy: {done_policy}")
+
+
+def priority_alarm_offsets(item: Item, timezone: ZoneInfo) -> tuple[timedelta, ...]:
+    """The two OS-level alarms for a marked plan, as offsets from DTSTART.
+
+    T-1 at 20:00 and T-0 at 09:00 local. Durations, not absolute date-times:
+    DAVx⁵ stores an alarm as minutes relative to the event start, and the
+    absolute form sent in UTC was read as a local wall-clock time (a 20:00
+    alarm arrived as 12:00 and a 09:00 one as 01:00). A relative trigger is
+    what the CalDAV client maps correctly, for an all-day event (midnight) and
+    a timed one alike.
+    """
+    if item.all_day or item.start is None:
+        start = datetime.combine(item.date, time(0, 0), tzinfo=timezone)
+    else:
+        start = _at(item.date, item.start, timezone)
+    evening_before = datetime.combine(
+        item.date - timedelta(days=1), time(20, 0), tzinfo=timezone
+    )
+    morning_of = datetime.combine(item.date, time(9, 0), tzinfo=timezone)
+    return (evening_before - start, morning_of - start)
+
+
+def _apply_priority_alarms(component, item: Item, timezone: ZoneInfo) -> None:
+    """Replace only the alarms this bridge owns.
+
+    A reminder the owner set on the phone has no ``X-WINNIE-ALARM`` property
+    and must survive; ours are removed when the plan is ticked or unmarked so
+    a completed plan cannot ring.
+    """
+    component.subcomponents = [
+        sub
+        for sub in component.subcomponents
+        if not (
+            getattr(sub, "name", "") == "VALARM"
+            and str(sub.get("X-WINNIE-ALARM") or "").strip().upper()
+            in {"TRUE", "1", "YES"}
+        )
+    ]
+    if not item.priority or item.done:
+        return
+    for offset in priority_alarm_offsets(item, timezone):
+        alarm = Alarm()
+        alarm.add("ACTION", "DISPLAY")
+        alarm.add("DESCRIPTION", "重点计划")
+        alarm.add("TRIGGER", offset)
+        alarm.add("X-WINNIE-ALARM", "TRUE")
+        component.add_component(alarm)

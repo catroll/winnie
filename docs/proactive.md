@@ -420,6 +420,10 @@ Rules that make it "strong" without making it noise:
 - **No model rewrite.** The template carries the functional instruction
   ("tick the box in the week file to stop this"); the composer is skipped for
   this kind.
+- **The OS alarm is the last rung.** Since 2026-12-13 the same item is mirrored
+  into `WLB 计划` with two relative `VALARM`s (T-1 20:00, T-0 09:00); ticking
+  the box removes only those alarms. See
+  [schedule-calendar-sync.md](./schedule-calendar-sync.md).
 - The plan is only reminded 3 days ahead at the default setting. `work.` in
   `config.yaml` sets the lead day, the hours, the follow-up days and the
   budget.

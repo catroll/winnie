@@ -6,10 +6,10 @@ from datetime import date, timedelta
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from icalendar import Calendar
+from icalendar import Alarm, Calendar
 
 from winnie_calendar_sync.caldav import CalDAVClient
-from winnie_calendar_sync.canonical import Item
+from winnie_calendar_sync.canonical import Item, from_component
 from winnie_calendar_sync.config import SyncConfig
 from winnie_calendar_sync.engine import Engine
 from winnie_calendar_sync.ics import build_calendar
@@ -220,3 +220,125 @@ def test_recurring_remote_edit_does_not_delete_the_line(
     report = run(config)
     assert report.skipped >= 1
     assert "周会" in markdown(schedule) or "评审" in markdown(schedule)
+
+
+def _priority_week(root: Path, *, done: bool = False) -> tuple[Path, date]:
+    monday = date.today() - timedelta(days=date.today().weekday())
+    marker = "x" if done else " "
+    write_week(
+        root,
+        monday,
+        {0: [f"- [{marker}] `{monday:%m/%d}` ![重点] 残联补贴申请"]},
+    )
+    return next((root / "work").rglob("*.md")), monday
+
+
+def test_a_marked_plan_is_mirrored_with_two_absolute_alarms(
+    tmp_path: Path, calendar: FakeCalDAV
+) -> None:
+    root = tmp_path / "WLB"
+    _priority_week(root)
+    config = make_config(root, calendar, tmp_path)
+
+    report = run(config)
+
+    assert report.ok, report.errors
+    assert report.pushed == 1
+    body = next(iter(calendar.items.values()))[0]
+    assert b"X-WINNIE-PRIORITY:TRUE" in body
+    assert body.count(b"BEGIN:VALARM") == 2
+    assert body.count(b"X-WINNIE-ALARM:TRUE") == 2
+    # Durations, not absolute times: the client maps these to the right local
+    # wall clock (20:00 the day before, 09:00 on the day).
+    assert b"TRIGGER:-PT4H" in body
+    assert b"TRIGGER:PT9H" in body
+    # The badge is schedule notation, not part of the calendar summary.
+    assert "![重点]" not in body.decode()
+    assert "残联补贴申请" in body.decode()
+    item = from_component(
+        Calendar.from_ical(body).walk("VEVENT")[0],
+        timezone=ZoneInfo("Asia/Shanghai"),
+        default_duration_minutes=30,
+    )
+    assert item.priority is True
+
+
+def test_ticking_the_plan_removes_only_the_bridge_alarms(
+    tmp_path: Path, calendar: FakeCalDAV
+) -> None:
+    root = tmp_path / "WLB"
+    path, monday = _priority_week(root)
+    config = make_config(root, calendar, tmp_path)
+    run(config)
+
+    # A reminder the owner set on the phone has no X-WINNIE-ALARM and must stay.
+    href, (body, etag) = next(iter(calendar.items.items()))
+    document = Calendar.from_ical(body)
+    event = document.walk("VEVENT")[0]
+    foreign = Alarm()
+    foreign.add("ACTION", "DISPLAY")
+    foreign.add("DESCRIPTION", "手机自设提醒")
+    foreign.add("TRIGGER", timedelta(minutes=-10))
+    event.add_component(foreign)
+    calendar.put(Path(href).stem, document.to_ical(), etag=etag)
+    run(config)
+
+    path.write_text(path.read_text(encoding="utf-8").replace("- [ ]", "- [x]", 1), encoding="utf-8")
+    report = run(config)
+
+    assert report.ok, report.errors
+    body = next(iter(calendar.items.values()))[0]
+    assert b"X-WINNIE-ALARM:TRUE" not in body
+    assert b"BEGIN:VALARM" in body  # the owner's alarm survived
+    assert b"X-WINNIE-DONE:TRUE" in body
+
+
+def test_removing_the_badge_deletes_the_mirrored_event(
+    tmp_path: Path, calendar: FakeCalDAV
+) -> None:
+    root = tmp_path / "WLB"
+    path, _ = _priority_week(root)
+    config = make_config(root, calendar, tmp_path)
+    run(config)
+
+    path.write_text(path.read_text(encoding="utf-8").replace("![重点] ", ""), encoding="utf-8")
+    report = run(config)
+
+    assert report.deleted == 1
+    assert calendar.items == {}
+    assert "残联补贴申请" in markdown(root)  # the plan line itself is kept
+
+
+def test_a_plan_ticked_before_its_first_sync_creates_no_event(
+    tmp_path: Path, calendar: FakeCalDAV
+) -> None:
+    root = tmp_path / "WLB"
+    _priority_week(root, done=True)
+    config = make_config(root, calendar, tmp_path)
+
+    report = run(config)
+
+    assert report.ok, report.errors
+    assert report.pushed == 0
+    assert report.skipped == 0
+    assert calendar.items == {}
+    assert "winnie:uid" not in markdown(root)
+
+
+def test_an_old_ticked_plan_is_left_untouched(
+    tmp_path: Path, calendar: FakeCalDAV
+) -> None:
+    root = tmp_path / "WLB"
+    old_monday = date(2024, 1, 1)
+    write_week(
+        root,
+        old_monday,
+        {0: [f"- [x] `{old_monday:%m/%d}` ![重点] 两年前已完成的事"]},
+    )
+    config = make_config(root, calendar, tmp_path)
+
+    report = run(config)
+
+    assert report.ok, report.errors
+    assert calendar.items == {}
+    assert "winnie:uid" not in markdown(root)

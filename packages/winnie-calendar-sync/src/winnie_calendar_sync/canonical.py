@@ -10,9 +10,13 @@ from zoneinfo import ZoneInfo
 from winnie_schedule.model import Event
 
 # Tags that describe the schedule itself, never a calendar category.
-RESERVED_TAGS = frozenset({"日程", "每天"})
+RESERVED_TAGS = frozenset({"日程", "每天", "重点"})
 WEEKDAY_TAGS = frozenset(f"周{name}" for name in "一二三四五六日天")
 
+# The owner's "must not slip" badge lives in the item text, not the tag list.
+# It is a reference link with no target, so the general Markdown-link stripper
+# would leave it in a calendar SUMMARY.
+PRIORITY_MARKER_RE = re.compile(r"!?\[重点\]")
 MARKDOWN_LINK_RE = re.compile(r"!?\[(?P<text>[^\]]*)\]\([^)]*\)")
 ANGLE_LINK_RE = re.compile(r"<([^>\s]+)>")
 INLINE_MARKS_RE = re.compile(r"(\*\*|__|~~|`)")
@@ -42,11 +46,17 @@ def strip_inline_markdown(text: str) -> str:
     The week file remains the formatted record; the calendar gets readable
     plain text. Links keep their label, emphasis and code markers disappear.
     """
+    text = PRIORITY_MARKER_RE.sub("", text)
     text = MARKDOWN_LINK_RE.sub(lambda match: match.group("text"), text)
     text = ANGLE_LINK_RE.sub(lambda match: match.group(1), text)
     text = INLINE_MARKS_RE.sub("", text)
     text = text.replace("**", "").replace("__", "")
     return WHITESPACE_RE.sub(" ", text).strip()
+
+
+def is_priority(text: str) -> bool:
+    """True when the item carries the ``![重点]`` badge."""
+    return bool(PRIORITY_MARKER_RE.search(text))
 
 
 def normalize_tags(tags: object) -> tuple[str, ...]:
@@ -74,6 +84,7 @@ class Item:
     note: str = ""
     tags: tuple[str, ...] = ()
     done: bool = False
+    priority: bool = False
     all_day: bool = False
     start: str | None = None
     end: str | None = None
@@ -86,6 +97,7 @@ class Item:
             "note": self.note,
             "tags": list(self.tags),
             "done": self.done,
+            "priority": self.priority,
             "all_day": self.all_day,
             "start": self.start,
             "end": self.end,
@@ -100,6 +112,7 @@ class Item:
             note=str(payload.get("note", "")),
             tags=tuple(str(tag) for tag in payload.get("tags", ())),  # type: ignore[arg-type]
             done=bool(payload.get("done", False)),
+            priority=bool(payload.get("priority", False)),
             all_day=bool(payload.get("all_day", False)),
             start=(str(payload["start"]) if payload.get("start") else None),
             end=(str(payload["end"]) if payload.get("end") else None),
@@ -123,24 +136,28 @@ def from_markdown(event: Event, *, default_duration_minutes: int) -> Item:
     """
     assert event.uid, "the caller assigns a UID before mapping"
     assert event.day is not None
+    priority = is_priority(event.text)
+    summary = strip_inline_markdown(event.text)
     if event.start is None:
         return Item(
             uid=event.uid,
             date=event.day,
-            summary=event.text,
+            summary=summary,
             note=event.note,
             tags=normalize_tags(event.tags),
             done=event.done,
+            priority=priority,
             all_day=True,
         )
     end = event.end or add_minutes(event.start, default_duration_minutes)
     return Item(
         uid=event.uid,
         date=event.day,
-        summary=event.text,
+        summary=summary,
         note=event.note,
         tags=normalize_tags(event.tags),
         done=event.done,
+        priority=priority,
         all_day=False,
         start=event.start,
         end=end,
@@ -159,6 +176,11 @@ def from_component(component, *, timezone: ZoneInfo, default_duration_minutes: i
     note = str(component.get("DESCRIPTION") or "").strip()
     tags = normalize_tags(_categories(component))
     done = str(component.get("X-WINNIE-DONE") or "").strip().upper() in {"TRUE", "1", "YES"}
+    priority = str(component.get("X-WINNIE-PRIORITY") or "").strip().upper() in {
+        "TRUE",
+        "1",
+        "YES",
+    }
 
     start_value = component.decoded("DTSTART")
     if isinstance(start_value, datetime):
@@ -187,6 +209,7 @@ def from_component(component, *, timezone: ZoneInfo, default_duration_minutes: i
             note=note,
             tags=tags,
             done=done,
+            priority=priority,
             all_day=False,
             start=start,
             end=end,
@@ -202,6 +225,7 @@ def from_component(component, *, timezone: ZoneInfo, default_duration_minutes: i
             note=note,
             tags=tags,
             done=done,
+            priority=priority,
             all_day=True,
         )
     raise UnsupportedEvent(f"unsupported DTSTART {type(start_value).__name__}")

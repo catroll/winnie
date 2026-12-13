@@ -26,14 +26,15 @@ from .canonical import (
     add_minutes,
     from_component,
     from_markdown,
+    is_priority,
     markdown_time,
 )
 from .config import RunReport, SyncConfig
 from .ics import ICSBuildError, build_calendar
 from .state import State
 
-FIELDS = ("summary", "note", "tags", "done", "date", "start", "end", "all_day")
-MARKDOWN_FIELDS = frozenset({"summary", "note", "tags", "done"})
+FIELDS = ("summary", "note", "tags", "done", "priority", "date", "start", "end", "all_day")
+MARKDOWN_FIELDS = frozenset({"summary", "note", "tags", "done", "priority"})
 
 
 class SyncError(RuntimeError):
@@ -113,8 +114,19 @@ class Engine:
             except ParseError as exc:
                 raise SyncError(f"cannot parse {path}: {exc}") from exc
             for event in list(week.all_events(DAY_SCOPE)):
-                if self.config.scope_tag not in event.tags or event.day is None:
+                tagged = self.config.scope_tag in event.tags
+                priority = is_priority(event.text)
+                if event.day is None or not (tagged or priority):
                     continue
+                if priority and not tagged:
+                    # A marked plan joins the calendar only inside the sync
+                    # window, and a historical, already-ticked plan must not
+                    # even receive a UID comment: the marker exists on many
+                    # old lines that were never calendar items.
+                    if not self._in_window(event.day):
+                        continue
+                    if event.done and not event.uid:
+                        continue
                 if not event.uid:
                     if self.config.dry_run:
                         event.uid = f"dry-{uuid.uuid4()}"
@@ -298,6 +310,14 @@ class Engine:
     # ------------------------------------------------------------- operations
 
     def _create_remote(self, item: Item, report: RunReport) -> str:
+        if item.priority and item.done:
+            # A plan ticked before its first sync has nothing left to alarm;
+            # creating a completed event would only add calendar noise.
+            report.skipped += 1
+            report.actions.append(
+                {"action": "skip", "uid": item.uid, "reason": "done priority plan"}
+            )
+            return ""
         href = self.config.collection + f"{item.uid}.ics"
         report.actions.append({"action": "push-create", "uid": item.uid, "summary": item.summary})
         report.pushed += 1
@@ -373,7 +393,7 @@ class Engine:
         editor.update_event(
             week,
             event.id,
-            text=item.summary or "未命名日程",
+            text=_markdown_text(item),
             start=start or "",
             end=end,
             done=item.done,
@@ -404,7 +424,7 @@ class Engine:
         start, end = markdown_time(item, default_duration_minutes=self.config.default_duration_minutes)
         result = editor.add_event(
             week,
-            text=item.summary or "未命名日程",
+            text=_markdown_text(item),
             day=item.date,
             start=start,
             end=end,
@@ -503,6 +523,12 @@ class Engine:
 
 def _same(left: Item, right: Item) -> bool:
     return left.payload() == right.payload()
+
+
+def _markdown_text(item: Item) -> str:
+    """The line text: the badge is part of the schedule's own notation."""
+    summary = item.summary or "未命名日程"
+    return f"![重点] {summary}" if item.priority else summary
 
 
 def _find_event(week, uid: str) -> Event | None:

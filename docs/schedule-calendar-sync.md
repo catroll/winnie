@@ -75,9 +75,9 @@ design keeps the data on the home host and uses the already-filed domain.
 
 ## 3. What maps, and what does not
 
-Only a day item that carries `[日程]` is a candidate. Week-level items
-(`## 工作事项`), routine items (`[每天]`, `[周X]`) and all other tasks are
-ignored, whatever their date.
+A day item is a candidate when it carries `[日程]` or the `![重点]` badge.
+Week-level items (`## 工作事项`), routine items (`[每天]`, `[周X]`) and all
+other tasks are ignored, whatever their date.
 
 Time syntax:
 
@@ -98,8 +98,9 @@ Field mapping:
 | item text | `SUMMARY` | Inline Markdown is stripped; the week file keeps the formatting |
 | continuation block | `DESCRIPTION` | Round-trips as the note |
 | `[x]` | `X-WINNIE-DONE: TRUE` | No standard "done" on `VEVENT`; the phone does not render it |
+| `![重点]` | `X-WINNIE-PRIORITY: TRUE` + two `VALARM`s | Marked plan; the badge is stripped from `SUMMARY` |
 | UID comment | `UID` | One resource per UID at `<uid>.ics` |
-| — | `LOCATION`, `ATTENDEE`, `VALARM`, `URL` | Preserved when the bridge rewrites a resource; never written into Markdown |
+| — | `LOCATION`, `ATTENDEE`, `VALARM`, `URL` | Preserved when the bridge rewrites a resource; it writes only its own `X-WINNIE-ALARM` pair |
 | — | `RRULE`/`RDATE`/`EXDATE`, multi-day | Not synced in v1; calendar-only, counted in the run report |
 
 Completion is Markdown-owned. `done_policy: keep` (the default) leaves the
@@ -107,6 +108,33 @@ calendar event visible when the checkbox is checked. `transparent` and `cancel`
 are implemented as optional policies; the round-trip is keyed on
 `X-WINNIE-DONE`, so a cancellation set by another client is preserved but does
 not check the Markdown item.
+
+### Marked plans (`![重点]`)
+
+A day item carrying the badge is mirrored even without `[日程]`, so the plan
+reaches the phone calendar and its OS alarm. The event carries
+`X-WINNIE-PRIORITY:TRUE` and two alarms owned by the bridge:
+
+| Alarm | Local time | Trigger |
+|---|---|---|
+| evening before | T-1 20:00 | `TRIGGER:-PT4H` for an all-day item |
+| morning of | T-0 09:00 | `TRIGGER:PT9H` for an all-day item |
+
+The triggers are **durations**, not absolute date-times. DAVx⁵ stores an alarm
+as minutes from the event start; an absolute UTC trigger was read as a local
+wall-clock time, so a 20:00 alarm arrived as 12:00 and the 09:00 one as 01:00.
+A relative trigger maps correctly for all-day and timed items alike.
+
+Rules:
+
+- the badge is stripped from `SUMMARY`; the week file keeps it;
+- ticking the box removes only the bridge's alarms (they are marked
+  `X-WINNIE-ALARM:TRUE`), so a reminder the owner set on the phone survives;
+  the event stays as a completed record;
+- unmarking a priority-only item drops it from the calendar; the line stays;
+- only items inside the sync window are considered, and a historical ticked
+  plan without a UID is left byte-identical (old week files are full of the
+  badge and must not gain UID comments).
 
 ### CardDAV: shared transport, no Markdown bridge
 
@@ -471,7 +499,7 @@ verified in [calendar-activation.md](./calendar-activation.md) §10.4.
 | One real WLB item end to end, byte-identical restore | Verified |
 | Phone DAVx⁵ account | **Done 2026-12-13**: account connected, calendar row created, create/update/delete verified; see the activation doc |
 | Ubuntu GNOME/Evolution account | Account reads and writes (Evolution-created event imported 2026-12-13); switching GOA **Files** off and the neutral `/winnie-dav/` URL remain cleanup |
-| `[重点]` plans in `WLB 计划` with a `VALARM` | Decided 2026-12-13 (same collection, not a second calendar); not implemented |
+| `[重点]` plans in `WLB 计划` with a `VALARM` | **Done 2026-12-13**: mirrored with `X-WINNIE-PRIORITY` and two relative alarms; ticking removes only the bridge alarms |
 | GitPIM two-way sync | Decided 2026-12-13; design in [gitpim-sync.md](./gitpim-sync.md); not implemented |
 | Two-client conflict scenario | Unit-tested; real-device run pending |
 | Backup and restore rehearsal | Done (2026-12-08): snapshot, scratch restore with a real item, event round trip |
@@ -485,11 +513,7 @@ verified in [calendar-activation.md](./calendar-activation.md) §10.4.
    there. Re-run the six-row acceptance table after any client or ROM change.
 2. Add the `个人通讯录` address book to the phone and Ubuntu contacts if the
    owner wants contact sync; CardDAV has no Markdown bridge.
-3. Write the `VALARM` for a `[重点]` item when it enters `WLB 计划`, and
-   remove the event when the box is ticked. The bridge currently preserves
-   `VALARM` but never writes one (§3), so the OS-level alarm rung is still
-   missing.
-4. Build the GitPIM two-way bridge described in
+3. Build the GitPIM two-way bridge described in
    [gitpim-sync.md](./gitpim-sync.md). It is a separate writable store, not a
    mirror; the identity and deletion rules are the load-bearing parts.
 

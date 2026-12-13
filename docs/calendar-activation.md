@@ -245,10 +245,43 @@ on the account page. DAVx⁵ exposes no sync broadcast.
 | WLB → Calendar | `sc update ... --time 16:00~16:30` | ICS changed; DAVx⁵ pulled; phone row `dtstart` moved to 16:00 |
 | WLB → delete | removed both test lines | bridge `deleted: 2`; collection 0 resources; phone rows gone |
 | Ubuntu → WLB | Evolution event `hello` 12/13 | line imported with `[日程]` and UID |
+| `[重点]` → calendar | 12/26 marked plan mirrored | all-day event with two alarms; phone reminders `minutes=240` (T-1 20:00) and `minutes=-540` (T-0 09:00) |
 
 Test items were removed afterwards; `linked: 0` and the WLB tree is clean.
 The `hello` event came from Evolution, so the Ubuntu write path is real, not
 only a read.
+
+### 10.6 The calendar alarm fired at the wrong hour
+
+**Symptom.** The mirrored 12/26 plan had alarms at 20:00 the day before and
+09:00 on the day in the ICS, but the phone stored `minutes=720` (12:00) and
+`minutes=-60` (01:00).
+
+**Cause.** The bridge wrote absolute UTC triggers
+(`TRIGGER;VALUE=DATE-TIME:20261225T120000Z`). DAVx⁵ reduces an alarm to
+minutes from the event start and read that UTC clock as a local wall-clock
+time, so 12:00Z became 12:00 local and 01:00Z became 01:00 local.
+
+**Fix.** Emit durations instead: `TRIGGER:-PT4H` and `TRIGGER:PT9H` for an
+all-day item, computed from its `DTSTART`. The phone now stores `minutes=240`
+and `minutes=-540`, which the calendar app shows as 20:00 and 09:00. The
+existing resource had to be deleted and recreated (the canonical fields did
+not change, so no normal push would have rebuilt it).
+
+### 10.7 Historical `![重点]` lines gained UID comments
+
+**Symptom.** After the priority mirror landed, 2025 week files and a 12/13
+work line were modified with `<!-- winnie:uid=... -->`; those items are done
+and years outside the sync window.
+
+**Cause.** The local scan selected by tag or badge over the whole tree, while
+the window check only existed for remote imports. The `![重点]` badge appears
+on old lines that were never calendar items.
+
+**Fix.** A priority-only item is now considered only inside the sync window,
+and a ticked priority item without a UID is skipped entirely. The unintended
+UID comments were reverted. `[日程]` items keep their previous whole-tree
+behaviour.
 
 ### 10.5 Phone setup details that mattered
 
