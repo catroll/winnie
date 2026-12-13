@@ -19,6 +19,8 @@ from datetime import date, datetime, time, timedelta, timezone as dt_timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
+from dateutil.rrule import rrulestr
+
 from winnie_schedule import editor
 from winnie_schedule.lock import tree_lock
 from winnie_schedule.parser import parse_file
@@ -39,11 +41,26 @@ class PhoneEvent:
     start: str | None
     end: str | None
     all_day: bool
+    series_id: str = ""
 
 
 def _signature(calendar: str, starts: datetime, ends: datetime | None, all_day: bool) -> str:
     raw = f"{calendar}|{starts.isoformat()}|{ends.isoformat() if ends else ''}|{all_day}"
     return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:20]
+
+
+def _series_id(row: sqlite3.Row) -> str:
+    raw = "|".join(
+        str(row[key] or "")
+        for key in ("device_id", "external_id", "id", "starts_at", "recurrence")
+    )
+    return hashlib.sha1(raw.encode("utf-8")).hexdigest()[:16]
+
+
+def _series_key(series_id: str, moment: datetime) -> str:
+    return hashlib.sha1(
+        f"series:{series_id}:{moment.isoformat()}".encode("utf-8")
+    ).hexdigest()[:20]
 
 
 def _local(value: datetime, zone_name: str, default_zone: str) -> datetime:
@@ -64,6 +81,7 @@ def load_phone_events(
     since: date,
     until: date,
     timezone: str = "Asia/Shanghai",
+    device_id: str = "",
 ) -> list[PhoneEvent]:
     if not db_path.is_file() or not names:
         return []
@@ -72,11 +90,19 @@ def load_phone_events(
     connection.row_factory = sqlite3.Row
     try:
         rows = connection.execute(
-            f"SELECT calendar_name, title, description, starts_at, ends_at, all_day, timezone"
+            f"SELECT device_id, external_id, id, calendar_name, title, description,"
+            f" starts_at, ends_at, all_day, timezone, recurrence"
             f" FROM phone_calendar_events"
             f" WHERE deleted_at IS NULL AND calendar_name IN ({placeholders})"
-            f" AND date(starts_at) BETWEEN ? AND ?",
-            (*names, since.isoformat(), until.isoformat()),
+            f" AND (date(starts_at) BETWEEN ? AND ?"
+            f" OR (recurrence IS NOT NULL AND recurrence != ''))"
+            + (" AND device_id = ?" if device_id else ""),
+            (
+                *names,
+                since.isoformat(),
+                until.isoformat(),
+                *((device_id,) if device_id else ()),
+            ),
         ).fetchall()
     finally:
         connection.close()
@@ -101,6 +127,45 @@ def load_phone_events(
         except ValueError:
             continue
         all_day = bool(row["all_day"])
+        title = str(row["title"] or "").strip() or "未命名日程"
+        note = str(row["description"] or "").strip()
+        recurrence = str(row["recurrence"] or "").strip()
+        if recurrence:
+            # A repeating phone event has one master row but many instances.
+            # Expand the next two weeks into lines; older lines stay as
+            # history and are not deleted while the series still exists.
+            series_id = _series_id(row)
+            rule_text = recurrence[7:] if recurrence.upper().startswith("RRULE:") else recurrence
+            try:
+                rule = rrulestr(rule_text, dtstart=starts)
+            except ValueError:
+                continue
+            horizon_start = datetime.now(starts.tzinfo).replace(
+                hour=0, minute=0, second=0, microsecond=0
+            )
+            horizon_end = horizon_start + timedelta(days=14)
+            for occurrence in rule.between(horizon_start, horizon_end, inc=True):
+                local = occurrence.astimezone(starts.tzinfo)
+                signature = _series_key(series_id, local)
+                if signature in seen:
+                    continue
+                seen.add(signature)
+                duration = (ends - starts) if ends else timedelta(hours=1)
+                finish = local + duration
+                events.append(
+                    PhoneEvent(
+                        signature=signature,
+                        uid="",
+                        title=title,
+                        note=note,
+                        on=local.date(),
+                        start=None if all_day else f"{local:%H:%M}",
+                        end=None if all_day else f"{finish:%H:%M}",
+                        all_day=all_day,
+                        series_id=series_id,
+                    )
+                )
+            continue
         signature = _signature(str(row["calendar_name"]), starts, ends, all_day)
         if signature in seen:
             continue
@@ -111,8 +176,8 @@ def load_phone_events(
             PhoneEvent(
                 signature=signature,
                 uid="",
-                title=str(row["title"] or "").strip() or "未命名日程",
-                note=str(row["description"] or "").strip(),
+                title=title,
+                note=note,
                 on=starts.date(),
                 start=start,
                 end=end,
@@ -131,8 +196,16 @@ class PhoneState:
         self.connection.execute(
             "CREATE TABLE IF NOT EXISTS links ("
             " signature TEXT PRIMARY KEY, uid TEXT NOT NULL, on_date TEXT NOT NULL,"
-            " title TEXT NOT NULL)"
+            " title TEXT NOT NULL, series_id TEXT NOT NULL DEFAULT '')"
         )
+        columns = {
+            str(row[1])
+            for row in self.connection.execute("PRAGMA table_info(links)")
+        }
+        if "series_id" not in columns:
+            self.connection.execute(
+                "ALTER TABLE links ADD COLUMN series_id TEXT NOT NULL DEFAULT ''"
+            )
         self.connection.commit()
 
     def close(self) -> None:
@@ -144,12 +217,16 @@ class PhoneState:
             for row in self.connection.execute("SELECT * FROM links")
         }
 
-    def save(self, signature: str, uid: str, on: date, title: str) -> None:
+    def save(
+        self, signature: str, uid: str, on: date, title: str, series_id: str = ""
+    ) -> None:
         self.connection.execute(
-            "INSERT INTO links (signature, uid, on_date, title) VALUES (?, ?, ?, ?)"
+            "INSERT INTO links (signature, uid, on_date, title, series_id)"
+            " VALUES (?, ?, ?, ?, ?)"
             " ON CONFLICT(signature) DO UPDATE SET uid = excluded.uid,"
-            " on_date = excluded.on_date, title = excluded.title",
-            (signature, uid, on.isoformat(), title),
+            " on_date = excluded.on_date, title = excluded.title,"
+            " series_id = excluded.series_id",
+            (signature, uid, on.isoformat(), title, series_id),
         )
         self.connection.commit()
 
@@ -201,13 +278,20 @@ def sync_phone(
     until: date,
     state_path: Path,
     timezone: str = "Asia/Shanghai",
+    device_id: str = "",
+    approve_deletions: bool = False,
     apply: bool = False,
     max_deletions: int = 3,
     max_fraction: float = 0.2,
 ) -> PhoneReport:
     report = PhoneReport()
     events = load_phone_events(
-        db_path, names=names, since=since, until=until, timezone=timezone
+        db_path,
+        names=names,
+        since=since,
+        until=until,
+        timezone=timezone,
+        device_id=device_id,
     )
     with tree_lock(root):
         state = PhoneState(state_path)
@@ -235,7 +319,9 @@ def sync_phone(
                         )
                         if event.note and result.event is not None:
                             editor.set_event_note(result.week, result.event.id, event.note)
-                        state.save(event.signature, uid, event.on, event.title)
+                        state.save(
+                            event.signature, uid, event.on, event.title, event.series_id
+                        )
                     report.created.append(uid)
                     continue
                 uid = str(row["uid"])
@@ -271,14 +357,32 @@ def sync_phone(
                         tags_add=(PHONE_TAG,),
                         uid=uid,
                     )
-                    state.save(event.signature, uid, event.on, event.title)
+                    state.save(
+                        event.signature, uid, event.on, event.title, event.series_id
+                    )
                 report.updated.append(uid)
 
-            stale = [signature for signature in previous if signature not in current]
-            guarded = bool(stale) and (
-                not events
-                or len(stale) > max_deletions
-                or (len(previous) >= 10 and len(stale) / len(previous) > max_fraction)
+            current_series = {event.series_id for event in events if event.series_id}
+            stale = [
+                signature
+                for signature in previous
+                if signature not in current
+                and not (
+                    "series_id" in previous[signature].keys()
+                    and previous[signature]["series_id"] in current_series
+                )
+            ]
+            guarded = (
+                bool(stale)
+                and not approve_deletions
+                and (
+                    not events
+                    or len(stale) > max_deletions
+                    or (
+                        len(previous) >= 10
+                        and len(stale) / len(previous) > max_fraction
+                    )
+                )
             )
             if guarded and stale:
                 report.held = stale

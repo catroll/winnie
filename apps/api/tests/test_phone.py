@@ -1303,3 +1303,42 @@ async def test_a_contact_birthday_that_is_not_a_date_is_rejected(
 
     assert result.status_code == 422
     assert "birthday" in result.text
+
+
+@pytest.mark.asyncio
+async def test_full_calendar_snapshot_purges_an_omitted_recurring_event(
+    phone_client: httpx.AsyncClient,
+) -> None:
+    """A weekly class is read regardless of its start, so omission means gone."""
+    device = await register(phone_client)
+    old = {
+        "external_id": "weekly-old",
+        "title": "Old weekly class",
+        "starts_at": (NOW - timedelta(days=400)).isoformat(),
+        "ends_at": (NOW - timedelta(days=400) + timedelta(hours=1)).isoformat(),
+        "recurrence": "FREQ=WEEKLY;WKST=MO;BYDAY=MO,TU,WE,TH,FR",
+    }
+    await sync(phone_client, device["id"], "calendar", [old])
+
+    inside = {
+        "external_id": "new-1",
+        "title": "This week",
+        "starts_at": (NOW + timedelta(hours=1)).isoformat(),
+        "ends_at": (NOW + timedelta(hours=2)).isoformat(),
+    }
+    result = await sync(
+        phone_client,
+        device["id"],
+        "calendar",
+        [inside],
+        mode="full",
+        since=NOW - timedelta(days=30),
+        until=NOW + timedelta(days=30),
+    )
+    assert result.status_code == 200, result.text
+    assert result.json()["deleted"] == 1
+    titles = [
+        row["title"]
+        for row in (await phone_client.get("/api/v1/phone/calendar")).json()
+    ]
+    assert titles == ["This week"]

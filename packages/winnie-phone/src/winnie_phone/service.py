@@ -809,7 +809,15 @@ class PhoneService:
                 continue
             if snapshot is None or external_id in snapshot:
                 continue
-            if window_column is not None and (since is not None or until is not None):
+            # Recurring rows are always in a full calendar snapshot, whatever
+            # their first occurrence; the window only protects non-recurring
+            # history the client did not read.
+            recurring = bool(str(getattr(row, "recurrence", "") or "").strip())
+            if (
+                window_column is not None
+                and (since is not None or until is not None)
+                and not recurring
+            ):
                 value = getattr(row, "starts_at", None)
                 if value is None:
                     continue

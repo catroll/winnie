@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import sqlite3
 import sys
 from datetime import date, timedelta
 from pathlib import Path
@@ -52,6 +53,19 @@ def load_env(path: Path) -> None:
         os.environ.setdefault(key.strip(), value.strip().strip('"').strip("'"))
 
 
+def latest_device(db_path: Path) -> str:
+    if not db_path.is_file():
+        return ""
+    connection = sqlite3.connect(db_path)
+    try:
+        row = connection.execute(
+            "SELECT id FROM phone_devices ORDER BY last_seen_at DESC LIMIT 1"
+        ).fetchone()
+    finally:
+        connection.close()
+    return str(row[0]) if row else ""
+
+
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--root", type=Path, default=DEFAULT_ROOT)
@@ -84,6 +98,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--phone-db", type=Path, default=PHONE_DB)
     parser.add_argument("--phone-calendar", default="Phone")
     parser.add_argument(
+        "--phone-device",
+        default="",
+        help="device id; empty means the most recently seen phone",
+    )
+    parser.add_argument(
         "--import",
         dest="do_import",
         action="store_true",
@@ -115,6 +134,7 @@ def main() -> int:
     if args.apply:
         phone_payload = None
         if args.phone:
+            device_id = args.phone_device or latest_device(args.phone_db)
             phone = sync_phone(
                 args.phone_db,
                 args.root,
@@ -122,6 +142,8 @@ def main() -> int:
                 since=since,
                 until=until,
                 state_path=PHONE_STATE,
+                device_id=device_id,
+                approve_deletions=args.approve_deletions,
                 apply=not args.dry_run,
             )
             phone_payload = phone.as_dict()

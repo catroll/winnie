@@ -192,6 +192,12 @@ apps/api/.venv/bin/python scripts/schedule-sync.py --status
 - The importer reads the `Phone` calendar by default; `--phone-calendar`
   changes the name. `WLB 计划` is never imported (it is the bridge's own
   output).
+- It uses the most recently seen device by default; `--phone-device` selects a
+  specific one. Without that, rows left by a previous phone leak into the
+  schedule.
+- A recurring phone event is expanded into the **next two weeks** as one
+  `[手机]` line per occurrence. Lines older than that stay as history; the
+  series identity keeps them from being deleted while the series still exists.
 - The import is one-way: the phone snapshot wins. The resulting WLB lines are
   tagged `[手机]` and only go to `手机镜像`.
 
@@ -335,6 +341,9 @@ GitPIM uses a separate `gpk_` key: update `主机/eqr/gitpim-api`, rebuild
 - The phone-local importer reads the snapshot the Winnie app uploads; if the
   app is not running, the snapshot is stale (the bridge says nothing new, not
   that the phone is empty).
+- Recurring phone events are expanded for two weeks only; later occurrences
+  appear as the window rolls forward. A series that ends produces no new
+  lines, and its old lines are kept as history.
 
 ## 13. Security and cost review
 

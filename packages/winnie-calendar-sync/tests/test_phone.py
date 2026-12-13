@@ -17,20 +17,30 @@ def _database(path: Path) -> Path:
         "CREATE TABLE phone_calendar_events ("
         " id TEXT, device_id TEXT, external_id TEXT, calendar_name TEXT,"
         " title TEXT, description TEXT, starts_at TEXT, ends_at TEXT,"
-        " all_day INTEGER, timezone TEXT, deleted_at TEXT)"
+        " all_day INTEGER, timezone TEXT, recurrence TEXT, deleted_at TEXT)"
     )
     connection.commit()
     connection.close()
     return path
 
 
-def _insert(path: Path, *, title: str, starts: str, ends: str, all_day: int = 0) -> None:
+def _insert(
+    path: Path,
+    *,
+    title: str,
+    starts: str,
+    ends: str | None,
+    all_day: int = 0,
+    recurrence: str = "",
+    device_id: str = "dev1",
+) -> None:
     connection = sqlite3.connect(path)
     connection.execute(
         "INSERT INTO phone_calendar_events"
-        " (calendar_name, title, description, starts_at, ends_at, all_day, timezone)"
-        " VALUES ('Phone', ?, '', ?, ?, ?, 'Asia/Shanghai')",
-        (title, starts, ends, all_day),
+        " (device_id, calendar_name, title, description, starts_at, ends_at,"
+        " all_day, timezone, recurrence)"
+        " VALUES (?, 'Phone', ?, '', ?, ?, ?, 'Asia/Shanghai', ?)",
+        (device_id, title, starts, ends, all_day, recurrence),
     )
     connection.commit()
     connection.close()
@@ -92,3 +102,61 @@ def test_phone_events_become_tagged_lines_and_follow_edits(tmp_path: Path) -> No
     assert removed.deleted
     assert "改名后" not in path.read_text(encoding="utf-8")
     assert "留下的事件" in path.read_text(encoding="utf-8")
+
+
+def test_a_recurring_phone_event_expands_the_next_two_weeks(tmp_path: Path) -> None:
+    monday = date.today() - timedelta(days=date.today().weekday())
+    root = tmp_path / "WLB"
+    write_week(root, monday, {0: [f"- [ ] `{monday:%m/%d}` 普通任务"]})
+    db = _database(tmp_path / "phone.db")
+    old_start = date.today() - timedelta(days=60)
+    _insert(
+        db,
+        title="带图图去知了上课",
+        starts=f"{old_start} 07:50:00.000000",
+        ends=None,
+        recurrence="FREQ=WEEKLY;WKST=MO;BYDAY=MO,TU,WE,TH,FR",
+    )
+
+    report = sync_phone(
+        db,
+        root,
+        names=("Phone",),
+        since=date.today() - timedelta(days=1),
+        until=date.today() + timedelta(days=7),
+        state_path=tmp_path / "state.sqlite3",
+        apply=True,
+    )
+
+    assert report.ok, report.errors
+    assert len(report.created) >= 5
+    text = "\n".join(p.read_text(encoding="utf-8") for p in root.rglob("*.md"))
+    assert "[手机]" in text
+    assert "[15:50~16:50]" in text
+    assert "带图图去知了上课" in text
+
+
+def test_only_the_selected_phone_is_imported(tmp_path: Path) -> None:
+    monday = date.today() - timedelta(days=date.today().weekday())
+    root = tmp_path / "WLB"
+    write_week(root, monday, {0: [f"- [ ] `{monday:%m/%d}` 普通任务"]})
+    db = _database(tmp_path / "phone.db")
+    day = monday + timedelta(days=1)
+    _insert(db, title="当前手机", starts=f"{day} 01:30:00.000000", ends=f"{day} 02:00:00.000000", device_id="devA")
+    _insert(db, title="另一台手机", starts=f"{day} 01:30:00.000000", ends=f"{day} 02:00:00.000000", device_id="devB")
+
+    report = sync_phone(
+        db,
+        root,
+        names=("Phone",),
+        since=monday - timedelta(days=1),
+        until=monday + timedelta(days=7),
+        state_path=tmp_path / "state.sqlite3",
+        device_id="devA",
+        apply=True,
+    )
+
+    assert report.ok, report.errors
+    text = "\n".join(p.read_text(encoding="utf-8") for p in root.rglob("*.md"))
+    assert "当前手机" in text
+    assert "另一台手机" not in text
