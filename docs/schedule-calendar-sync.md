@@ -468,6 +468,8 @@ endpoint by `curl`.
 | One real WLB item end to end, byte-identical restore | Verified |
 | Phone DAVx⁵ account | **Manual step pending** |
 | Ubuntu GNOME/Evolution account | Account added and reading (Evolution/GOA requests answer 207); the write round trip and turning GOA **Files** off are pending |
+| `[重点]` plans in `WLB 计划` with a `VALARM` | Decided 2026-12-13 (same collection, not a second calendar); not implemented |
+| GitPIM two-way sync | Decided 2026-12-13; design in [gitpim-sync.md](./gitpim-sync.md); not implemented |
 | Two-client conflict scenario | Unit-tested; real-device run pending |
 | Backup and restore rehearsal | Done (2026-12-08): snapshot, scratch restore with a real item, event round trip |
 | Public relay check and outage alert | Done (2026-12-08): `make calendar-status`, `winnie-cal-relay-watch.timer`, push on transition |
@@ -475,12 +477,19 @@ endpoint by `curl`.
 
 ## 13. Remaining work
 
-1. Add the DAVx⁵ account on the phone and the CalDAV account on Ubuntu; run the
-   acceptance list (create, retitle, move, delete in each direction). The Ubuntu
-   account already reads the collection; the phone has never connected (no
+1. Activate the clients with the step-by-step list and acceptance table in
+   [calendar-activation.md](./calendar-activation.md). The Ubuntu account
+   already reads the empty collection; the phone has never connected (no
    DAVx⁵ request appears in 30 days of Radicale logs).
 2. Add the `个人通讯录` address book to the phone and Ubuntu contacts if the
    owner wants contact sync; CardDAV has no Markdown bridge.
+3. Write the `VALARM` for a `[重点]` item when it enters `WLB 计划`, and
+   remove the event when the box is ticked. The bridge currently preserves
+   `VALARM` but never writes one (§3), so the OS-level alarm rung is still
+   missing.
+4. Build the GitPIM two-way bridge described in
+   [gitpim-sync.md](./gitpim-sync.md). It is a separate writable store, not a
+   mirror; the identity and deletion rules are the load-bearing parts.
 
 Deliberately not done: linger. The owner's standing decision (2026-11-18) is
 that the user units run only while a login session exists on this host, so the

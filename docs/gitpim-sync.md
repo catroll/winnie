@@ -1,0 +1,138 @@
+# GitPIM two-way sync (design)
+
+Status: **decided 2026-12-13, not implemented.** The owner chose two-way
+sync, not the read-only mirror. The client activation checklist is
+[calendar-activation.md](./calendar-activation.md); the Radicale hub is
+[schedule-calendar-sync.md](./schedule-calendar-sync.md).
+
+## 1. Decision and shape
+
+GitPIM is a second writable calendar store, not a viewer. A WLB item marked
+`[日程]` must appear in GitPIM, and an event created in GitPIM must become a
+WLB line. The WLB Markdown stays the canonical planning record; GitPIM is a
+peer that can edit the same fields.
+
+```text
+WLB Markdown ([日程])
+   ├── winnie-calendar-sync → Radicale → DAVx⁵ / Evolution
+   └── winnie-pim-sync     → GitPIM HTTP API → web / CLI / TUI / MCP
+```
+
+Both sinks share the same WLB UID. Two independent reconcilers that can each
+import a new event would create the line twice, so the rule is: **one owner
+per import direction**. The Radicale bridge keeps owning the collection it
+already owns; the GitPIM bridge imports only events it has never seen and
+that are absent from the Radicale state, or the two are folded into one
+reconciler with two sinks (preferred, larger refactor).
+
+## 2. What the GitPIM API provides
+
+Verified in the running instance (`127.0.0.1:8795`, public
+`https://gitpim.eqr.hosts.d3v.cn/`):
+
+| Need | Endpoint | Limit |
+|---|---|---|
+| List a window | `GET /api/v1/events?from&to` | no `updated_since`, no cursor |
+| Create | `POST /api/v1/events` | `CreateEvent` accepts `tags`; **no `extra`** |
+| Update | `PUT /api/v1/events/{id}` | full-resource update |
+| Delete | `DELETE /api/v1/events/{id}` | no tombstone |
+| Calendars | `personal` / `work` / `family` | fixed names |
+| Identity | server ULID `evt_...` | not client-supplied |
+| Auth | `Authorization: Bearer gpk_...` | key in KeePass, loopback only |
+
+Consequences:
+
+- **Identity has to ride in `tags`.** The bridge writes
+  `winnie-uid:<uid>` on create and re-sends the complete tag list on every
+  update, because a `PUT` replaces the resource.
+- **Change detection is polling plus hashing.** There is no modified time in
+  the API; the bridge hashes the fields it cares about and compares with the
+  last agreed payload.
+- **Deletion is absence from a complete window listing.** A failed or partial
+  listing must change nothing (fail-closed). An event moved outside the window
+  looks deleted, so the window is part of the sync contract and stays fixed
+  (±16 weeks, the same as the Radicale bridge).
+- **No ICS/CalDAV.** The phone and Ubuntu keep using Radicale; GitPIM cannot
+  serve them without a new Go feature, which is why the hub stays Radicale.
+
+## 3. State
+
+`data/pim-sync/state.sqlite3` (gitignored), one row per WLB UID:
+
+| Field | Meaning |
+|---|---|
+| `uid` | the WLB UID, also the `winnie-uid:` tag |
+| `event_id` | GitPIM ULID |
+| `base` | last agreed canonical payload (hash plus fields) |
+| `seen_at` | last time the event was present in a complete listing |
+
+Recovery without state: query the tag `winnie-uid:<uid>`; if exactly one
+event carries it, adopt it. Two matches is a reported conflict, not a guess.
+
+## 4. Reconciliation
+
+Every 5 minutes, inside the shared `work/` flock:
+
+1. Scan WLB `[日程]` items in the window; assign a UID when missing.
+2. `GET /api/v1/events?from=<back>&to=<forward>`; keep only the mapped
+   calendar (default `work`) and, for deletion detection, the complete set.
+3. Build both maps keyed by UID and compare each pair three ways:
+   `base` (last agreed), Markdown, GitPIM.
+4. Apply the field-ownership table; on a same-field conflict the owner is
+   Markdown for text and GitPIM for time, matching the Radicale bridge.
+   The losing value goes to `data/pim-sync/conflicts/<date>.jsonl`.
+5. New Markdown item → `POST` with the `winnie-uid:` tag; new GitPIM event
+   without a tag → adopt it (new UID, add the tag, append the WLB line).
+6. Deletion: a previously seen event missing from a **complete** listing
+   removes the WLB line after copying it to `trash/`; a removed WLB line
+   deletes the GitPIM event. The same guard as Radicale: at most 3 per cycle,
+   at most 20% when at least 10 paired items, and nothing when the other side
+   is empty. `--approve-deletions` is explicit.
+7. Write the new agreed payload to state in the same cycle, before the next
+   poll, so the bridge's own write cannot be mistaken for an external edit.
+
+The last rule is what prevents a write loop: a cycle whose two sides both
+equal `base` is a no-op, whatever changed them.
+
+## 5. Open questions
+
+1. **Calendar mapping.** All WLB items go to GitPIM `work`, or a tag-based
+   mapping (`[家庭]` → `family`)? Default `work`.
+2. **Untagged GitPIM events.** Adopt them (they are the owner's own events)
+   or ignore them until tagged? Recommend adopt, with a log line.
+3. **One reconciler or two.** Two loops are cheaper to land; one loop with
+   two sinks is safer against duplicate imports. The design recommends the
+   one-loop refactor when the Radicale engine is next touched.
+
+## 6. Phases
+
+| Phase | Work | Estimate |
+|---|---|---|
+| 6.1 | Observation mode: poll, diff, print; no writes | 0.5 day |
+| 6.2 | Import GitPIM → WLB (create/update, tag identity) | 0.5–1 day |
+| 6.3 | Export WLB → GitPIM (create/update/delete) | 0.5 day |
+| 6.4 | Conflicts, guards, loop and failure tests | 1 day |
+| 6.5 | Real-event acceptance and evidence | 0.5 day |
+
+## 7. Risks
+
+- **Duplicate lines** if two reconcilers both import; the ownership rule in
+  section 1 is a hard requirement, not a preference.
+- **Lost tags** if an update omits the full list; the tag is the only identity
+  GitPIM exposes.
+- **False deletions** on a failed listing; every write path is skipped when
+  the listing is not complete.
+- **Two writers on one WLB line** (Radicale and GitPIM in the same cycle);
+  the shared `tree_lock` and per-UID state are the mitigation.
+- **Out-of-window moves** look like a delete plus a create; accepted, with the
+  trash copy as recovery.
+- **Security**: a `gpk_` key has account scope. Keep it in KeePass, wire it
+  through a 0600 env file, call loopback only, and never expose GitPIM's write
+  API beyond the existing public entry.
+
+## 8. Acceptance
+
+One WLB line and one GitPIM event must converge to the same title, time and
+note in both directions; a delete on either side removes the other after one
+cycle; a conflict produces a `conflicts/` line and no silent loss; deleting
+the whole store is blocked by the guard.
