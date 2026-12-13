@@ -50,7 +50,14 @@ class Response:
 
     @property
     def etag(self) -> str:
-        return self.headers.get("etag", "")
+        # HTTP sends an entity tag quoted; keep the bare value internally so a
+        # caller never has to know which side added the quotes.
+        return self.headers.get("etag", "").strip('"')
+
+
+def _quoted(etag: str) -> str:
+    """One pair of quotes around the bare value, whatever the caller holds."""
+    return '"' + etag.strip('"') + '"'
 
 
 class CalDAVClient:
@@ -193,7 +200,7 @@ class CalDAVClient:
     def put(self, href: str, data: bytes, *, etag: str | None = None, create: bool = False) -> tuple[int, str]:
         headers = {"Content-Type": "text/calendar; charset=utf-8"}
         if etag is not None:
-            headers["If-Match"] = f'"{etag}"'
+            headers["If-Match"] = _quoted(etag)
         elif create:
             headers["If-None-Match"] = "*"
         response = self._request("PUT", href, body=data, headers=headers)
@@ -202,7 +209,7 @@ class CalDAVClient:
         return response.status, response.etag
 
     def delete(self, href: str, *, etag: str | None = None) -> None:
-        headers = {"If-Match": f'"{etag}"'} if etag else {}
+        headers = {"If-Match": _quoted(etag)} if etag else {}
         try:
             response = self._request("DELETE", href, headers=headers)
         except CalDAVNotFound:

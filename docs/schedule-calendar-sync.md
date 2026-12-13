@@ -175,6 +175,9 @@ not content: deleting it turns the next run into a first-time pairing.
 5. Apply each decision. Markdown edits go through `winnie-schedule`; calendar
    writes use conditional `PUT` (`If-Match` on update, `If-None-Match: *` on
    create). A `412` means another client won the race; the next cycle merges.
+   A bridge that sends a malformed `If-Match` fails the same way on every
+   cycle instead of once: that was the double-quoted ETag fixed on 2026-12-13
+   (see [calendar-activation.md](./calendar-activation.md) §10.2).
 6. Read back the result and update the state only after both sides match. A
    crash before that is safe: the next cycle sees equal sides and rebases.
 7. Write one JSON log line and the last-run record.
@@ -452,9 +455,9 @@ a fresh `make calendar-install`.
   calendar-only property preservation (LOCATION, VALARM).
 - `apps/api/tests` schedule tests pass unchanged.
 
-Real clients (DAVx⁵ on the phone, GNOME Calendar on Ubuntu) are the remaining
-acceptance step; the protocol path they use is exercised through the public
-endpoint by `curl`.
+Real clients (DAVx⁵ on the phone, GNOME Calendar on Ubuntu) were connected on
+2026-12-13; the phone create/update/delete and the Ubuntu create paths are
+verified in [calendar-activation.md](./calendar-activation.md) §10.4.
 
 ## 12. Rollout status
 
@@ -466,8 +469,8 @@ endpoint by `curl`.
 | Public CalDAV PUT/GET/PROPFIND/DELETE | Verified |
 | CardDAV discovery, address book, vCard PUT/GET/DELETE | Verified |
 | One real WLB item end to end, byte-identical restore | Verified |
-| Phone DAVx⁵ account | **Manual step pending** |
-| Ubuntu GNOME/Evolution account | Account added and reading (Evolution/GOA requests answer 207); the write round trip and turning GOA **Files** off are pending |
+| Phone DAVx⁵ account | **Done 2026-12-13**: account connected, calendar row created, create/update/delete verified; see the activation doc |
+| Ubuntu GNOME/Evolution account | Account reads and writes (Evolution-created event imported 2026-12-13); switching GOA **Files** off and the neutral `/winnie-dav/` URL remain cleanup |
 | `[重点]` plans in `WLB 计划` with a `VALARM` | Decided 2026-12-13 (same collection, not a second calendar); not implemented |
 | GitPIM two-way sync | Decided 2026-12-13; design in [gitpim-sync.md](./gitpim-sync.md); not implemented |
 | Two-client conflict scenario | Unit-tested; real-device run pending |
@@ -477,10 +480,9 @@ endpoint by `curl`.
 
 ## 13. Remaining work
 
-1. Activate the clients with the step-by-step list and acceptance table in
-   [calendar-activation.md](./calendar-activation.md). The Ubuntu account
-   already reads the empty collection; the phone has never connected (no
-   DAVx⁵ request appears in 30 days of Radicale logs).
+1. Keep [calendar-activation.md](./calendar-activation.md) as the reinstall
+   checklist; the 2026-12-13 activation and its three incident write-ups live
+   there. Re-run the six-row acceptance table after any client or ROM change.
 2. Add the `个人通讯录` address book to the phone and Ubuntu contacts if the
    owner wants contact sync; CardDAV has no Markdown bridge.
 3. Write the `VALARM` for a `[重点]` item when it enters `WLB 计划`, and

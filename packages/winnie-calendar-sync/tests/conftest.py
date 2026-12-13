@@ -146,8 +146,10 @@ class FakeCalDAV:
                     self._send(412)
                     return
                 if self.headers.get("If-Match") and current:
-                    expected = self.headers["If-Match"].strip('"')
-                    if current[1] != expected:
+                    # Compare the wire form exactly, like a real CalDAV server:
+                    # stripping quotes here hid a doubly-quoted If-Match.
+                    expected = f'"{current[1]}"'
+                    if self.headers["If-Match"] != expected:
                         self._send(412)
                         return
                 fake.counter += 1
@@ -166,8 +168,8 @@ class FakeCalDAV:
                     self._send(404)
                     return
                 if self.headers.get("If-Match"):
-                    expected = self.headers["If-Match"].strip('"')
-                    if current[1] != expected:
+                    expected = f'"{current[1]}"'
+                    if self.headers["If-Match"] != expected:
                         self._send(412)
                         return
                 del fake.items[path]

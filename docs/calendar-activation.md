@@ -1,8 +1,8 @@
 # Activating the calendar clients
 
-Status: prepared 2026-12-13; the owner's device steps are pending. This is the
-operational checklist that turns the running WLB-to-Radicale bridge into a
-real three-way sync. The design, field ownership and guards are in
+Status: prepared 2026-12-13, **phone and Ubuntu connected and verified the same
+day** (see section 10). Keep this as the reinstall and reference checklist.
+The design, field ownership and guards are in
 [schedule-calendar-sync.md](./schedule-calendar-sync.md); this file is only
 what to do and what to observe.
 
@@ -123,3 +123,123 @@ On completion, put these on the owning task: `linked` count, one bridge log
 line with `pushed`/`pulled`, the Radicale user agent line for DAVx⁵ and
 Evolution, the measured create/edit/delete latency, and any conflict file
 under `data/schedule-sync/conflicts/`.
+
+## 10. Known issues and adb diagnostics (2026-12-13)
+
+This is the incident record: what failed, why, and how it was found. It is the
+part worth reading before the next phone setup.
+
+### 10.1 The phone calendar has no `WLB 计划`
+
+**Symptom.** DAVx⁵ had an account and its account page listed `WLB 计划`, but
+the system calendar app showed no such calendar, and the bridge stayed at
+`linked: 0`. Radicale saw DAVx⁵ discovery (`PROPFIND /winnie/`) but never a
+request for `/winnie/wlb/`.
+
+**Cause.** DAVx⁵ creates the Android calendar row during its **calendar sync**,
+not when the account is added. The system calendar app lists rows in
+`CalendarContract`, so until that sync runs the collection exists on the
+server but not on the phone. On this Huawei ROM the first one-time sync was
+deferred by WorkManager/battery policy, which made the account look connected
+while no calendar existed. The collection toggle also has to be on; a
+collection left unchecked at account creation never syncs.
+
+**Fix.** Check the collection toggle in the account page, then tap
+**Synchronize now**. Verify the row:
+
+```bash
+ADB=~/Projects/Mine/winnie/.android-sdk/platform-tools/adb
+$ADB shell 'content query --uri content://com.android.calendar/calendars \
+  --projection _id:account_name:account_type:calendar_displayName:visible:sync_events'
+```
+
+Expected: one row with `account_name=winnie`, `account_type=bitfire.at.davdroid`,
+`calendar_displayName=WLB 计划`, `visible=1`, `sync_events=1`. Then check the
+calendar app's *show calendars* list; the DAVx⁵ group should now contain it.
+
+### 10.2 Edits fail with `412 precondition failed`
+
+**Symptom.** Adding a phone event reached the WLB file, but changing its time
+in the schedule never reached the calendar. Every bridge cycle ended with
+`PUT ...: precondition failed`.
+
+**Cause.** The CalDAV client kept the quoted ETag from the HTTP header
+(`"17eb..."`) and then formatted `If-Match` again as `f'"{etag}"'`, sending a
+double-quoted value (`""17eb...""`). Radicale compares the wire form exactly,
+so every update (and delete) of an existing resource returned 412. The fake
+CalDAV server in the tests hid it by calling `.strip('"')` before comparing.
+
+**Fix (commit with the ETag normalization).**
+
+- `Response.etag` now strips the surrounding quotes, so every internal value is
+  bare.
+- `put`/`delete` wrap the value exactly once with `_quoted()`.
+- The fake server in `packages/winnie-calendar-sync/tests/conftest.py` now
+  compares `If-Match` with the exact quoted wire form, so the regression
+  cannot pass again.
+
+After the fix the same cycle pushed the changed time and DAVx⁵ pulled it.
+
+### 10.3 adb recipe used for the diagnosis
+
+The phone was attached over USB with USB debugging; `adb` is not on `PATH`,
+use the SDK copy:
+
+```bash
+ADB=~/Projects/Mine/winnie/.android-sdk/platform-tools/adb
+
+$ADB devices -l
+$ADB shell pm list packages | grep -i dav          # com.cozyla.davx here
+$ADB shell dumpsys account | grep -i davdroid      # account exists
+$ADB shell 'content query --uri content://com.android.calendar/events \
+  --projection _id:calendar_id:title:dtstart --where "calendar_id=4"'
+```
+
+Creating a test event from the shell has two traps: a space in the title
+splits the argument unless the whole command is passed as one quoted string,
+and the projection is colon-separated, not comma-separated:
+
+```bash
+$ADB shell 'content insert --uri content://com.android.calendar/events \
+  --bind calendar_id:i:4 --bind "title:s:手机→WLB 测试" \
+  --bind dtstart:l:1797231600000 --bind dtend:l:1797233400000 \
+  --bind eventTimezone:s:Asia/Shanghai --bind allDay:i:0'
+```
+
+After the event is synced, `_sync_id` holds the `.ics` resource name and
+`dirty` returns to 0; that is the quickest proof DAVx⁵ uploaded it:
+
+```bash
+$ADB shell 'content query --uri content://com.android.calendar/events \
+  --projection _id:title:dirty:_sync_id --where "calendar_id=4"'
+$ADB logcat -c && $ADB logcat -d | grep davx5      # after tapping Synchronize now
+```
+
+The FAB is the only reliable trigger from adb: `adb shell input tap 566 2151`
+on the account page. DAVx⁵ exposes no sync broadcast.
+
+### 10.4 Acceptance result (2026-12-13)
+
+| Direction | Test | Result |
+|---|---|---|
+| Phone → WLB | CalendarContract event `手机→WLB 测试` 12/14 15:00 | line imported with `[日程]` and UID; then time changed |
+| WLB → Calendar | `sc update ... --time 16:00~16:30` | ICS changed; DAVx⁵ pulled; phone row `dtstart` moved to 16:00 |
+| WLB → delete | removed both test lines | bridge `deleted: 2`; collection 0 resources; phone rows gone |
+| Ubuntu → WLB | Evolution event `hello` 12/13 | line imported with `[日程]` and UID |
+
+Test items were removed afterwards; `linked: 0` and the WLB tree is clean.
+The `hello` event came from Evolution, so the Ubuntu write path is real, not
+only a read.
+
+### 10.5 Phone setup details that mattered
+
+- The DAVx⁵ package on this phone is `com.cozyla.davx` (account type still
+  `bitfire.at.davdroid`), not `at.bitfire.davdroid`; look for the account type,
+  not the package name.
+- The account URL used the legacy alias
+  `https://www.markjour.com/winnie-cal/`; it works, but the neutral
+  `/winnie-dav/` is the one to use on a reinstall.
+- A phone-created event carries a `Come From :com.android.shell` category when
+  inserted over adb; it is test noise and was removed with the test line.
+- The system calendar can hide an empty calendar. A missing calendar in the
+  app is not proof the account failed; check `CalendarContract` first.
