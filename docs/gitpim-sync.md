@@ -1,7 +1,9 @@
 # GitPIM two-way sync (design)
 
-Status: **decided 2026-12-13, not implemented.** The owner chose two-way
-sync, not the read-only mirror. The client activation checklist is
+Status: **decided 2026-12-13; observation implemented, writes not.** The owner
+chose two-way sync, not the read-only mirror. The observation slice (phase 6.1)
+is in `winnie-calendar-sync.gitpim` and `scripts/pim-sync.py`; it never writes.
+The client activation checklist is
 [calendar-activation.md](./calendar-activation.md); the Radicale hub is
 [schedule-calendar-sync.md](./schedule-calendar-sync.md).
 
@@ -69,6 +71,44 @@ Consequences:
 Recovery without state: query the tag `winnie-uid:<uid>`; if exactly one
 event carries it, adopt it. Two matches is a reported conflict, not a guess.
 
+### Credentials (2026-12-13)
+
+| Item | Value |
+|---|---|
+| API key | KeePassXC entry `主机/eqr/gitpim-api` (the authoritative copy) |
+| Runtime cache | `~/.config/winnie/pim-sync.env` (0600; a rotation updates the vault first) |
+| Endpoint | `http://127.0.0.1:8795` (loopback; public URL is for the browser) |
+
+Rebuild the cache from the vault after a rotation:
+
+```bash
+umask 077; mkdir -p ~/.config/winnie
+printf 'GITPIM_URL=http://127.0.0.1:8795\nGITPIM_API_KEY=%s\n' \
+  "$(~/.agents/skills/keepass/scripts/kp get '主机/eqr/gitpim-api')" \
+  > ~/.config/winnie/pim-sync.env
+```
+
+Creating a key with `gitpim apikey create` prints two lines: the label with a
+short `prefix gpk_...`, then the full key on the next line. Take the last line;
+a regex over the whole output can capture the short prefix and every request
+then returns `401` while looking correct.
+
+## 3.1 Observation (implemented)
+
+```bash
+python scripts/pim-sync.py              # human summary
+python scripts/pim-sync.py --json       # machine-readable
+python scripts/pim-sync.py --days-back 14 --days-forward 30
+```
+
+It selects the `[日程]` and `![重点]` day items in the window, fetches the same
+window from GitPIM, keys both sides by `winnie-uid:<uid>`, and prints
+`create` / `import` / `update` / `untagged` / `unpaired`. A line without a UID
+is reported, never given one; the week files stay untouched.
+
+First run (2026-12-13, window 2026-10-18 .. 2027-04-04): 1 local, 0 remote,
+`would_create` the 2026-12-26 plan. GitPIM's Data Repo still has no events.
+
 ## 4. Reconciliation
 
 Every 5 minutes, inside the shared `work/` flock:
@@ -108,7 +148,7 @@ equal `base` is a no-op, whatever changed them.
 
 | Phase | Work | Estimate |
 |---|---|---|
-| 6.1 | Observation mode: poll, diff, print; no writes | 0.5 day |
+| 6.1 | Observation mode: poll, diff, print; no writes | **Done 2026-12-13** |
 | 6.2 | Import GitPIM → WLB (create/update, tag identity) | 0.5–1 day |
 | 6.3 | Export WLB → GitPIM (create/update/delete) | 0.5 day |
 | 6.4 | Conflicts, guards, loop and failure tests | 1 day |
