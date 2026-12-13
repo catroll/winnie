@@ -1,10 +1,10 @@
 # GitPIM two-way sync (design)
 
-Status: **two-way implemented, manual trigger (2026-12-13).** The owner chose
+Status: **two-way, running every five minutes (2026-12-13).** The owner chose
 two-way sync, not the read-only mirror. `scripts/pim-sync.py --apply --import`
-now exports WLB -> GitPIM and imports GitPIM -> WLB; without `--apply` it stays
-read-only. A systemd timer and deletion import are the remaining operational
-items. The client activation checklist is
+exports WLB -> GitPIM and imports GitPIM -> WLB; without `--apply` it stays
+read-only. `winnie-pim-sync.timer` runs the pair every 5 minutes. Deletion
+import and the conflict log are still open. The client activation checklist is
 [calendar-activation.md](./calendar-activation.md); the Radicale hub is
 [schedule-calendar-sync.md](./schedule-calendar-sync.md).
 
@@ -109,7 +109,8 @@ is reported, never given one; the week files stay untouched.
 
 First run (2026-12-13, window 2026-10-18 .. 2027-04-04): 1 local, 0 remote,
 `would_create` the 2026-12-26 plan. After `--apply` the same window reports
-1 local, 1 remote, **in sync**; a second cycle is a no-op.
+1 local, 1 remote, **in sync**; a second cycle is a no-op. The timer's first
+run at 23:20 took 1.1 s and reported zero changes.
 
 ## 4. Reconciliation
 
@@ -153,6 +154,20 @@ Every 5 minutes, inside the shared `work/` flock:
 The last rule is what prevents a write loop: a cycle whose two sides both
 equal `base` is a no-op, whatever changed them.
 
+### Operations
+
+```bash
+scripts/pim-sync-service.sh install   # units + enable the timer
+scripts/pim-sync-service.sh check     # installed units vs deploy/systemd
+scripts/pim-sync-service.sh status
+systemctl --user list-timers winnie-pim-sync.timer
+journalctl --user -u winnie-pim-sync -n 20
+```
+
+The timer runs every five minutes; one cycle is ~1 s. State is
+`data/pim-sync/state.sqlite3` (gitignored). The key is read from
+`~/.config/winnie/pim-sync.env`, which is the runtime cache of the vault entry.
+
 ## 5. Open questions
 
 1. **Calendar mapping.** All WLB items go to GitPIM `work`, or a tag-based
@@ -170,8 +185,8 @@ equal `base` is a no-op, whatever changed them.
 | 6.1 | Observation mode: poll, diff, print; no writes | **Done 2026-12-13** |
 | 6.2 | Import GitPIM → WLB (create/update, tag identity) | **Done 2026-12-13** (date moves held) |
 | 6.3 | Export WLB → GitPIM (create/update/delete) | **Done 2026-12-13** (delete guard, no resurrection) |
-| 6.4 | Conflicts, guards, loop and failure tests | Partial: guard, local-wins, remote-only-skip, state-loss rebase; conflict log and deletion import open |
-| 6.5 | Real-event acceptance and evidence | Manual acceptance in sync; timer and deletion import open |
+| 6.4 | Conflicts, guards, loop and failure tests | Partial: guard, local-wins, remote-only-skip, state-loss rebase, no-resurrection; conflict log and deletion import open |
+| 6.5 | Real-event acceptance and evidence | Done 2026-12-13: timer installed, first run no-op; deletion import open |
 
 ## 7. Risks
 

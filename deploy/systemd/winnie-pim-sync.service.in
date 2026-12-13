@@ -1,0 +1,16 @@
+# One WLB <-> GitPIM reconciliation cycle. Started by the timer below.
+#
+# Oneshot: a slow cycle cannot overlap the next tick. The script takes the
+# schedule tree's flock, so a console edit cannot interleave its read/write.
+[Unit]
+Description=Sync the WLB schedule with GitPIM (two-way)
+Documentation=file://@ROOT@/docs/gitpim-sync.md
+After=network-online.target
+
+[Service]
+Type=oneshot
+WorkingDirectory=@ROOT@
+EnvironmentFile=-%h/.config/winnie/pim-sync.env
+Environment=PYTHONUNBUFFERED=1
+ExecStart=@ROOT@/apps/api/.venv/bin/python @ROOT@/scripts/pim-sync.py --apply --import
+TimeoutStartSec=120

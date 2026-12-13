@@ -500,7 +500,7 @@ verified in [calendar-activation.md](./calendar-activation.md) §10.4.
 | Phone DAVx⁵ account | **Done 2026-12-13**: account connected, calendar row created, create/update/delete verified; see the activation doc |
 | Ubuntu GNOME/Evolution account | Account reads and writes (Evolution-created event imported 2026-12-13); switching GOA **Files** off and the neutral `/winnie-dav/` URL remain cleanup |
 | `[重点]` plans in `WLB 计划` with a `VALARM` | **Done 2026-12-13**: mirrored with `X-WINNIE-PRIORITY` and two relative alarms; ticking removes only the bridge alarms |
-| GitPIM two-way sync | CLI implemented 2026-12-13 (`scripts/pim-sync.py --apply --import`); timer and GitPIM deletion import pending; see [gitpim-sync.md](./gitpim-sync.md) |
+| GitPIM two-way sync | **Running 2026-12-13** every 5 min (`winnie-pim-sync.timer`); deletion import and conflict log pending; see [gitpim-sync.md](./gitpim-sync.md) |
 | Two-client conflict scenario | Unit-tested; real-device run pending |
 | Backup and restore rehearsal | Done (2026-12-08): snapshot, scratch restore with a real item, event round trip |
 | Public relay check and outage alert | Done (2026-12-08): `make calendar-status`, `winnie-cal-relay-watch.timer`, push on transition |

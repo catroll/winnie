@@ -1,0 +1,13 @@
+[Unit]
+Description=Run the WLB/GitPIM sync every five minutes
+Documentation=file://@ROOT@/docs/gitpim-sync.md
+
+[Timer]
+OnBootSec=3min
+OnUnitActiveSec=300s
+AccuracySec=15s
+Persistent=true
+Unit=winnie-pim-sync.service
+
+[Install]
+WantedBy=timers.target
