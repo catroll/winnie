@@ -16,6 +16,7 @@ import argparse
 import json
 import os
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -67,7 +68,7 @@ def main() -> int:
         print(f"error: {section.password_env} is empty", file=sys.stderr)
         return 2
     try:
-        config = SyncConfig(
+        base = SyncConfig(
             root=settings.resolve_schedule_root(),
             url=section.url,
             collection=section.collection,
@@ -90,39 +91,75 @@ def main() -> int:
         print(f"error: {exc}", file=sys.stderr)
         return 2
 
-    if args.status:
-        try:
-            payload = run_status(config)
-        except Exception as exc:
-            print(f"error: {exc}", file=sys.stderr)
-            return 1
-        if args.json:
-            print(json.dumps(payload, ensure_ascii=False))
-        else:
-            print(f"collection: {payload['collection']}")
-            print(f"reachable:  {'yes' if payload['reachable'] else 'NO'}")
-            print(f"linked:     {payload['linked_items']}")
-            print(f"last ok:    {payload['last_success_at'] or '(never)'}")
-        return 0 if payload["reachable"] else 1
-
-    try:
-        report = run_cycle(config)
-    except Exception as exc:
-        print(f"error: {type(exc).__name__}: {exc}", file=sys.stderr)
-        return 1
-    if args.json:
-        print(json.dumps(report.to_dict(), ensure_ascii=False))
-    else:
-        print(
-            f"push {report.pushed}, pull {report.pulled}, merge {report.merged}, "
-            f"delete {report.deleted}, conflicts {report.conflicts}, held {report.held}, "
-            f"skipped {report.skipped}"
+    configs = [("main", replace(base, exclude_tag=section.mirror_scope_tag))]
+    if section.mirror_enabled:
+        configs.append(
+            (
+                "mirror",
+                replace(
+                    base,
+                    collection=section.mirror_collection,
+                    state_dir=settings.resolve_schedule_mirror_state_dir(),
+                    include_tag=section.mirror_scope_tag,
+                    import_tag=section.mirror_scope_tag,
+                    exclude_tag="",
+                ),
+            )
         )
-        for action in report.actions:
-            print("  " + json.dumps(action, ensure_ascii=False))
-        for error in report.errors:
-            print(f"  error: {error}", file=sys.stderr)
-    return 0 if report.ok else 1
+
+    if args.status:
+        payloads: dict[str, object] = {}
+        ok = True
+        for name, config in configs:
+            try:
+                payloads[name] = run_status(config)
+                ok = ok and bool(payloads[name]["reachable"])
+            except Exception as exc:
+                payloads[name] = {"error": f"{type(exc).__name__}: {exc}"}
+                ok = False
+        if args.json:
+            print(json.dumps(payloads, ensure_ascii=False))
+        else:
+            for name, payload in payloads.items():
+                if "error" in payload:
+                    print(f"{name}: error: {payload['error']}")
+                    continue
+                print(f"{name} collection: {payload['collection']}")
+                print(f"  reachable: {'yes' if payload['reachable'] else 'NO'}")
+                print(f"  linked:    {payload['linked_items']}")
+                print(f"  last ok:   {payload['last_success_at'] or '(never)'}")
+        return 0 if ok else 1
+
+    reports: dict[str, object] = {}
+    ok = True
+    for name, config in configs:
+        try:
+            report = run_cycle(config)
+        except Exception as exc:
+            print(f"error: {name}: {type(exc).__name__}: {exc}", file=sys.stderr)
+            ok = False
+            continue
+        reports[name] = report
+        ok = ok and report.ok
+        if not args.json:
+            print(
+                f"{name}: push {report.pushed}, pull {report.pulled}, "
+                f"merge {report.merged}, delete {report.deleted}, "
+                f"conflicts {report.conflicts}, held {report.held}, "
+                f"skipped {report.skipped}"
+            )
+            for action in report.actions:
+                print("  " + json.dumps(action, ensure_ascii=False))
+            for error in report.errors:
+                print(f"  error: {error}", file=sys.stderr)
+    if args.json:
+        print(
+            json.dumps(
+                {name: report.to_dict() for name, report in reports.items()},
+                ensure_ascii=False,
+            )
+        )
+    return 0 if ok else 1
 
 
 if __name__ == "__main__":

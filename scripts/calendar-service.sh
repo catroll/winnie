@@ -120,6 +120,20 @@ ensure_addressbook() {
     esac
 }
 
+ensure_phone_mirror() {
+    local password body code
+    password="$(read_env_password)"
+    [ -n "$password" ] || return 0
+    body='<?xml version="1.0" encoding="utf-8"?><d:mkcol xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:set><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>手机镜像</d:displayname><c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set></d:prop></d:set></d:mkcol>'
+    code="$(curl -s -o /dev/null -m 5 -w '%{http_code}' -u "winnie:$password" \
+        -X MKCOL http://127.0.0.1:5232/winnie/phone/ \
+        -H 'Content-Type: application/xml' --data "$body" || true)"
+    case "$code" in
+        201|405|409) printf 'calendar /winnie/phone/ is present\n' ;;
+        *) printf 'warning: phone mirror MKCOL answered %s\n' "${code:-000}" >&2 ;;
+    esac
+}
+
 wait_radicale() {
     local attempt
     for attempt in $(seq 1 40); do
@@ -153,6 +167,7 @@ cmd_install() {
     systemctl --user restart winnie-radicale.service
     wait_radicale
     ensure_addressbook
+    ensure_phone_mirror
     # Older runs created the collection with the default umask; make it owner-only.
     chmod -R go-rwx "$STATE_DIR/collections"
     if [ "${NO_START:-0}" = "1" ]; then

@@ -400,3 +400,88 @@ def test_a_distant_remote_event_gets_a_week_skeleton(
     path = layout.week_path(root, day)
     assert path.is_file()
     assert "远期事项" in path.read_text(encoding="utf-8")
+
+
+def test_tag_routing_excludes_and_includes(tmp_path: Path) -> None:
+    from tests.conftest import FakeCalDAV
+
+    normal = "99999999-9999-4999-8999-999999999999"
+    phone = "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa"
+    week = {
+        0: [
+            f"- [ ] `01/01` 普通任务 <!-- winnie:uid={normal} -->",
+            f"- [ ] `01/01` [手机] 手机项 <!-- winnie:uid={phone} -->",
+        ]
+    }
+    main_root = tmp_path / "main"
+    monday = date.today() - timedelta(days=date.today().weekday())
+    write_week(main_root, monday, week)
+    main_calendar = FakeCalDAV()
+    try:
+        report = run(
+            make_config(
+                main_root, main_calendar, tmp_path, exclude_tag="手机"
+            )
+        )
+        assert report.ok, report.errors
+        assert report.pushed == 1
+        summaries = [body.decode() for body, _ in main_calendar.items.values()]
+        assert any("普通任务" in body for body in summaries)
+        assert not any("手机项" in body for body in summaries)
+    finally:
+        main_calendar.close()
+
+    mirror_root = tmp_path / "mirror"
+    write_week(mirror_root, monday, week)
+    mirror_calendar = FakeCalDAV()
+    try:
+        report = run(
+            make_config(
+                mirror_root,
+                mirror_calendar,
+                tmp_path,
+                include_tag="手机",
+            )
+        )
+        assert report.ok, report.errors
+        assert report.pushed == 1
+        summaries = [body.decode() for body, _ in mirror_calendar.items.values()]
+        assert any("手机项" in body for body in summaries)
+        assert not any("普通任务" in body for body in summaries)
+    finally:
+        mirror_calendar.close()
+
+
+def test_a_mirror_import_stamps_the_phone_tag(tmp_path: Path) -> None:
+    from tests.conftest import FakeCalDAV
+
+    root = tmp_path / "WLB"
+    monday = date.today() - timedelta(days=date.today().weekday())
+    write_week(root, monday, {0: [f"- [ ] `{monday:%m/%d}` 普通任务"]})
+    calendar = FakeCalDAV()
+    try:
+        uid = "bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb"
+        item = Item(uid=uid, date=monday + timedelta(days=1), summary="Ubuntu 建到镜像", all_day=True)
+        calendar.put(
+            uid,
+            build_calendar(
+                item,
+                timezone=ZoneInfo("Asia/Shanghai"),
+                default_duration_minutes=30,
+                done_policy="keep",
+            ),
+        )
+        report = run(
+            make_config(
+                root,
+                calendar,
+                tmp_path,
+                include_tag="手机",
+                import_tag="手机",
+            )
+        )
+        assert report.ok, report.errors
+        assert "手机" in markdown(root)
+        assert "Ubuntu 建到镜像" in markdown(root)
+    finally:
+        calendar.close()

@@ -86,12 +86,18 @@ class ScheduleSyncConfig(BaseModel):
     enabled: bool = False
     url: str = "http://127.0.0.1:5232"
     collection: str = "/winnie/wlb/"
+    # A second collection mirrors phone-local events. The phone's DAVx5 must
+    # NOT select it; other CalDAV clients select both.
+    mirror_enabled: bool = True
+    mirror_collection: str = "/winnie/phone/"
+    mirror_scope_tag: str = "手机"
+    mirror_state_dir: str = "../../data/phone-calendar-sync"
     username: str = "winnie"
     password_env: str = "WINNIE_CALDAV_PASSWORD"
     scope_tag: str = "日程"
     timezone: str = "Asia/Shanghai"
     window_back_weeks: int = 8
-    window_forward_weeks: int = 16
+    window_forward_weeks: int = 52
     default_duration_minutes: int = 30
     done_policy: str = "keep"
     max_deletions_per_cycle: int = 3
@@ -185,6 +191,9 @@ class Settings(BaseModel):
 
     def resolve_schedule_sync_state_dir(self) -> Path:
         return _resolve_path(self.schedule_sync.state_dir)
+
+    def resolve_schedule_mirror_state_dir(self) -> Path:
+        return _resolve_path(self.schedule_sync.mirror_state_dir)
 
     def resolve_proactive_root(self) -> Path:
         return _resolve_path(self.proactive.root)

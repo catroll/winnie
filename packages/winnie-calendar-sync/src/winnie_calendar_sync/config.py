@@ -32,6 +32,12 @@ class SyncConfig:
     max_deletions_per_cycle: int = 3
     max_deletion_fraction: float = 0.2
     timeout_seconds: float = 20.0
+    # Tag routing: the main collection excludes `exclude_tag`, a mirror
+    # collection includes only `include_tag` and stamps `import_tag` on a
+    # calendar-only event it imports, so the same item cannot appear twice.
+    include_tag: str = ""
+    exclude_tag: str = ""
+    import_tag: str = ""
     dry_run: bool = False
     approve_deletions: bool = False
 

@@ -45,6 +45,7 @@ Verified in the running instance (`127.0.0.1:8795`, public
 
 Consequences:
 
+- **Phone-local lines are included.** `[手机]` items from the phone snapshot are exported like any other active day item; they are not in `WLB 计划` (the mirror collection owns them), but GitPIM sees one copy.
 - **All three calendars are in scope.** `personal`, `work` and `family` are imported; each line gets a `gitpim-<calendar>` tag and export returns it to that calendar (default `work` for untagged lines).
 - **Identity has to ride in `tags`.** The bridge writes
   `winnie-uid:<uid>` on create and re-sends the complete tag list on every

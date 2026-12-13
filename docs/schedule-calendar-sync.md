@@ -75,6 +75,12 @@ design keeps the data on the home host and uses the already-filed domain.
 
 ## 3. What maps, and what does not
 
+A second collection, `/winnie/phone/` (`手机镜像`), carries the phone-local
+calendar. Items tagged `[手机]` are excluded from `WLB 计划` and published
+there; the phone's DAVx⁵ does not select it, so the same phone keeps one copy.
+A new event created in the mirror is imported with the `[手机]` tag, keeping
+routing stable.
+
 A day item is a candidate when it is an **active plan**: not the `xxx`
 template placeholder, not a routine (unless it also carries `[日程]` or
 `![重点]`), and not a completed one-off without a UID. Week-level items
@@ -103,6 +109,7 @@ Field mapping:
 | item text | `SUMMARY` | Inline Markdown is stripped; the week file keeps the formatting |
 | continuation block | `DESCRIPTION` | Round-trips as the note |
 | `[x]` | `X-WINNIE-DONE: TRUE` | No standard "done" on `VEVENT`; the phone does not render it |
+| `[手机]` | routing tag | Excluded from `WLB 计划`, published to `手机镜像`; imported mirror events get it |
 | `![重点]` | `X-WINNIE-PRIORITY: TRUE` + two `VALARM`s | Marked plan; the badge is stripped from `SUMMARY` |
 | UID comment | `UID` | One resource per UID at `<uid>.ics` |
 | — | `LOCATION`, `ATTENDEE`, `VALARM`, `URL` | Preserved when the bridge rewrites a resource; it writes only its own `X-WINNIE-ALARM` pair |

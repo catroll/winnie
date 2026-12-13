@@ -394,6 +394,12 @@ schedule_sync:
   enabled: true
   url: http://127.0.0.1:5232
   collection: /winnie/wlb/
+  # Phone-local events go to a separate collection so the phone (which only
+  # selects WLB 计划) sees one copy; Ubuntu selects both.
+  mirror_enabled: true
+  mirror_collection: /winnie/phone/
+  mirror_scope_tag: 手机
+  mirror_state_dir: ../../data/phone-calendar-sync
   username: winnie
   password_env: WINNIE_CALDAV_PASSWORD
   scope_tag: 日程

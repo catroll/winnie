@@ -121,6 +121,10 @@ class Engine:
                 priority = is_priority(text)
                 if event.day is None or not self._in_window(event.day):
                     continue
+                if self.config.exclude_tag and self.config.exclude_tag in event.tags:
+                    continue
+                if self.config.include_tag and self.config.include_tag not in event.tags:
+                    continue
                 if is_placeholder(text):
                     continue
                 if (event.every or event.weekday_tag) and not (tagged or priority):
@@ -433,7 +437,11 @@ class Engine:
             day=item.date,
             start=start,
             end=end,
-            tags=(self.config.scope_tag, *item.tags),
+            tags=(
+                self.config.scope_tag,
+                *((self.config.import_tag,) if self.config.import_tag else ()),
+                *item.tags,
+            ),
             done=item.done,
             uid=item.uid,
         )

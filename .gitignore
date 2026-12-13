@@ -12,6 +12,8 @@ data/news/
 # Schedule/calendar bridge state, trash and conflict records (machine-local).
 data/schedule-sync/
 data/pim-sync/
+data/phone-sync/
+data/phone-calendar-sync/
 # Room camera segments and the daemon's index (machine-local, large).
 data/camera/
 # Detector weights (downloaded once, tens of MB).

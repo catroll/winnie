@@ -334,7 +334,7 @@ changed, the local line wins and the next export pushes it.
 
 | Store | Path | Normal delay |
 |---|---|---|
-| Phone / Ubuntu | WLB → Radicale (60 s timer) → client sync | ≤ 1 min + the client interval (DAVx⁵ 15 min, Evolution 30 min by default) |
+| Phone / Ubuntu | WLB → Radicale (60 s timer, main + mirror) → client sync | ≤ 1 min + the client interval (DAVx⁵ 15 min, Evolution 30 min by default) |
 | GitPIM | WLB → `winnie-pim-sync.timer` (5 min) | ≤ 5 min |
 | Winnie console | reads and writes the same Markdown | immediate |
 
@@ -351,10 +351,31 @@ changed, the local line wins and the next export pushes it.
   than 20% of ten or more paired items, or anything when the collection is
   empty. `--approve-deletions` is explicit.
 
+### Phone-local calendar (the mirror)
+
+The Huawei "我的日历" (`Phone` calendar) is not a CalDAV collection, so DAVx⁵
+cannot publish it. The Winnie app already uploads it to
+`phone_calendar_events`; the five-minute sync imports the window into WLB
+lines tagged `[手机]`, and a second bridge cycle publishes those to
+`/winnie/phone/` (`手机镜像`).
+
+| Client | Collections | Result |
+|---|---|---|
+| Phone DAVx⁵ | `WLB 计划` only | the original local event; no second copy |
+| Ubuntu | `WLB 计划` + `手机镜像` | both, one copy each |
+| GitPIM | all active lines | one event |
+| another phone | both collections | one copy (no local original) |
+
+The import is one-way: the phone snapshot is the source, so editing a
+`[手机]` line in WLB or the mirror is overwritten on the next snapshot. Do not
+use the mirror as an editing surface. The collection is created by
+`scripts/calendar-service.sh install`; Ubuntu/GOA usually discovers it with
+the account, otherwise add the calendar explicitly.
+
 ### Practical rules
 
-- Create phone/Ubuntu events in the `WLB 计划` collection only; any other
-  calendar is invisible to the bridge.
+- Create phone/Ubuntu events in the `WLB 计划` collection only; `手机镜像` is
+  a read-only projection of the phone-local calendar, not a place to edit.
 - Do not copy a line that carries a UID comment: the duplicate is reported and
   skipped. Use `sc add` or the calendar again instead.
 - A `[重点]` plan gets two OS alarms (T-1 20:00, T-0 09:00). Ticking it removes

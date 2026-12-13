@@ -31,11 +31,14 @@ from winnie_calendar_sync.gitpim import (  # noqa: E402
     observe,
     select_items,
 )
+from winnie_calendar_sync.phone_sync import sync_phone  # noqa: E402
 from winnie_calendar_sync.pim_sync import export, import_from_gitpim  # noqa: E402
 
 DEFAULT_ROOT = Path.home() / "Projects" / "Mine" / "WLB"
 ENV_FILE = Path.home() / ".config" / "winnie" / "pim-sync.env"
 STATE_FILE = ROOT / "data" / "pim-sync" / "state.sqlite3"
+PHONE_STATE = ROOT / "data" / "phone-sync" / "state.sqlite3"
+PHONE_DB = ROOT / "data" / "winnie.db"
 
 
 def load_env(path: Path) -> None:
@@ -73,6 +76,14 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--state", type=Path, default=STATE_FILE)
     parser.add_argument("--approve-deletions", action="store_true")
     parser.add_argument(
+        "--no-phone",
+        dest="phone",
+        action="store_false",
+        help="do not import the phone-local calendar snapshot",
+    )
+    parser.add_argument("--phone-db", type=Path, default=PHONE_DB)
+    parser.add_argument("--phone-calendar", default="Phone")
+    parser.add_argument(
         "--import",
         dest="do_import",
         action="store_true",
@@ -102,6 +113,18 @@ def main() -> int:
         print(f"gitpim: {exc}", file=sys.stderr)
         return 1
     if args.apply:
+        phone_payload = None
+        if args.phone:
+            phone = sync_phone(
+                args.phone_db,
+                args.root,
+                names=(args.phone_calendar,),
+                since=since,
+                until=until,
+                state_path=PHONE_STATE,
+                apply=not args.dry_run,
+            )
+            phone_payload = phone.as_dict()
         try:
             report = export(
                 args.root,
@@ -118,6 +141,8 @@ def main() -> int:
             return 1
         payload = report.as_dict()
         payload["window"] = {"from": since.isoformat(), "to": until.isoformat()}
+        if phone_payload is not None:
+            payload["phone"] = phone_payload
         if args.do_import:
             imported = import_from_gitpim(
                 args.root,
@@ -137,6 +162,13 @@ def main() -> int:
                 f"updated {len(report.updated)}, deleted {len(report.deleted)}, "
                 f"held {len(report.held)}, skipped {report.skipped}"
             )
+            if phone_payload is not None:
+                print(
+                    f"  phone: created {len(phone_payload['created'])}, "
+                    f"updated {len(phone_payload['updated'])}, "
+                    f"deleted {len(phone_payload['deleted'])}, "
+                    f"held {len(phone_payload['held'])}"
+                )
             if args.do_import:
                 print(
                     f"  import: adopted {len(imported.adopted)}, "
