@@ -1,9 +1,11 @@
 # Three-way schedule sync: Markdown, phone and Ubuntu
 
-Status: core CalDAV sync and the shared CalDAV/CardDAV relay are implemented and
-deployed, including a daily backup with a restore rehearsal and a five-minute
-public-path check that pushes an alert on an outage. The phone account is still
-the manual step; the Ubuntu account reads the collection. Last updated: 2026-12-08.
+Status: deployed and running. The bridge writes two collections (`WLB 计划`
+and the phone mirror `手机镜像`), the phone and Ubuntu are connected, GitPIM
+syncs two-way on a five-minute timer, and the daily backup covers every state
+dir. Last updated: 2026-12-14.
+
+Redeploy runbook: [calendar-deployment.md](./calendar-deployment.md).
 
 ## 1. Goal and decisions
 

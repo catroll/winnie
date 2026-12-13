@@ -120,18 +120,31 @@ ensure_addressbook() {
     esac
 }
 
-ensure_phone_mirror() {
-    local password body code
+ensure_calendar() {
+    local path="$1" display="$2" password body code
     password="$(read_env_password)"
     [ -n "$password" ] || return 0
-    body='<?xml version="1.0" encoding="utf-8"?><d:mkcol xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"><d:set><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>手机镜像</d:displayname><c:supported-calendar-component-set><c:comp name="VEVENT"/></c:supported-calendar-component-set></d:prop></d:set></d:mkcol>'
+    # The principal home must exist before a child calendar; ignore 405/409
+    # when it already does.
+    body='<?xml version="1.0" encoding="utf-8"?><d:mkcol xmlns:d="DAV:"><d:set><d:prop><d:resourcetype><d:collection/></d:resourcetype></d:prop></d:set></d:mkcol>'
+    curl -s -o /dev/null -m 5 -u "winnie:$password" -X MKCOL \
+        http://127.0.0.1:5232/winnie/ -H 'Content-Type: application/xml' \
+        --data "$body" || true
+    body="<?xml version=\"1.0\" encoding=\"utf-8\"?><d:mkcol xmlns:d=\"DAV:\" xmlns:c=\"urn:ietf:params:xml:ns:caldav\"><d:set><d:prop><d:resourcetype><d:collection/><c:calendar/></d:resourcetype><d:displayname>$display</d:displayname><c:supported-calendar-component-set><c:comp name=\"VEVENT\"/></c:supported-calendar-component-set></d:prop></d:set></d:mkcol>"
     code="$(curl -s -o /dev/null -m 5 -w '%{http_code}' -u "winnie:$password" \
-        -X MKCOL http://127.0.0.1:5232/winnie/phone/ \
-        -H 'Content-Type: application/xml' --data "$body" || true)"
+        -X MKCOL "$path" -H 'Content-Type: application/xml' --data "$body" || true)"
     case "$code" in
-        201|405|409) printf 'calendar /winnie/phone/ is present\n' ;;
-        *) printf 'warning: phone mirror MKCOL answered %s\n' "${code:-000}" >&2 ;;
+        201|405|409) printf 'calendar %s is present\n' "$path" ;;
+        *) printf 'warning: calendar %s MKCOL answered %s\n' "$path" "${code:-000}" >&2 ;;
     esac
+}
+
+ensure_wlb_calendar() {
+    ensure_calendar http://127.0.0.1:5232/winnie/wlb/ 'WLB 计划'
+}
+
+ensure_phone_mirror() {
+    ensure_calendar http://127.0.0.1:5232/winnie/phone/ '手机镜像'
 }
 
 wait_radicale() {
@@ -166,6 +179,7 @@ cmd_install() {
     systemctl --user enable winnie-radicale.service >/dev/null
     systemctl --user restart winnie-radicale.service
     wait_radicale
+    ensure_wlb_calendar
     ensure_addressbook
     ensure_phone_mirror
     # Older runs created the collection with the default umask; make it owner-only.

@@ -289,6 +289,7 @@ including the ASR evaluation and provider verification, are in
 - [DESIGN.md](./DESIGN.md) — goals, layers, knowledge model, architecture and roadmap
 - [docs/plan.md](./docs/plan.md) — project goals, milestones, completion status and next steps
 - [docs/operations.md](./docs/operations.md) — service inventory, ports, lifecycle and production shape
+- [docs/calendar-deployment.md](./docs/calendar-deployment.md) — five-way calendar sync: fresh deploy, new phone/computer, rotation and troubleshooting
 - [EVAL.md](./EVAL.md) — living feasibility assessment
 - [docs/openai-proxy.md](./docs/openai-proxy.md) — gateway contract, configuration and examples
 - [docs/usage.md](./docs/usage.md) — what the usage ledger records, pricing, provider balances and limits

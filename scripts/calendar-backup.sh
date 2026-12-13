@@ -23,6 +23,9 @@ set -euo pipefail
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 radicale_dir="${WINNIE_RADICALE_STATE:-${XDG_STATE_HOME:-$HOME/.local/state}/winnie/radicale}"
 sync_dir="${WINNIE_SCHEDULE_SYNC_STATE:-$root/data/schedule-sync}"
+mirror_dir="$root/data/phone-calendar-sync"
+pim_dir="$root/data/pim-sync"
+phone_dir="$root/data/phone-sync"
 dest="${WINNIE_BACKUP_DIR:-$HOME/.cache/winnie-backup}/calendar"
 keep="${WINNIE_BACKUP_KEEP_DAYS:-30}"
 quiet=0
@@ -45,11 +48,13 @@ stamp="$(date +%Y%m%d-%H%M%S)"
 target="$dest/$stamp"
 mkdir -p "$target"
 
-tar --create --gzip --file "$target/calendar.tar.gz" \
-	--exclude='.Radicale.lock' \
-	--exclude='.Radicale.cache' \
-	-C "$(dirname "$radicale_dir")" "$(basename "$radicale_dir")" \
-	-C "$(dirname "$sync_dir")" "$(basename "$sync_dir")"
+tar_args=(--create --gzip --file "$target/calendar.tar.gz"
+	--exclude='.Radicale.lock' --exclude='.Radicale.cache')
+for dir in "$radicale_dir" "$sync_dir" "$mirror_dir" "$pim_dir" "$phone_dir"; do
+	[ -d "$dir" ] || continue
+	tar_args+=(-C "$(dirname "$dir")" "$(basename "$dir")")
+done
+tar "${tar_args[@]}"
 
 # A backup nobody opened is a hope. Cheap checks now: the gzip stream is valid
 # and the archive lists. The full rehearsal is calendar-restore-check.sh.
@@ -62,6 +67,9 @@ manifest="$target/MANIFEST"
 	printf 'created_at=%s\n' "$stamp"
 	printf 'radicale_state=%s\n' "$radicale_dir"
 	printf 'sync_state=%s\n' "$sync_dir"
+	printf 'mirror_state=%s\n' "$mirror_dir"
+	printf 'pim_state=%s\n' "$pim_dir"
+	printf 'phone_state=%s\n' "$phone_dir"
 	printf 'entries=%s\n' "$entries"
 	printf 'calendar_items=%s\n' "$ics"
 	printf 'size_bytes=%s\n' "$(stat -c %s "$target/calendar.tar.gz")"

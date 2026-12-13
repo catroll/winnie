@@ -3,8 +3,9 @@
 Status: prepared 2026-12-13, **phone and Ubuntu connected and verified the same
 day** (see section 10). Keep this as the reinstall and reference checklist.
 The design, field ownership and guards are in
-[schedule-calendar-sync.md](./schedule-calendar-sync.md); this file is only
-what to do and what to observe.
+[schedule-calendar-sync.md](./schedule-calendar-sync.md); redeploy from
+[calendar-deployment.md](./calendar-deployment.md). This file is only what to
+do and what to observe.
 
 ## 1. Where it stands (2026-12-13)
 

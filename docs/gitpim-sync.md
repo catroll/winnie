@@ -6,7 +6,8 @@ exports WLB -> GitPIM and imports GitPIM -> WLB; without `--apply` it stays
 read-only. `winnie-pim-sync.timer` runs the pair every 5 minutes. Deletion
 import and the conflict log are still open. The client activation checklist is
 [calendar-activation.md](./calendar-activation.md); the Radicale hub is
-[schedule-calendar-sync.md](./schedule-calendar-sync.md).
+[schedule-calendar-sync.md](./schedule-calendar-sync.md); the redeploy runbook
+is [calendar-deployment.md](./calendar-deployment.md).
 
 ## 1. Decision and shape
 
