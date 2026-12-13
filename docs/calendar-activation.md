@@ -300,3 +300,65 @@ behaviour.
   inserted over adb; it is test noise and was removed with the test line.
 - The system calendar can hide an empty calendar. A missing calendar in the
   app is not proof the account failed; check `CalendarContract` first.
+
+## 11. Editing rules across the five stores
+
+A change is propagated only when the item looks like a calendar entry to the
+bridge; everything else is ignored by design.
+
+### What has to be true
+
+| Condition | Detail |
+|---|---|
+| Day item | A line under `### MM/DD`; `## 工作事项`, `[每天]` and `[周X]` items never sync |
+| Selector | `[日程]` in the tag list **or** the `![重点]` badge in the text; `[重点]` as a tag is not a selector |
+| Week file exists | The bridge never invents a week skeleton; a missing file is held |
+| UID | The invisible `<!-- winnie:uid=... -->` comment is assigned on the first pass. Do not edit, copy or delete it |
+| Window | GitPIM only: 8 weeks back to 16 weeks forward. The CalDAV bridge pushes a `[日程]` line regardless, but imports a calendar-only event only inside the same window |
+| GitPIM calendar | Only `work`; events in `personal`/`family` are ignored, and an untagged `work` event is adopted as a new line |
+
+### Who owns which field
+
+| Field | Winner |
+|---|---|
+| title, note, tags, `[x]`, `![重点]` | Markdown |
+| date, start, end, all-day flag | the calendar (CalDAV) or GitPIM |
+
+A same-field conflict is logged under `data/schedule-sync/conflicts/`; the
+Markdown value wins for text and the calendar value for time. A GitPIM edit is
+applied only while the WLB line still equals the last agreed base; if both
+changed, the local line wins and the next export pushes it.
+
+### Latency
+
+| Store | Path | Normal delay |
+|---|---|---|
+| Phone / Ubuntu | WLB → Radicale (60 s timer) → client sync | ≤ 1 min + the client interval (DAVx⁵ 15 min, Evolution 30 min by default) |
+| GitPIM | WLB → `winnie-pim-sync.timer` (5 min) | ≤ 5 min |
+| Winnie console | reads and writes the same Markdown | immediate |
+
+### Deletions, and where they stop
+
+- Deleting a **WLB line** deletes the CalDAV event and the GitPIM event after
+  the guard.
+- Deleting a **phone/Ubuntu event** removes the WLB line after copying it to
+  `data/schedule-sync/trash/`.
+- Deleting in **GitPIM** is currently not imported: the WLB line stays and the
+  export half deliberately does not recreate the event. This is the remaining
+  gap, not a mode to rely on.
+- The guard holds the whole batch when it would delete more than 3 events, more
+  than 20% of ten or more paired items, or anything when the collection is
+  empty. `--approve-deletions` is explicit.
+
+### Practical rules
+
+- Create phone/Ubuntu events in the `WLB 计划` collection only; any other
+  calendar is invisible to the bridge.
+- Do not copy a line that carries a UID comment: the duplicate is reported and
+  skipped. Use `sc add` or the calendar again instead.
+- A `[重点]` plan gets two OS alarms (T-1 20:00, T-0 09:00). Ticking it removes
+  only those alarms; removing the badge removes the mirrored event.
+- Changing a GitPIM event's **date** is held, not applied; change the date in
+  WLB or on the phone instead.
+- The timers run only while the owner has a login session (`Linger=no`), which
+  is the accepted design on this host.

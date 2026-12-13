@@ -305,6 +305,7 @@ def test_import_adopts_an_untagged_gitpim_event(tmp_path: Path) -> None:
                 "start": monday.isoformat(),
                 "end": (monday + timedelta(days=1)).isoformat(),
                 "all_day": True,
+                "calendar": "work",
                 "tags": [],
             }
         }
@@ -411,5 +412,39 @@ def test_export_does_not_resurrect_an_event_deleted_in_gitpim(tmp_path: Path) ->
         assert not report.created
         assert fake.events == {}
         assert "不要复活" in next((root / "work").rglob("*.md")).read_text(encoding="utf-8")
+    finally:
+        fake.close()
+
+
+def test_import_ignores_an_untagged_event_in_another_calendar(tmp_path: Path) -> None:
+    from winnie_calendar_sync.pim_sync import import_from_gitpim
+
+    fake = FakeGitPim()
+    try:
+        root = tmp_path / "WLB"
+        monday = date.today() - timedelta(days=date.today().weekday())
+        write_week(root, monday, {0: [f"- [ ] `{monday:%m/%d}` 普通任务"]})
+        fake.events = {
+            "evt_personal": {
+                "id": "evt_personal",
+                "title": "私人事件",
+                "start": monday.isoformat(),
+                "end": (monday + timedelta(days=1)).isoformat(),
+                "all_day": True,
+                "calendar": "personal",
+                "tags": [],
+            }
+        }
+        report = import_from_gitpim(
+            root=root,
+            client=GitPimClient(fake.url, fake.token),
+            since=monday - timedelta(days=1),
+            until=monday + timedelta(days=7),
+            state_path=tmp_path / "state.sqlite3",
+            apply=True,
+        )
+        assert report.adopted == []
+        assert report.skipped == 1
+        assert "私人事件" not in next((root / "work").rglob("*.md")).read_text(encoding="utf-8")
     finally:
         fake.close()

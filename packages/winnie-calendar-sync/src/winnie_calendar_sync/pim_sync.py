@@ -337,6 +337,11 @@ def import_from_gitpim(
         state = PimState(state_path)
         try:
             for event in remote:
+                if event.calendar and event.calendar != calendar:
+                    # GitPIM has personal/work/family; only the mapped one is
+                    # the WLB mirror. Never adopt a personal event by accident.
+                    report.skipped += 1
+                    continue
                 if not event.uid:
                     if len(report.adopted) >= limit:
                         report.skipped += 1
