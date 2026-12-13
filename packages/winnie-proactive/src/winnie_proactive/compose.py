@@ -88,6 +88,49 @@ def overdue(items: list[tuple[date, str]]) -> tuple[str, str]:
     return (f"有 {len(items)} 件没打勾", body)
 
 
+def priority_heads_up(
+    text: str,
+    on: date,
+    days: int,
+) -> tuple[str, str]:
+    return (
+        f"{days} 天后 · {text}",
+        f"{on.isoformat()}（{weekday(on)}）的重点计划「{text}」还有 {days} 天。"
+        "可以先处理，或先把时间定下来。",
+    )
+
+
+def priority_prepare(text: str, on: date, start: str) -> tuple[str, str]:
+    at = f" {start}" if start else ""
+    return (
+        f"明天 · {text}",
+        f"明天（{on.isoformat()} {weekday(on)}）的重点计划：{text}{at}。"
+        "今天把要准备的东西列一下。",
+    )
+
+
+def priority_day(text: str, on: date, start: str) -> tuple[str, str]:
+    at = f" {start}" if start else ""
+    title = f"今天{at} · {text}" if at else f"今天 · {text}"
+    return (
+        title,
+        f"今天（{on.isoformat()} {weekday(on)}）的重点计划：{text}{at}。"
+        "处理完把周程里这一条勾掉，我就不再提醒。",
+    )
+
+
+def priority_follow_up(
+    text: str,
+    on: date,
+    days_after: int,
+) -> tuple[str, str]:
+    return (
+        f"还没完成 · {text}",
+        f"{on.isoformat()}（{weekday(on)}）的「{text}」还没打勾"
+        f"（已过 {days_after} 天）。处理完勾掉，或回我「稍后」。",
+    )
+
+
 def digest(entries: list[str], slot: str) -> tuple[str, str]:
     label = "早上好" if slot == "morning" else "晚上好"
     if not entries:
@@ -109,5 +152,9 @@ __all__ = [
     "digest",
     "leave_by",
     "overdue",
+    "priority_day",
+    "priority_follow_up",
+    "priority_heads_up",
+    "priority_prepare",
     "weekday",
 ]

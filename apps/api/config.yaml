@@ -459,6 +459,18 @@ proactive:
       smtp_port: 465
   escalation:
     after_minutes: [20, 60]
+  # A day item marked `![重点]` is a plan that must not slip: an advance notice
+  # in a digest (T-3), an evening-before notification (T-1), a day-of interrupt
+  # (T-0), then two follow-ups while the box stays unchecked. Ticking the box
+  # cancels whatever is still planned.
+  work:
+    priority_heads_up_days: 3
+    priority_heads_up_hour: 9
+    priority_prepare_hour: 20
+    priority_day_hour: 9
+    priority_follow_up_days: [1, 3]
+    priority_follow_up_hour: 9
+    priority_max_interrupts_per_day: 10
   # The model may rewrite the body once, just before the first send. Off means
   # the deterministic template is sent; a failure falls back to it either way.
   composer:

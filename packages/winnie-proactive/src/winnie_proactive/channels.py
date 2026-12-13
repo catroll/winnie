@@ -56,7 +56,7 @@ class NtfyChannel:
         url = f"{self.config.server.rstrip('/')}/{quote(topic)}"
         headers = {
             "Title": _header(message.title),
-            "Priority": self.config.priority,
+            "Priority": message.priority or self.config.priority,
             "Tags": "bell",
         }
         token = self.environ.get(self.config.token_env, "").strip()

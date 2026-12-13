@@ -46,6 +46,9 @@ class Message:
     title: str
     body: str = ""
     data: dict[str, Any] = field(default_factory=dict)
+    # A per-message override for channels that carry an importance level.
+    # Empty means "use the channel's configured default".
+    priority: str = ""
 
 
 class Composer(Protocol):

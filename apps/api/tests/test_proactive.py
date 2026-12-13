@@ -417,6 +417,178 @@ async def test_work_items_are_detected_from_the_schedule(
     assert "买水果" in items["overdue"]["body"]
 
 
+def priority_row(
+    *,
+    on: str = "2026-12-26",
+    text: str = "![重点] 再次确认：图图的 2027 年残联补贴申请",
+    done: bool = False,
+    start: str = "",
+) -> dict:
+    return {
+        "id": f"s-{on}-1",
+        "date": on,
+        "start": start,
+        "text": text,
+        "done": done,
+        "scope": "day",
+    }
+
+
+@pytest.mark.asyncio
+async def test_a_marked_plan_gets_the_standard_ladder(
+    tmp_path: Path, engine
+) -> None:
+    # 2026-12-23 09:10 Shanghai, three days before the plan.
+    clock = Clock(datetime(2026, 12, 23, 1, 10, tzinfo=UTC))
+    schedule = FakeSchedule([priority_row()])
+    service = build(
+        tmp_path,
+        sessions_for(engine),
+        clock=clock,
+        schedule=schedule,
+    )
+
+    assert await service.scan() == 5
+    assert await service.scan() == 0
+
+    items = {item["stage"]: item for item in await service.items(OWNER)}
+    assert set(items) == {
+        "t_minus_3",
+        "t_minus_1",
+        "day",
+        "follow_up_1",
+        "follow_up_3",
+    }
+    assert items["t_minus_3"]["priority"] == 2
+    assert items["t_minus_1"]["priority"] == 1
+    assert items["day"]["priority"] == 0
+    assert items["follow_up_1"]["priority"] == 1
+    assert items["t_minus_3"]["title"] == "3 天后 · 再次确认：图图的 2027 年残联补贴申请"
+    assert "重点计划" in items["day"]["body"]
+    assert "勾掉" in items["day"]["body"]
+    assert items["day"]["subject_key"].startswith("work:2026-12-26:")
+    assert items["day"]["planned_at"] == datetime(
+        2026, 12, 26, 1, 0, tzinfo=UTC
+    )  # 09:00 Shanghai
+
+
+@pytest.mark.asyncio
+async def test_an_unmarked_item_gets_no_priority_stages(
+    tmp_path: Path, engine
+) -> None:
+    clock = Clock(datetime(2026, 12, 23, 1, 10, tzinfo=UTC))
+    schedule = FakeSchedule(
+        [priority_row(text="再次确认：图图的 2027 年残联补贴申请")]
+    )
+    service = build(
+        tmp_path,
+        sessions_for(engine),
+        clock=clock,
+        schedule=schedule,
+    )
+
+    await service.scan()
+    assert [item for item in await service.items(OWNER) if item["kind"] == "work_priority"] == []
+
+
+@pytest.mark.asyncio
+async def test_ticking_the_box_supersedes_what_is_still_planned(
+    tmp_path: Path, engine
+) -> None:
+    clock = Clock(datetime(2026, 12, 23, 1, 10, tzinfo=UTC))
+    schedule = FakeSchedule([priority_row()])
+    service = build(
+        tmp_path,
+        sessions_for(engine),
+        clock=clock,
+        schedule=schedule,
+    )
+    await service.scan()
+
+    schedule.rows[0]["done"] = True
+    await service.scan()
+
+    items = [item for item in await service.items(OWNER) if item["kind"] == "work_priority"]
+    assert items
+    assert {item["status"] for item in items} == {"superseded"}
+
+
+@pytest.mark.asyncio
+async def test_rewording_a_plan_replaces_its_stages(
+    tmp_path: Path, engine
+) -> None:
+    clock = Clock(datetime(2026, 12, 23, 1, 10, tzinfo=UTC))
+    schedule = FakeSchedule([priority_row()])
+    service = build(
+        tmp_path,
+        sessions_for(engine),
+        clock=clock,
+        schedule=schedule,
+    )
+    await service.scan()
+    first = next(
+        item for item in await service.items(OWNER) if item["stage"] == "day"
+    )
+
+    schedule.rows[0]["text"] = "![重点] 再次确认：图图的补贴申请（改过措辞）"
+    await service.scan()
+
+    items = [item for item in await service.items(OWNER) if item["kind"] == "work_priority"]
+    old = next(item for item in items if item["subject_key"] == first["subject_key"])
+    assert old["status"] == "superseded"
+    assert any(item["status"] == "planned" and item["stage"] == "day" for item in items)
+
+
+@pytest.mark.asyncio
+async def test_the_day_of_a_marked_plan_uses_urgent_ntfy(
+    tmp_path: Path, engine
+) -> None:
+    # 2026-12-26 09:10 Shanghai, ten minutes after the day stage is planned.
+    clock = Clock(datetime(2026, 12, 26, 1, 10, tzinfo=UTC))
+    channel = RecordingChannel("ntfy")
+    service = build(
+        tmp_path,
+        sessions_for(engine),
+        clock=clock,
+        schedule=FakeSchedule([priority_row()]),
+        channels={"ntfy": channel},
+    )
+    await service.scan()
+    await service.dispatch()
+
+    assert len(channel.sent) == 1
+    assert channel.sent[0].priority == "urgent"
+    assert channel.sent[0].title == "今天 · 再次确认：图图的 2027 年残联补贴申请"
+
+
+@pytest.mark.asyncio
+async def test_a_missed_plan_gets_a_follow_up_the_next_day(
+    tmp_path: Path, engine
+) -> None:
+    # 2026-12-27 09:10 Shanghai, the day after; the box is still unchecked.
+    clock = Clock(datetime(2026, 12, 27, 1, 10, tzinfo=UTC))
+    schedule = FakeSchedule(
+        [
+            priority_row(on="2026-12-26"),
+            priority_row(on="2026-12-27"),
+        ]
+    )
+    service = build(
+        tmp_path,
+        sessions_for(engine),
+        clock=clock,
+        schedule=schedule,
+    )
+    await service.scan()
+
+    stages = [
+        item["stage"]
+        for item in await service.items(OWNER)
+        if item["kind"] == "work_priority"
+    ]
+    assert "follow_up_1" in stages
+
+
 @pytest.mark.asyncio
 async def test_an_email_ack_token_stops_the_item(
     tmp_path: Path, engine

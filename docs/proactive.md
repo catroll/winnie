@@ -1,6 +1,6 @@
 # Proactive Winnie: noticing, deciding, reaching the owner
 
-Status: **core implemented and running**, 2026-11-02. Done: the lunar fix,
+Status: **core implemented and running**, 2026-12-13. Done: the lunar fix,
 contact birthdays, the chat lookup, the memory guard, the engine
 (`winnie-proactive`) with planning, policy, ntfy/email channels, the ladder, the
 digest, the console Inbox, the acknowledgement endpoints, the Android notification
@@ -382,14 +382,47 @@ scan.
 
 | Stage | When | Priority | Example |
 |---|---|---|---|
-| `leave_by` | event start − travel − buffer | P0/P1 | 15:50 带图图去知了上课，路上约 25 分钟，现在该出发了。 |
-| `deadline` | T-3 / T-1 | P1 | 周五前给刘笔达发调研结论，今天还有一天。 |
-| `overdue` | Monday 09:00 | P2 | 上周有 3 件事没打勾：…（来自周程 checkbox）。 |
-| `week_plan` | Monday 08:30 | P2 | 本周 5 个已有安排，周三最满；要不要先排「季度对齐」？ |
+| `leave_by` (implemented) | event start − travel − buffer | P0/P1 | 15:50 带图图去知了上课，路上约 25 分钟，现在该出发了。 |
+| `overdue` (implemented) | 08:00 | P2 | 上周有 3 件事没打勾：…（来自周程 checkbox）。 |
+| `work_priority` (implemented) | T-3 / T-1 / T-0 / T+1 / T+3 | P2/P1/P0 | 见下面「Marked plans」。 |
+| `deadline`, `week_plan` (planned) | T-3 / T-1, Monday 08:30 | P1/P2 | 周五前给刘笔达发调研结论，今天还有一天。 |
 
 The weekly schedule is a Markdown file the owner already edits; this is the
 cheapest source of real work intent, and it is currently invisible to the
 assistant.
+
+#### Marked plans: `![重点]` (implemented 2026-12-13)
+
+A day item whose text carries the `![重点]` badge is a plan the owner asked not
+to let slip. The badge stays inside the parsed item text, so no parser change
+was needed; detection reads parsed events, never file lines — the badge
+*definition* at the bottom of every week file would match a plain grep.
+
+| Stage | When | Priority | Where it lands |
+|---|---|---|---|
+| `t_minus_3` | T-3 09:00 | P2 | the next digest |
+| `t_minus_1` | T-1 20:00 | P1 | push, then the ladder |
+| `day` | T-0 09:00 | P0 | push; bypasses the four-a-day budget |
+| `follow_up_1` | T+1 09:00 | P1 | push, while the box is unchecked |
+| `follow_up_3` | T+3 09:00 | P1 | push, the last follow-up |
+
+Rules that make it "strong" without making it noise:
+
+- **Ticking the box is the stop button.** Every scan compares the plan's key
+  with the planned stages and marks the rest `superseded`; an ack only stops
+  that one message's ladder. Rewording an item changes its key on purpose, so
+  the old stages are cancelled and the new wording is planned afresh.
+- **The key is not the schedule id.** `winnie-schedule` ids are positional and
+  move when a line is inserted above; the key is `work:<date>:<hash of text>`.
+- **ntfy is sent as `urgent`** for this kind, and the generic P1 budget is
+  raised to `work.priority_max_interrupts_per_day` (10), while P0 still always
+  sends.
+- **No model rewrite.** The template carries the functional instruction
+  ("tick the box in the week file to stop this"); the composer is skipped for
+  this kind.
+- The plan is only reminded 3 days ahead at the default setting. `work.` in
+  `config.yaml` sets the lead day, the hours, the follow-up days and the
+  budget.
 
 ## 10. Where it lives
 

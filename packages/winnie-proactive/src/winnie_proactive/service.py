@@ -124,17 +124,23 @@ class ProactiveService:
             return 0
         today = local_now.date()
         stages: list[dict[str, Any]] = []
+        cancellation: tuple[set[str], date, date] | None = None
         if self.calendar is not None and self.contacts is not None:
             stages.extend(
                 await self._birthday_stages(today, local_now, now_utc)
             )
         if self.schedule is not None:
-            stages.extend(await self._work_stages(today, local_now, now_utc))
+            work, cancellation = await self._work_stages(
+                today, local_now, now_utc
+            )
+            stages.extend(work)
         created = 0
         async with self.session_factory() as session:
             for stage in stages:
                 if await self._upsert(session, owner, stage):
                     created += 1
+            if cancellation is not None:
+                await self._supersede_missing(session, owner, *cancellation)
             await session.commit()
         await self._expire(now_utc)
         return created
@@ -257,13 +263,28 @@ class ProactiveService:
         today: date,
         local_now: datetime,
         now_utc: datetime,
-    ) -> list[dict[str, Any]]:
-        leave, overdue = await detect.work_findings(
-            self.schedule,
-            today=today,
-            leave_buffer_minutes=self.config.work.leave_buffer_minutes,
-            overdue_days=self.config.work.overdue_days,
+    ) -> tuple[list[dict[str, Any]], tuple[set[str], date, date]]:
+        """Plan the work half: leave-by, overdue and marked priority plans.
+
+        One read of the schedule serves all three detectors. The returned
+        cancellation tuple is the set of keys still alive and the occurrence
+        range to sweep: a plan that was ticked or reworded since the last scan
+        must not keep firing.
+        """
+        work = self.config.work
+        follow_up_max = max(work.priority_follow_up_days or [0])
+        # Enough history for overdue items and follow-ups, enough future for
+        # the advance notice. Every stage is relative to a date in this range.
+        since = today - timedelta(
+            days=max(work.overdue_days, follow_up_max)
         )
+        until = today + timedelta(days=work.priority_heads_up_days)
+        rows = await self.schedule.events(since=since, until=until)
+        leave, overdue = detect.work_findings(
+            rows,
+            today=today,
+        )
+        priority = detect.priority_findings(rows)
         stages: list[dict[str, Any]] = []
         buffer = self.config.work.leave_buffer_minutes
         for event in leave:
@@ -317,7 +338,157 @@ class ProactiveService:
                     "days_before": 0,
                 }
             )
-        return _collapse(stages, now_utc, self.config.catch_up_hours)
+        priority_stages = self._priority_stages(priority, today)
+        stages.extend(priority_stages)
+        # Match on (key, stage), not the key alone: a plan stays alive while
+        # the next stage is still to come, and a stage the config no longer
+        # plans (or one that was ticked) must be cancelled rather than fired.
+        active = {(stage["subject_key"], stage["stage"]) for stage in priority_stages}
+        return (
+            _collapse(stages, now_utc, self.config.catch_up_hours),
+            (active, since, until),
+        )
+
+    def _priority_stages(
+        self, events: list[detect.PriorityEvent], today: date
+    ) -> list[dict[str, Any]]:
+        """The ladder for one marked plan, relative to its date.
+
+        ``t-3`` lands in a digest (priority 2), the evening before and the
+        follow-ups are notifications (priority 1), and the day itself is an
+        interrupt (priority 0) so the generic four-a-day budget cannot fold it
+        into the digest. Stages already past are skipped; ``_collapse`` drops
+        the rest that a server restart left behind.
+        """
+        work = self.config.work
+        stages: list[dict[str, Any]] = []
+        for event in events:
+            if event.done:
+                continue
+            text = detect.priority_text(event.text)
+            due = self._due(event.on, event.start)
+            heads_up = event.on - timedelta(days=work.priority_heads_up_days)
+            if heads_up >= today:
+                title, body = compose.priority_heads_up(
+                    text, event.on, work.priority_heads_up_days
+                )
+                stages.append(
+                    self._priority_stage(
+                        event,
+                        stage=f"t_minus_{work.priority_heads_up_days}",
+                        priority=2,
+                        title=title,
+                        body=body,
+                        planned=self._at(heads_up, work.priority_heads_up_hour),
+                        due=due,
+                    )
+                )
+            prepare = event.on - timedelta(days=1)
+            if prepare >= today:
+                title, body = compose.priority_prepare(
+                    text, event.on, event.start
+                )
+                stages.append(
+                    self._priority_stage(
+                        event,
+                        stage="t_minus_1",
+                        priority=1,
+                        title=title,
+                        body=body,
+                        planned=self._at(prepare, work.priority_prepare_hour),
+                        due=due,
+                    )
+                )
+            if event.on >= today:
+                title, body = compose.priority_day(text, event.on, event.start)
+                stages.append(
+                    self._priority_stage(
+                        event,
+                        stage="day",
+                        priority=0,
+                        title=title,
+                        body=body,
+                        planned=self._at(event.on, work.priority_day_hour),
+                        due=due,
+                    )
+                )
+            for offset in work.priority_follow_up_days:
+                follow = event.on + timedelta(days=offset)
+                if follow < today:
+                    continue
+                title, body = compose.priority_follow_up(text, event.on, offset)
+                stages.append(
+                    self._priority_stage(
+                        event,
+                        stage=f"follow_up_{offset}",
+                        priority=1,
+                        title=title,
+                        body=body,
+                        planned=self._at(follow, work.priority_follow_up_hour),
+                        due=due,
+                    )
+                )
+        return stages
+
+    def _priority_stage(
+        self,
+        event: detect.PriorityEvent,
+        *,
+        stage: str,
+        priority: int,
+        title: str,
+        body: str,
+        planned: datetime,
+        due: datetime,
+    ) -> dict[str, Any]:
+        return {
+            "kind": "work_priority",
+            "subject_key": event.key,
+            "occurrence_key": event.on.isoformat(),
+            "stage": stage,
+            "priority": priority,
+            "title": title,
+            "body": body,
+            "evidence": [
+                {"source": "schedule", "id": event.id, "text": event.text}
+            ],
+            "due_at": due,
+            "planned_at": planned,
+        }
+
+    def _due(self, on: date, start: str) -> datetime:
+        if start:
+            try:
+                hour, minute = (int(part) for part in start.split(":")[:2])
+            except ValueError:
+                pass
+            else:
+                return self._at(on, hour, minute)
+        return self._at(on, 23, 59)
+
+    async def _supersede_missing(
+        self,
+        session: AsyncSession,
+        owner: str,
+        active: set[tuple[str, str]],
+        since: date,
+        until: date,
+    ) -> None:
+        """Cancel stages whose plan was ticked, reworded or unmarked."""
+        rows = list(
+            await session.scalars(
+                select(ProactiveItem).where(
+                    ProactiveItem.user_id == owner,
+                    ProactiveItem.kind == "work_priority",
+                    ProactiveItem.status.in_(("planned", "snoozed", "sent")),
+                    ProactiveItem.occurrence_key >= since.isoformat(),
+                    ProactiveItem.occurrence_key <= until.isoformat(),
+                )
+            )
+        )
+        for row in rows:
+            if (row.subject_key, row.stage) not in active:
+                row.status = "superseded"
 
     async def _upsert(
         self, session: AsyncSession, owner: str, stage: dict[str, Any]
@@ -395,6 +566,13 @@ class ProactiveService:
                     # carries what is upcoming.
                     item.status = "expired"
                     continue
+                budget = self.config.max_interrupts_per_day
+                if item.kind == "work_priority":
+                    # A plan the owner marked must not be folded into the
+                    # digest because four other items already interrupted.
+                    budget = max(
+                        budget, self.config.work.priority_max_interrupts_per_day
+                    )
                 decision = policy.decide(
                     priority=item.priority,
                     due_at=item.due_at,
@@ -402,7 +580,7 @@ class ProactiveService:
                     timezone=self.timezone,
                     quiet_hours=self.config.quiet_hours,
                     allow_urgent=self.config.allow_urgent,
-                    max_interrupts=self.config.max_interrupts_per_day,
+                    max_interrupts=budget,
                     sent_today=sent_today,
                     digest_morning=self.config.digest.morning,
                     digest_evening=self.config.digest.evening,
@@ -589,7 +767,14 @@ class ProactiveService:
         the first send and only for items with an owner-facing stage. A failure
         marks the attempt anyway, so a retry cannot hammer the model.
         """
-        if self.composer is None or item.composed_at is not None or item.kind == "digest":
+        if (
+            self.composer is None
+            or item.composed_at is not None
+            or item.kind in ("digest", "work_priority")
+        ):
+            # A priority plan keeps its template: it carries the functional
+            # instruction ("tick the box in the week file to stop this"), and a
+            # model rewrite may drop it.
             return
         try:
             body = await self.composer.compose(
@@ -623,6 +808,9 @@ class ProactiveService:
         return Message(
             title=item.title,
             body=item.body,
+            # ntfy's `urgent` bypasses the phone's normal importance; it is the
+            # loud rung for a plan the owner asked to be reminded about.
+            priority="urgent" if item.kind == "work_priority" else "",
             data={
                 "item_id": str(item.id),
                 "kind": item.kind,

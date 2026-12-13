@@ -90,6 +90,20 @@ class WorkConfig(BaseModel):
     # Unchecked items from the last N days make one morning digest entry.
     overdue_days: int = Field(default=7, ge=1, le=30)
     overdue_hour: int = Field(default=8, ge=0, le=23)
+    # A day item carrying the `![重点]` badge is a plan that must not slip.
+    # The stages are relative to the item's date: an advance notice in a
+    # digest, an evening-before notice, the day itself, then follow-ups while
+    # the box stays unchecked. Ticking the box cancels everything still
+    # planned; acknowledging one message only stops its own ladder.
+    priority_heads_up_days: int = Field(default=3, ge=1, le=30)
+    priority_heads_up_hour: int = Field(default=9, ge=0, le=23)
+    priority_prepare_hour: int = Field(default=20, ge=0, le=23)
+    priority_day_hour: int = Field(default=9, ge=0, le=23)
+    priority_follow_up_days: list[int] = Field(default_factory=lambda: [1, 3])
+    priority_follow_up_hour: int = Field(default=9, ge=0, le=23)
+    # Day-of reminders always send; the other stages share this larger budget
+    # instead of being folded into the digest by the generic four-a-day rule.
+    priority_max_interrupts_per_day: int = Field(default=10, ge=1, le=50)
 
 
 class ComposerConfig(BaseModel):

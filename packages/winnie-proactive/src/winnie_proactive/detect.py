@@ -8,6 +8,7 @@ back to a calendar row or a contact.
 
 from __future__ import annotations
 
+import hashlib
 import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, timedelta
@@ -158,16 +159,12 @@ async def birthday_findings(
     return found
 
 
-async def work_findings(
-    schedule: Any,
+def work_findings(
+    rows: list[dict[str, Any]],
     *,
     today: date,
-    leave_buffer_minutes: int,
-    overdue_days: int,
 ) -> tuple[list[WorkEvent], list[WorkEvent]]:
     """Timed items to leave for, and unchecked items from earlier days."""
-    since = today - timedelta(days=overdue_days)
-    rows = await schedule.events(since=since, until=today)
     leave: list[WorkEvent] = []
     overdue: list[WorkEvent] = []
     for row in rows:
@@ -188,6 +185,77 @@ async def work_findings(
     return leave, overdue
 
 
+# The owner marks a plan in a week file with the `![重点]` badge. It is a
+# Markdown reference link, so the literal token stays inside the item text and
+# a plain grep would also hit the badge definition at the bottom of every week
+# file. Detection therefore runs on parsed events, never on file lines.
+PRIORITY_MARKER = re.compile(r"!?\[重点\]")
+
+
+def priority_text(text: str) -> str:
+    """The item without its badge, for a title or a message body."""
+    return " ".join(PRIORITY_MARKER.sub("", text).split())
+
+
+def is_priority(text: str) -> bool:
+    return bool(PRIORITY_MARKER.search(text))
+
+
+def priority_key(on: date, text: str) -> str:
+    """A key that survives inserting a line above the item.
+
+    ``winnie-schedule`` ids are positional, so they move when the owner adds an
+    item earlier in the day. A reminder keyed on the id would then point at a
+    different plan. The date plus a hash of the wording is stable; editing the
+    wording changes the key on purpose, and the old stages are superseded.
+    """
+    normalized = priority_text(text)
+    digest = hashlib.sha1(normalized.encode("utf-8")).hexdigest()[:12]
+    return f"work:{on.isoformat()}:{digest}"
+
+
+@dataclass(frozen=True)
+class PriorityEvent:
+    """A dated schedule item the owner marked as a plan that must not slip."""
+
+    key: str
+    id: str
+    on: date
+    start: str
+    text: str
+    done: bool
+
+
+def priority_findings(rows: list[dict[str, Any]]) -> list[PriorityEvent]:
+    """Every marked day item in the rows, done or not.
+
+    Done ones are returned too: they are what tells the engine to cancel the
+    stages already planned for that plan.
+    """
+    found: list[PriorityEvent] = []
+    for row in rows:
+        text = str(row.get("text") or "")
+        if not is_priority(text):
+            continue
+        raw = str(row.get("date") or "")
+        try:
+            on = date.fromisoformat(raw)
+        except ValueError:
+            continue
+        found.append(
+            PriorityEvent(
+                key=priority_key(on, text),
+                id=str(row.get("id") or ""),
+                on=on,
+                start=str(row.get("start") or ""),
+                text=text,
+                done=bool(row.get("done")),
+            )
+        )
+    found.sort(key=lambda item: (item.on, item.text))
+    return found
+
+
 def _as_datetime(value: Any, zone) -> datetime | None:
     if value is None or value == "":
         return None
@@ -206,10 +274,15 @@ def _as_datetime(value: Any, zone) -> datetime | None:
 __all__ = [
     "Birthday",
     "Findings",
+    "PriorityEvent",
     "WorkEvent",
     "birthday_findings",
+    "is_priority",
     "matches_birthday",
     "next_occurrence",
     "person_from_title",
+    "priority_findings",
+    "priority_key",
+    "priority_text",
     "work_findings",
 ]
