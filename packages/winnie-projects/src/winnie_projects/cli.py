@@ -431,8 +431,15 @@ def cmd_project_show(args: argparse.Namespace) -> int:
         print(json.dumps(board, ensure_ascii=False, indent=2))
         return 0
     project = board["project"]
-    tasks = [task for group in board["groups"] for task in group["tasks"]]
-    tasks += board["backlog"]
+    # Match the console's progress bar: a dropped task is not planned work, so
+    # it is neither done nor part of the denominator.
+    tasks = [
+        task
+        for group in board["groups"]
+        for task in group["tasks"]
+        if task["status"] != "dropped"
+    ]
+    tasks += [task for task in board["backlog"] if task["status"] != "dropped"]
     done = sum(1 for task in tasks if task["status"] == "done")
     print(
         f"{project['identifier'] or '-':>5}  {project['name']}  "
