@@ -10,12 +10,13 @@ status are in [plan.md](./plan.md).
 > browsed, edited, reverted and searched in the console, and a chat answer cites
 > a line it was built from.
 >
-> Decision needed before the first commit: **where the repository lives.** The
-> index watches `~/Documents/Mine` and the WLB checkout, so a repository under
-> `~/Documents/Mine/Winnie` is searchable the moment a note is written; the
-> current note sink (`apps/api/data/kb/meetings`, gitignored) is invisible to the
-> assistant. Recommendation: `git init` the documents root, ignore
-> `conversations/` and `.state/`, and keep knowledge under `knowledge/`.
+> The note sink moved to `~/Documents/Mine/Winnie/knowledge/meetings` on
+> 2026-12-14, inside the indexed `Documents/Mine` root: a finished meeting is
+> searchable through `search_documents` after one sweep, verified against the
+> 12-14 meeting note. What remains is deciding **where the versioned repository
+> lives**: `git init` the documents root, ignore `conversations/` and
+> `.state/`, and write knowledge through the `winnie-knowledge` layer so every
+> change is a commit rather than a direct file write.
 
 - [ ] Create the repository: `git init` at the documents root, a `.gitignore`
       for `conversations/` and `.state/`, a first commit, and a `README.md` that
@@ -27,6 +28,8 @@ status are in [plan.md](./plan.md).
 - [ ] Point the meeting note sink at `knowledge/meetings/` and write it through
       that layer, so a finished meeting is committed and immediately indexed
       instead of landing outside every root.
+      Path done 2026-12-14; the app still writes the file directly, so the
+      commit-per-write part is what this item is waiting on.
 - [ ] Console Knowledge page: browse the tree, open a note, edit with a Markdown
       preview, save (a `ui-edit` commit), list the history, show a diff, revert.
 - [ ] Classification: one category plus multi-tag, `unsorted` when confidence is

@@ -468,7 +468,7 @@ meetings:
   enabled: true
   storage: local
   local_root: ../../data/meetings
-  notes_root: ../../data/kb/meetings
+  notes_root: ~/Documents/Mine/Winnie/knowledge/meetings
   max_upload_mb: 500
   audio_retention_days: 0        # 0 = keep forever; audio only, not minutes
   local_language: zh
@@ -549,6 +549,14 @@ Commit with a message such as `meeting: <title> (<id>)`. Do **not** put the raw
 transcript in Git by default: it is large and sensitive. Link to the meeting
 record instead. The note is what makes meeting output usable by the rest of the
 assistant.
+
+The sink is `~/Documents/Mine/Winnie/knowledge/meetings`, inside the
+`Documents/Mine` root the local-knowledge index watches, so a finished meeting
+is searchable through the skill (MCP `search_documents`) after the next sweep
+(five minutes) or one `make index-build`. This changed on 2026-12-14: the
+previous sink, `apps/api/data/kb/meetings`, was inside the checkout and outside
+every index root, so the note existed on disk but no search could return it.
+The transcript is still not copied there; only the minutes note is.
 
 ## 9. Android application
 

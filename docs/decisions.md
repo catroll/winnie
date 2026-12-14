@@ -3,6 +3,31 @@
 Architecture and dependency choices that are not obvious from the code. Each
 entry records the alternative that was rejected and why.
 
+## Meeting notes moved into the indexed documents root (2026-12-14)
+
+**Decision.** `meetings.notes_root` is
+`~/Documents/Mine/Winnie/knowledge/meetings`. The five existing notes moved
+there and `apps/api/data/kb/meetings` is gone.
+
+**Why.** The local-knowledge index watches three roots: `~/Documents/Mine`, the
+WLB checkout and the Markjour articles. The old sink was inside the code
+checkout, gitignored, and outside all three, so the note for the 12-14 meeting
+existed on disk while `POST /search` returned nothing and `/admin/status` listed
+no such path. The M5 plan already puts the knowledge repository under
+`~/Documents/Mine/Winnie`, so the sink can point there before the write layer
+and `git init` land.
+
+**Rejected.** Adding a fourth index root for `data/kb`: it would index a
+gitignored build directory that the planned repository replaces, and it leaves
+the notes unversioned inside the checkout.
+
+**Verified.** `make index-build` added 5 documents and 33 chunks;
+`search_documents("小产品demo")` over MCP returned
+`Winnie/knowledge/meetings/2026-12-14-6f3672a7-….md:18-21` and `:47-49` with
+their headings. Note the strict query is phrase-AND: wording that does not
+appear contiguously needs `loose: true` — `"商品信息提交路径 demo 邮件包"` misses
+while `"邮件包"` returns the same line.
+
 ## Meeting minutes turn the chain of thought off (2026-12-14)
 
 **Decision.** `meetings.summarize` declares `thinking=False`, joining the three

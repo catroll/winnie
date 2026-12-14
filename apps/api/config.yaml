@@ -103,7 +103,12 @@ meetings:
   # Only "local" is implemented.
   storage: local
   local_root: ../../data/meetings
-  notes_root: ../../data/kb/meetings
+  # The notes belong to the indexed documents root: the local-knowledge index
+  # watches ~/Documents/Mine, so a finished meeting is searchable as soon as the
+  # next sweep runs. The old sink (data/kb/meetings) was outside every root and
+  # the assistant could not find it; the M5 plan puts a versioned knowledge
+  # repository here.
+  notes_root: ~/Documents/Mine/Winnie/knowledge/meetings
   max_upload_mb: 500
   # 0 keeps audio forever. A positive value purges only audio after this many
   # days; the transcript and minutes stay available.
