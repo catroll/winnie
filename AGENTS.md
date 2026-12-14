@@ -106,6 +106,15 @@ make senses-service         # render deploy/systemd/winnie-roomd.service.in and 
 make senses-service-check   # diff the installed unit against git; non-zero exit means drift
 ```
 
+## Project records live on the Winnie board, not in this checkout
+
+Requirements, execution status and project-specific lessons go on the Winnie
+board, not into this file or a scratch note. Before starting or handing off
+work, read `eqr-task list --open --project WN` and `eqr-task project show WN`;
+after a change, update the task and the project's `requirements` / `roadmap` /
+`lessons` through `eqr-task project update`. The console renders those four
+Markdown bodies on the project page.
+
 ## Other sessions edit this checkout at the same time
 
 The owner often runs several DSH sessions against this directory, and they do
@@ -128,4 +137,3 @@ session was working.
   not make, read `git show --stat` to see whose work rode along.
 - A clean tree at the start of your turn is not a promise it stays clean. If
   your change is gone when you return to it, check `git log` before redoing it.
-

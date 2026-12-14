@@ -59,7 +59,7 @@ class ProjectCreate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str = Field(min_length=1, max_length=120)
-    summary: str = Field(default="", max_length=2000)
+    description: str = Field(default="", max_length=20000)
     kind: Kind = "general"
     identifier: str | None = Field(default=None, max_length=8)
 
@@ -68,9 +68,9 @@ class ProjectCreate(BaseModel):
     def strip_name(cls, value: str) -> str:
         return _required_text(value, "name")
 
-    @field_validator("summary")
+    @field_validator("description")
     @classmethod
-    def strip_summary(cls, value: str) -> str:
+    def strip_description(cls, value: str) -> str:
         return value.strip()
 
     @field_validator("identifier")
@@ -83,7 +83,7 @@ class ProjectUpdate(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     name: str | None = Field(default=None, min_length=1, max_length=120)
-    summary: str | None = Field(default=None, max_length=2000)
+    description: str | None = Field(default=None, max_length=20000)
     kind: Kind | None = None
     status: ProjectStatus | None = None
     identifier: str | None = Field(default=None, max_length=8)
@@ -95,9 +95,9 @@ class ProjectUpdate(BaseModel):
             return None
         return _required_text(value, "name")
 
-    @field_validator("summary")
+    @field_validator("description")
     @classmethod
-    def strip_summary(cls, value: str | None) -> str | None:
+    def strip_description(cls, value: str | None) -> str | None:
         if value is None:
             return None
         return value.strip()
@@ -106,6 +106,28 @@ class ProjectUpdate(BaseModel):
     @classmethod
     def normalize_identifier(cls, value: str | None) -> str | None:
         return _identifier(value)
+
+
+class DocumentUpdate(BaseModel):
+    """A partial edit of the project's living documents.
+
+    A missing field means "leave it"; an empty string clears it. The service
+    refuses a body that names no document, so an accidental empty call is a 400
+    rather than a silent success.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    requirements: str | None = Field(default=None, max_length=50000)
+    roadmap: str | None = Field(default=None, max_length=50000)
+    lessons: str | None = Field(default=None, max_length=50000)
+
+    @field_validator("requirements", "roadmap", "lessons")
+    @classmethod
+    def strip_body(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
 
 
 class GroupCreate(BaseModel):
@@ -392,12 +414,13 @@ class GroupView(BaseModel):
 class ProjectView(BaseModel):
     id: str
     name: str
-    summary: str
+    description: str
     kind: str
     status: str
     identifier: str
     created_at: str
     updated_at: str
+    content_updated_at: str
 
 
 class ProjectListItem(ProjectView):
@@ -411,8 +434,23 @@ class ProjectList(BaseModel):
     projects: list[ProjectListItem]
 
 
+class ProjectDocuments(BaseModel):
+    """The three Markdown documents an agent maintains beside the board.
+
+    Requirements is the checklist (``- [ ]`` items), roadmap is the plan and
+    the narrative of what has shipped, lessons is what this project itself
+    taught. They travel with the board so one read gives a new agent everything
+    it needs to continue.
+    """
+
+    requirements: str = ""
+    roadmap: str = ""
+    lessons: str = ""
+
+
 class Board(BaseModel):
     project: ProjectView
+    documents: ProjectDocuments
     groups: list[GroupView]
     backlog: list[TaskView]
     trash_count: int = 0

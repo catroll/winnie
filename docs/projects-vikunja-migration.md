@@ -93,7 +93,7 @@ it has to be built.
 | Vikunja | winnie today | Action |
 |---|---|---|
 | `projects.title` | `projects.name` (120) | Direct. Longest today is 18 chars. |
-| `projects.description` (HTML) | `projects.summary` (2000, plain) | Convert HTML→Markdown on import. Longest is 236 chars. |
+| `projects.description` (HTML) | `projects.summary` (2000, plain; renamed `description` on 2026-12-14 and widened to 20000) | Convert HTML→Markdown on import. Longest is 236 chars. |
 | `projects.identifier` | — | **New column**, unique per owner, uppercase, ≤8. |
 | `projects.is_archived` | `projects.status` | `archived` when set; none today. |
 | `projects.hex_color`, `background_*`, `position` | — | Dropped. |
@@ -210,7 +210,7 @@ responses and recorded on the board:
   field the API returns as trusted**. G8 is the test.
 - *Authorization.* Every row already carries `user_id` and another owner's row is
   a 404. A token must be bound to one user; no token may read another account.
-- *Input validation* stays with pydantic (`title` 200, `notes` 8000, `summary`
+- *Input validation* stays with pydantic (`title` 200, `notes` 8000, `description`
   2000); measured maxima are 117 and 2385, so nothing truncates.
 - *Deletion* becomes soft (G6) — this closes an existing gap where the API
   destroys a task permanently.

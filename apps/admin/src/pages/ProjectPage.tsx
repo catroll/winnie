@@ -13,8 +13,10 @@ import type {
   ProjectTrash,
 } from '../api/types';
 import { ErrorBlock, LoadingBlock } from '../components/AsyncContent';
+import { Markdown } from '../components/Markdown';
 import { PageHeader } from '../components/PageHeader';
 import { tr } from '../i18n';
+import { formatDateTime } from '../lib/format';
 import {
   TASK_STATUSES,
   groupName,
@@ -45,6 +47,43 @@ function moved(ids: string[], id: string, delta: number): string[] | null {
   const [item] = next.splice(index, 1);
   next.splice(target, 0, item);
   return next;
+}
+
+type InfoTab = 'description' | 'requirements' | 'roadmap' | 'lessons';
+
+const INFO_TABS: { key: InfoTab; label: string }[] = [
+  { key: 'description', label: 'Description' },
+  { key: 'requirements', label: 'Requirements' },
+  { key: 'roadmap', label: 'Roadmap' },
+  { key: 'lessons', label: 'Lessons' },
+];
+
+const EMPTY_INFO: Record<InfoTab, string> = {
+  description: 'No description yet.',
+  requirements: 'No requirements recorded yet.',
+  roadmap: 'No roadmap recorded yet.',
+  lessons: 'No project-specific lessons recorded yet.',
+};
+
+function infoBody(board: ProjectBoard, tab: InfoTab): string {
+  if (tab === 'description') return board.project.description;
+  return board.documents[tab];
+}
+
+/**
+ * Count the GFM checkboxes an agent writes as a requirements checklist.
+ * `- [ ]` is open, `- [x]` is met; anything else is prose.
+ */
+function checklistProgress(source: string): { done: number; total: number } {
+  let done = 0;
+  let total = 0;
+  for (const line of source.split('\n')) {
+    const match = /^\s*[-*+]\s+\[([ xX])\]\s+/.exec(line);
+    if (!match) continue;
+    total += 1;
+    if (match[1].toLowerCase() === 'x') done += 1;
+  }
+  return { done, total };
 }
 
 export function ProjectPage() {
@@ -94,7 +133,7 @@ export function ProjectPage() {
 
   async function saveProject(patch: {
     name?: string;
-    summary?: string;
+    description?: string;
     kind?: ProjectKind;
     status?: ProjectStatus;
     identifier?: string | null;
@@ -110,6 +149,19 @@ export function ProjectPage() {
     } finally {
       setBusy(false);
     }
+  }
+
+  async function saveDescription(description: string) {
+    const project = await api.updateProject(projectId, { description });
+    setBoard((current) => (current ? { ...current, project } : current));
+  }
+
+  async function saveDocument(
+    tab: Exclude<InfoTab, 'description'>,
+    body: string,
+  ) {
+    const next = await api.updateProjectDocuments(projectId, { [tab]: body });
+    setBoard(next);
   }
 
   async function removeProject() {
@@ -182,6 +234,12 @@ export function ProjectPage() {
             onDelete={() => void removeProject()}
           />
 
+          <ProjectInfoCard
+            board={board}
+            onSaveDescription={saveDescription}
+            onSaveDocument={saveDocument}
+          />
+
           <div className="d-flex flex-wrap gap-2 align-items-center mb-3">
             <div className="btn-group" role="group" aria-label={tr('View')}>
               <button
@@ -248,7 +306,6 @@ function ProjectHeader({
   busy: boolean;
   onSave: (patch: {
     name?: string;
-    summary?: string;
     kind?: ProjectKind;
     status?: ProjectStatus;
     identifier?: string | null;
@@ -257,14 +314,12 @@ function ProjectHeader({
 }) {
   const project = board.project;
   const [name, setName] = useState(project.name);
-  const [summary, setSummary] = useState(project.summary);
   const [identifier, setIdentifier] = useState(project.identifier);
 
   useEffect(() => {
     setName(project.name);
-    setSummary(project.summary);
     setIdentifier(project.identifier);
-  }, [project.name, project.summary, project.identifier]);
+  }, [project.name, project.identifier]);
 
   return (
     <div className="card mb-3">
@@ -328,19 +383,6 @@ function ProjectHeader({
               ))}
             </select>
           </div>
-          <div className="col-12">
-            <label className="form-label" htmlFor="project-edit-summary">
-              {tr('Summary')}
-            </label>
-            <textarea
-              id="project-edit-summary"
-              className="form-control"
-              rows={2}
-              value={summary}
-              onChange={(event) => setSummary(event.target.value)}
-              maxLength={2000}
-            />
-          </div>
         </div>
         <div className="d-flex flex-wrap gap-2 mt-3">
           <button
@@ -350,7 +392,6 @@ function ProjectHeader({
             onClick={() =>
               onSave({
                 name: name.trim(),
-                summary: summary.trim(),
                 identifier: identifier.trim() || null,
               })
             }
@@ -363,6 +404,207 @@ function ProjectHeader({
         </div>
       </div>
     </div>
+  );
+}
+
+/**
+ * The project's own record: description, requirements, roadmap and lessons.
+ *
+ * Read first, edit on request, exactly like a task page: opening the project
+ * changes nothing. Markdown is rendered through the same never-HTML component
+ * as a task description, and the editor shows the rendered result beside the
+ * source so a writer sees the page the reader will see.
+ */
+function ProjectInfoCard({
+  board,
+  onSaveDescription,
+  onSaveDocument,
+}: {
+  board: ProjectBoard;
+  onSaveDescription: (description: string) => Promise<void>;
+  onSaveDocument: (
+    tab: Exclude<InfoTab, 'description'>,
+    body: string,
+  ) => Promise<void>;
+}) {
+  const [tab, setTab] = useState<InfoTab>('description');
+  const [editing, setEditing] = useState(false);
+  const [draft, setDraft] = useState('');
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const body = infoBody(board, tab);
+  const tasks = [
+    ...board.groups.flatMap((group) => group.tasks),
+    ...board.backlog,
+  ];
+  // A dropped task is no longer planned work, so it neither counts as done
+  // nor stays in the denominator.
+  const counted = tasks.filter((task) => task.status !== 'dropped');
+  const done = counted.filter((task) => task.status === 'done').length;
+  const percent = counted.length
+    ? Math.round((done / counted.length) * 100)
+    : 0;
+  const checklist = checklistProgress(board.documents.requirements);
+
+  function startEdit() {
+    setDraft(body);
+    setError('');
+    setEditing(true);
+  }
+
+  async function save() {
+    setSaving(true);
+    setError('');
+    try {
+      if (tab === 'description') {
+        await onSaveDescription(draft);
+      } else {
+        await onSaveDocument(tab, draft);
+      }
+      setEditing(false);
+    } catch (problem) {
+      setError(messageOf(problem));
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <section className="card mb-3">
+      <div className="card-header d-flex flex-wrap gap-2 align-items-center">
+        <strong className="me-auto">{tr('Project information')}</strong>
+        {board.project.content_updated_at ? (
+          <span className="small text-secondary">
+            {tr('Updated {{when}}', {
+              when: formatDateTime(board.project.content_updated_at),
+            })}
+          </span>
+        ) : null}
+        {editing ? null : (
+          <button type="button" className="btn btn-sm btn-primary" onClick={startEdit}>
+            {tr('Edit')}
+          </button>
+        )}
+      </div>
+      <div className="card-body">
+        <div className="d-flex align-items-center gap-2 mb-3">
+          <div
+            className="progress flex-grow-1"
+            role="progressbar"
+            aria-label={tr('Task progress')}
+            aria-valuenow={percent}
+            aria-valuemin={0}
+            aria-valuemax={100}
+            style={{ height: '0.5rem' }}
+          >
+            <div className="progress-bar" style={{ width: `${percent}%` }} />
+          </div>
+          <span className="small text-secondary text-nowrap">
+            {tr('{{done}}/{{total}} tasks done', {
+              done,
+              total: counted.length,
+            })}
+          </span>
+        </div>
+
+        <ul className="nav nav-tabs mb-3">
+          {INFO_TABS.map((item) => (
+            <li className="nav-item" key={item.key}>
+              <button
+                type="button"
+                className={`nav-link ${tab === item.key ? 'active' : ''}`}
+                aria-current={tab === item.key ? 'page' : undefined}
+                disabled={editing && tab !== item.key}
+                onClick={() => {
+                  setTab(item.key);
+                  setEditing(false);
+                }}
+              >
+                {tr(item.label)}
+              </button>
+            </li>
+          ))}
+        </ul>
+
+        {error ? (
+          <div className="alert alert-danger py-1 px-2 small" role="alert">
+            {error}
+          </div>
+        ) : null}
+
+        {editing ? (
+          <>
+            <div className="row g-3">
+              <div className="col-12 col-xl-6">
+                <label className="form-label" htmlFor="project-info-editor">
+                  {tr('Markdown')}
+                </label>
+                <textarea
+                  id="project-info-editor"
+                  className="form-control font-monospace"
+                  rows={14}
+                  value={draft}
+                  onChange={(event) => setDraft(event.target.value)}
+                />
+              </div>
+              <div className="col-12 col-xl-6">
+                <span className="form-label d-block">{tr('Markdown preview')}</span>
+                <div className="border rounded p-2">
+                  {draft.trim() ? (
+                    <Markdown source={draft} />
+                  ) : (
+                    <p className="text-secondary mb-0">
+                      {tr('Nothing to preview.')}
+                    </p>
+                  )}
+                </div>
+              </div>
+            </div>
+            <div className="d-flex gap-2 mt-3">
+              <button
+                type="button"
+                className="btn btn-primary"
+                disabled={saving}
+                onClick={() => void save()}
+              >
+                {tr('Save')}
+              </button>
+              <button
+                type="button"
+                className="btn btn-outline-secondary"
+                disabled={saving}
+                onClick={() => setEditing(false)}
+              >
+                {tr('Cancel')}
+              </button>
+            </div>
+          </>
+        ) : (
+          <div>
+            {tab === 'requirements' && checklist.total > 0 ? (
+              <p className="small text-secondary mb-2">
+                {tr('{{done}} of {{total}} requirements met', {
+                  done: checklist.done,
+                  total: checklist.total,
+                })}
+              </p>
+            ) : null}
+            {body.trim() ? (
+              <Markdown source={body} />
+            ) : (
+              <p className="text-secondary mb-0">{tr(EMPTY_INFO[tab])}</p>
+            )}
+            {tab === 'lessons' ? (
+              <p className="small text-secondary mt-3 mb-0">
+                {tr(
+                  'Only lessons specific to this project; a lesson any project would repeat belongs in ~/.agents/lessons/.',
+                )}
+              </p>
+            ) : null}
+          </div>
+        )}
+      </div>
+    </section>
   );
 }
 

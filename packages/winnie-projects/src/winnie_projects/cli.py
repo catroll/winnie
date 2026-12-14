@@ -13,6 +13,8 @@ from recording what it did.
     eqr-task show H-038
     eqr-task add --project WN --title "..." --priority P2 --label B-backlog
     eqr-task done WN-9 --note "2026-12-08: tested, 625 passed"
+    eqr-task project show WN
+    eqr-task project update WN --requirements-file /tmp/wn-requirements.md
 
 Credentials: ``WINNIE_TASK_TOKEN`` if set, else the file named by
 ``WINNIE_TASK_TOKEN_FILE``, else ``~/.config/winnie/eqr-task.token``. The base
@@ -34,6 +36,10 @@ DEFAULT_BASE_URL = "http://127.0.0.1:8000"
 DEFAULT_TOKEN_FILE = Path("~/.config/winnie/eqr-task.token")
 
 PRIORITIES = {"P0", "P1", "P2", "P3", "NONE"}
+# The three Markdown documents a project carries beside its description. The
+# description lives on the project row because the list card renders it; these
+# are edited through the documents endpoint.
+PROJECT_DOCUMENTS = ("requirements", "roadmap", "lessons")
 
 
 class TaskError(Exception):
@@ -141,6 +147,10 @@ def resolve(ref: str) -> dict:
     return api_ok("GET", f"/api/v1/tasks/{quote(ref)}")
 
 
+def project_board(project_id: str) -> dict:
+    return api_ok("GET", f"/api/v1/projects/{project_id}")
+
+
 # --------------------------------------------------------------------------
 # Formatting
 # --------------------------------------------------------------------------
@@ -178,6 +188,18 @@ def short_task(task: dict) -> str:
 
 def print_task(task: dict) -> None:
     print(short_task(task))
+
+
+def document_text(
+    value: str | None, path: str | None, label: str
+) -> str | None:
+    """The explicit value, or the file's contents. ``None`` means "leave it"."""
+    if path:
+        try:
+            return Path(path).expanduser().read_text(encoding="utf-8")
+        except OSError as exc:
+            raise TaskError(f"cannot read {label} from {path}: {exc}") from exc
+    return value
 
 
 # --------------------------------------------------------------------------
@@ -403,6 +425,77 @@ def cmd_note(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_project_show(args: argparse.Namespace) -> int:
+    board = project_board(find_project(args.ref)["id"])
+    if args.json:
+        print(json.dumps(board, ensure_ascii=False, indent=2))
+        return 0
+    project = board["project"]
+    tasks = [task for group in board["groups"] for task in group["tasks"]]
+    tasks += board["backlog"]
+    done = sum(1 for task in tasks if task["status"] == "done")
+    print(
+        f"{project['identifier'] or '-':>5}  {project['name']}  "
+        f"[{project['kind']}, {project['status']}]"
+    )
+    print(f"tasks: {done}/{len(tasks)} done")
+    if project.get("content_updated_at"):
+        print(f"information updated: {project['content_updated_at']}")
+    documents = board.get("documents") or {}
+    for heading, body in (
+        ("Description", project.get("description") or ""),
+        ("Requirements", documents.get("requirements") or ""),
+        ("Roadmap", documents.get("roadmap") or ""),
+        ("Lessons", documents.get("lessons") or ""),
+    ):
+        print()
+        print(f"## {heading}")
+        print()
+        print(body or f"(no {heading.lower()} yet)")
+    return 0
+
+
+def cmd_project_update(args: argparse.Namespace) -> int:
+    project = find_project(args.ref)
+    patch: dict = {}
+    documents: dict = {}
+    description = document_text(
+        args.description, args.description_file, "description"
+    )
+    if description is not None:
+        patch["description"] = description
+    for field in PROJECT_DOCUMENTS:
+        value = document_text(
+            getattr(args, field), getattr(args, f"{field}_file"), field
+        )
+        if value is not None:
+            documents[field] = value
+    if args.status:
+        patch["status"] = args.status
+    if args.kind:
+        patch["kind"] = args.kind
+    if not patch and not documents:
+        raise TaskError(
+            "nothing to update; pass --description/--requirements/--roadmap/"
+            "--lessons (or a -file variant), --status or --kind"
+        )
+    if patch:
+        api_ok("PATCH", f"/api/v1/projects/{project['id']}", patch)
+    if documents:
+        api_ok(
+            "PATCH",
+            f"/api/v1/projects/{project['id']}/documents",
+            documents,
+        )
+    board = project_board(project["id"])
+    updated = board["project"]
+    changed = ", ".join(sorted(set(patch) | set(documents)))
+    print(
+        f"updated {updated['identifier'] or '-'}  {updated['name']}  ({changed})"
+    )
+    return 0
+
+
 # --------------------------------------------------------------------------
 # CLI
 # --------------------------------------------------------------------------
@@ -470,6 +563,35 @@ def build_parser() -> argparse.ArgumentParser:
     note_cmd.add_argument("ref")
     note_cmd.add_argument("text")
     note_cmd.set_defaults(func=cmd_note)
+
+    project_cmd = sub.add_parser(
+        "project", help="read or update a project's description and documents"
+    )
+    project_sub = project_cmd.add_subparsers(dest="project_command", required=True)
+
+    project_show = project_sub.add_parser(
+        "show", help="print the description, requirements, roadmap and lessons"
+    )
+    project_show.add_argument("ref", help="project identifier, name or substring")
+    project_show.add_argument("--json", action="store_true")
+    project_show.set_defaults(func=cmd_project_show)
+
+    project_update = project_sub.add_parser(
+        "update", help="replace project information (Markdown)"
+    )
+    project_update.add_argument("ref", help="project identifier, name or substring")
+    for field in ("description",) + PROJECT_DOCUMENTS:
+        project_update.add_argument(
+            f"--{field}", help=f"new {field} Markdown; empty string clears it"
+        )
+        project_update.add_argument(
+            f"--{field}-file",
+            dest=f"{field}_file",
+            help=f"read the {field} from this file",
+        )
+    project_update.add_argument("--status", help="active, paused, done or archived")
+    project_update.add_argument("--kind", help="general or software")
+    project_update.set_defaults(func=cmd_project_update)
 
     search_cmd = sub.add_parser("search", help="search titles and notes")
     search_cmd.add_argument("query")

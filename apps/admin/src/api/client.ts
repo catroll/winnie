@@ -78,6 +78,7 @@ import type {
   ModelRuntime,
   Project,
   ProjectBoard,
+  ProjectDocuments,
   ProjectGroupInput,
   ProjectInput,
   ProjectComment,
@@ -1456,6 +1457,16 @@ export const api = {
     payload: Partial<ProjectInput> & { status?: string },
   ): Promise<Project> {
     return request<Project>(`/api/v1/projects/${projectId}`, {
+      method: 'PATCH',
+      body: payload,
+    });
+  },
+
+  updateProjectDocuments(
+    projectId: string,
+    payload: Partial<ProjectDocuments>,
+  ): Promise<ProjectBoard> {
+    return request<ProjectBoard>(`/api/v1/projects/${projectId}/documents`, {
       method: 'PATCH',
       body: payload,
     });

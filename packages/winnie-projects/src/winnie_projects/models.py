@@ -6,6 +6,12 @@ not the work. Timestamps are naive UTC, as elsewhere, so SQLite and PostgreSQL
 agree. ``user_id`` is copied onto every row so a query can enforce ownership
 without a join.
 
+A project also carries its own Markdown: a description, the requirements
+checklist, the roadmap and the project-specific lessons. They are columns rather
+than a document table because there are exactly four and the console shows them
+on one page; ``content_updated_at`` is separate from ``updated_at`` so a task
+edit does not make a stale plan look current.
+
 Three shapes exist so the board can replace a separate task server:
 
 * ``identifier`` and ``number`` give a task a stable human key (``H-27``), and
@@ -93,7 +99,15 @@ class Project(Base):
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
     user_id: Mapped[str] = mapped_column(String(128))
     name: Mapped[str] = mapped_column(String(120))
-    summary: Mapped[str] = mapped_column(Text, default="")
+    # The project's own Markdown. Rendered on the project page, never inserted
+    # as HTML, so a tag in an imported description stays visible text.
+    description: Mapped[str] = mapped_column(Text, default="")
+    # The three living documents an agent updates as work lands. Requirements
+    # hold the checklist, roadmap the plan and progress narrative, lessons only
+    # what this project itself taught (global lessons stay in ~/.agents).
+    requirements: Mapped[str] = mapped_column(Text, default="")
+    roadmap: Mapped[str] = mapped_column(Text, default="")
+    lessons: Mapped[str] = mapped_column(Text, default="")
     # general | software. Software is a label: groups are shown as versions.
     kind: Mapped[str] = mapped_column(String(16), default="general")
     # active | paused | done | archived
@@ -103,6 +117,11 @@ class Project(Base):
     identifier: Mapped[str | None] = mapped_column(String(8), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    # When the description or one of the documents last changed. ``updated_at``
+    # also moves on task edits, so it cannot answer "is the plan current?".
+    content_updated_at: Mapped[datetime | None] = mapped_column(
+        DateTime(timezone=True), nullable=True
+    )
 
 
 class TaskGroup(Base):

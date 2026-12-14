@@ -27,6 +27,7 @@ from winnie_projects.schemas import (
     AliasCreate,
     CommentCreate,
     CommentView,
+    DocumentUpdate,
     GroupCreate,
     GroupUpdate,
     LabelCreate,
@@ -133,6 +134,21 @@ async def delete_project(
 ) -> None:
     try:
         await get_service(request).delete_project(user_id, project_id)
+    except ProjectError as exc:
+        raise _http_error(exc) from exc
+
+
+@projects.patch("/{project_id}/documents")
+async def update_project_documents(
+    request: Request,
+    project_id: uuid.UUID,
+    payload: DocumentUpdate,
+    user_id: str = Depends(get_user_id),
+) -> Board:
+    try:
+        return await get_service(request).update_documents(
+            user_id, project_id, payload
+        )
     except ProjectError as exc:
         raise _http_error(exc) from exc
 

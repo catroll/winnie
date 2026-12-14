@@ -118,3 +118,13 @@
 .winnie-sms-thread .direct-chat-msg.winnie-sms-target > .direct-chat-text {
   box-shadow: 0 0 0 0.2rem rgba(var(--bs-warning-rgb), 0.55);
 }
+
+/*
+ * A project card is a preview, not the project page: a long Markdown
+ * description must not push every other card off the list. The full text is
+ * one click away, where the same Markdown is rendered without a clamp.
+ */
+.project-card-description {
+  max-height: 7.5rem;
+  overflow: hidden;
+}

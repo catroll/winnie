@@ -32,7 +32,7 @@ export function ProjectsPage() {
   const [includeArchived, setIncludeArchived] = useState(false);
   const [revision, setRevision] = useState(0);
   const [name, setName] = useState('');
-  const [summary, setSummary] = useState('');
+  const [description, setDescription] = useState('');
   const [kind, setKind] = useState<ProjectKind>('general');
   const [identifier, setIdentifier] = useState('');
   const [formError, setFormError] = useState('');
@@ -55,12 +55,12 @@ export function ProjectsPage() {
     try {
       await api.createProject({
         name: trimmed,
-        summary: summary.trim(),
+        description: description.trim(),
         kind,
         identifier: identifier.trim().toUpperCase() || null,
       });
       setName('');
-      setSummary('');
+      setDescription('');
       setKind('general');
       setIdentifier('');
       setRevision((value) => value + 1);
@@ -126,16 +126,16 @@ export function ProjectsPage() {
                   />
                 </div>
                 <div className="col-12 col-lg-3">
-                  <label className="form-label" htmlFor="project-summary">
-                    {tr('Summary')}
+                  <label className="form-label" htmlFor="project-description">
+                    {tr('Description')}
                   </label>
                   <input
-                    id="project-summary"
+                    id="project-description"
                     className="form-control"
-                    value={summary}
-                    onChange={(event) => setSummary(event.target.value)}
+                    value={description}
+                    onChange={(event) => setDescription(event.target.value)}
                     placeholder={tr('What this project is for')}
-                    maxLength={2000}
+                    maxLength={20000}
                   />
                 </div>
               </div>
@@ -189,10 +189,12 @@ export function ProjectsPage() {
                       <h2 className="h5">
                         <Link to={`/projects/${project.id}`}>{project.name}</Link>
                       </h2>
-                      {project.summary ? (
+                      {project.description ? (
                         // A project's description is Markdown, like a task's.
-                        <div className="text-secondary mb-2">
-                          <Markdown source={project.summary} />
+                        // The card stays scannable; the full text is one click
+                        // away on the project page.
+                        <div className="text-secondary mb-2 project-card-description">
+                          <Markdown source={project.description} />
                         </div>
                       ) : null}
                       <p className="mb-0 small text-secondary">

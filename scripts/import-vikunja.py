@@ -144,7 +144,7 @@ def load_plan(db: sqlite3.Connection) -> list[dict]:
             {
                 "name": row["title"],
                 "identifier": (row["identifier"] or "").strip().upper(),
-                "summary": html_to_markdown(row["description"])[:2000],
+                "description": html_to_markdown(row["description"])[:20000],
                 "tasks": tasks,
             }
         )
@@ -259,7 +259,7 @@ def _ensure_project(project: dict, created: dict) -> dict:
         return existing
     body = {
         "name": project["name"],
-        "summary": project["summary"],
+        "description": project["description"],
         # The source has no version object, so nothing here is a version yet.
         "kind": "general",
     }

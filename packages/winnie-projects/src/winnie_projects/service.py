@@ -28,6 +28,7 @@ from datetime import date, datetime, timedelta
 
 from sqlalchemy import delete, func, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
+from sqlalchemy.orm import defer
 
 from winnie_projects.models import (
     Label,
@@ -46,6 +47,7 @@ from winnie_projects.schemas import (
     ActivityEntry,
     Board,
     CommentView,
+    DocumentUpdate,
     EventView,
     GroupCreate,
     GroupUpdate,
@@ -54,6 +56,7 @@ from winnie_projects.schemas import (
     LabelUpdate,
     LabelView,
     ProjectCreate,
+    ProjectDocuments,
     ProjectList,
     ProjectListItem,
     ProjectUpdate,
@@ -95,12 +98,21 @@ def _project_view(row: Project) -> ProjectView:
     return ProjectView(
         id=str(row.id),
         name=row.name,
-        summary=row.summary,
+        description=row.description,
         kind=row.kind,
         status=row.status,
         identifier=row.identifier or "",
         created_at=iso_utc(row.created_at),
         updated_at=iso_utc(row.updated_at),
+        content_updated_at=iso_utc(row.content_updated_at),
+    )
+
+
+def _documents_view(row: Project) -> ProjectDocuments:
+    return ProjectDocuments(
+        requirements=row.requirements,
+        roadmap=row.roadmap,
+        lessons=row.lessons,
     )
 
 
@@ -187,7 +199,14 @@ class ProjectService:
         include_archived: bool = False,
     ) -> ProjectList:
         async with self.session_factory() as session:
-            stmt = select(Project).where(Project.user_id == user_id)
+            # The list only needs the card fields. The three documents are
+            # large Markdown bodies, so leave them on the table until a reader
+            # opens the project.
+            stmt = select(Project).options(
+                defer(Project.requirements),
+                defer(Project.roadmap),
+                defer(Project.lessons),
+            ).where(Project.user_id == user_id)
             if status:
                 stmt = stmt.where(Project.status == status)
             elif not include_archived:
@@ -247,12 +266,13 @@ class ProjectService:
             row = Project(
                 user_id=user_id,
                 name=payload.name,
-                summary=payload.summary,
+                description=payload.description,
                 kind=payload.kind,
                 status="active",
                 identifier=payload.identifier,
                 created_at=now,
                 updated_at=now,
+                content_updated_at=now if payload.description else None,
             )
             session.add(row)
             await session.commit()
@@ -272,13 +292,48 @@ class ProjectService:
             data = payload.model_dump(exclude_unset=True)
             if "identifier" in data:
                 await self._claim_identifier(session, user_id, data["identifier"], row.id)
-            for field in ("name", "summary", "kind", "status", "identifier"):
+            if "description" in data and data["description"] != row.description:
+                row.content_updated_at = utcnow()
+            for field in ("name", "description", "kind", "status", "identifier"):
                 if field in data:
                     setattr(row, field, data[field])
             row.updated_at = utcnow()
             await session.commit()
             await session.refresh(row)
             return _project_view(row)
+
+    async def update_documents(
+        self, user_id: str, project_id: uuid.UUID, payload: DocumentUpdate
+    ) -> Board:
+        """Replace the named documents; a field left out keeps its body.
+
+        A call that names no document is refused. Sending the body a document
+        already has is fine: a console retry stays a no-op instead of an error.
+        """
+        async with self.session_factory() as session:
+            row = await self._project(session, user_id, project_id)
+            # An explicit null is not a clear; the empty string is.
+            data = {
+                key: value
+                for key, value in payload.model_dump(exclude_unset=True).items()
+                if value is not None
+            }
+            if not data:
+                raise ProjectInvalid(
+                    "nothing to update; send requirements, roadmap or lessons"
+                )
+            changed = False
+            for field in ("requirements", "roadmap", "lessons"):
+                if field in data and getattr(row, field) != data[field]:
+                    setattr(row, field, data[field])
+                    changed = True
+            if changed:
+                now = utcnow()
+                row.updated_at = now
+                row.content_updated_at = now
+                await session.commit()
+                await session.refresh(row)
+            return await self._board(session, row)
 
     async def delete_project(self, user_id: str, project_id: uuid.UUID) -> None:
         async with self.session_factory() as session:
@@ -1062,6 +1117,7 @@ class ProjectService:
         )
         return Board(
             project=_project_view(project),
+            documents=_documents_view(project),
             groups=[_group_view(group, by_group.get(group.id, [])) for group in groups],
             backlog=backlog,
             trash_count=int(trash_count or 0),

@@ -1531,13 +1531,16 @@ export type ProjectTaskPriority = 'P0' | 'P1' | 'P2' | 'P3' | 'none';
 export interface Project {
   id: string;
   name: string;
-  summary: string;
+  /** Markdown. Rendered on the project page; never inserted as HTML. */
+  description: string;
   kind: ProjectKind;
   status: ProjectStatus;
   /** Short key prefix (H, WN). Empty when the project does not use keys. */
   identifier: string;
   created_at: string;
   updated_at: string;
+  /** When the description or one of the documents last changed. */
+  content_updated_at: string;
 }
 
 export interface ProjectListItem extends Project {
@@ -1645,9 +1648,17 @@ export interface ProjectGroup {
 
 export interface ProjectBoard {
   project: Project;
+  documents: ProjectDocuments;
   groups: ProjectGroup[];
   backlog: ProjectTask[];
   trash_count: number;
+}
+
+/** The project's three living Markdown documents. */
+export interface ProjectDocuments {
+  requirements: string;
+  roadmap: string;
+  lessons: string;
 }
 
 export interface ProjectTaskPage {
@@ -1662,7 +1673,7 @@ export interface ProjectTrash {
 
 export interface ProjectInput {
   name: string;
-  summary?: string;
+  description?: string;
   kind?: ProjectKind;
   identifier?: string | null;
 }

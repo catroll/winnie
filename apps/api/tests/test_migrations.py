@@ -80,6 +80,15 @@ def test_upgrade_creates_expected_schema(migrated_database) -> None:
         "users",
     } <= tables
     assert "role" in _columns(db_path, "users")
+    project_columns = _columns(db_path, "projects")
+    assert {
+        "description",
+        "requirements",
+        "roadmap",
+        "lessons",
+        "content_updated_at",
+    } <= project_columns
+    assert "summary" not in project_columns
 
 
 def test_upgrade_promotes_the_oldest_active_user(

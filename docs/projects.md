@@ -5,7 +5,11 @@ covers keys with older ids resolvable, labels, comments, search, a 30-day trash
 and machine tokens; the console shows them; `eqr-task` drives them from a
 shell. Since 2026-12-10 the console keeps a task's history (field changes
 recorded by the API, merged with comments) and edits a task only on its own
-page. The migration off Vikunja, the measured data and the cutover gates are
+page. Since 2026-12-14 a project also carries its own Markdown — a rendered
+description, a requirements checklist, a progress/roadmap narrative and the
+lessons that are specific to it — so one board response is enough for an agent
+to see the plan and continue the unfinished work. The migration off Vikunja,
+the measured data and the cutover gates are
 in [projects-vikunja-migration.md](./projects-vikunja-migration.md); the old
 instance is kept read-only for 30 days as the rollback.
 
@@ -27,6 +31,11 @@ Project
   identifier                        # H, WN, STD; unique per owner, optional
   kind: general | software          # a label, not a second schema
   status: active | paused | done | archived
+  description                       # Markdown, rendered on the project page
+  requirements                      # Markdown checklist: - [ ] / - [x]
+  roadmap                           # Markdown plan and progress narrative
+  lessons                           # Markdown, this project only
+  content_updated_at                # when the four bodies last changed
   TaskGroup                         # ordered; a version when kind is software
     status: open | shipped | dropped
     target_on                       # optional calendar date
@@ -61,6 +70,25 @@ identifier the key is `#7` and only resolves inside its project.
 Changing kind does not move or rewrite tasks.
 
 ## 2. Rules that are easy to get wrong
+
+**Project information is four Markdown bodies, and it is not a second task
+list.** `description` is the project row's own text (the list card renders it
+clamped, the project page renders it whole). `requirements`, `roadmap` and
+`lessons` travel with the board as `documents` and are edited through
+`PATCH /projects/{id}/documents`. The convention is:
+
+- `requirements` is a checklist: `- [ ] R1: ...` is open, `- [x] R1: ...` is
+  met. The console counts the boxes; it does not infer progress from prose.
+- `roadmap` is the plan and the narrative of what has shipped. The progress bar
+  and the task counts come from the board's tasks and groups, never from
+  parsing this text.
+- `lessons` is only what this project itself taught. A lesson any project would
+  repeat belongs in `~/.agents/lessons/`, not here.
+
+`content_updated_at` moves only when one of the four bodies changes;
+`updated_at` also moves on a task edit, so it cannot answer "is the plan
+current?". Sending the body a document already has is a no-op, not an error;
+a call that names no document is a 400.
 
 **Deleting a group returns its tasks to the backlog**, in the order they had
 inside the group. The group was a plan. The tasks are the work. They are
@@ -122,9 +150,10 @@ on). Without it the routes answer 503.
 | Method | Path | Effect |
 |---|---|---|
 | GET | `/projects` | The account's projects. Archived are hidden unless asked for. |
-| POST | `/projects` | Create. Body: `name`, optional `summary`, `kind`, `identifier`. |
-| GET | `/projects/{id}` | The board: project, groups with their tasks, backlog, `trash_count`. |
-| PATCH | `/projects/{id}` | Name, summary, kind, status, `identifier` (null clears it). |
+| POST | `/projects` | Create. Body: `name`, optional `description`, `kind`, `identifier`. |
+| GET | `/projects/{id}` | The board: project, `documents`, groups with their tasks, backlog, `trash_count`. |
+| PATCH | `/projects/{id}` | Name, `description`, kind, status, `identifier` (null clears it). |
+| PATCH | `/projects/{id}/documents` | `requirements`, `roadmap` or `lessons` (Markdown). A missing field is left alone; an empty body is a 400. Returns the board. |
 | DELETE | `/projects/{id}` | Delete the project, its groups and its tasks. |
 | POST | `/projects/{id}/groups` | Append a group. |
 | PATCH | `/projects/{id}/groups/{group_id}` | Name, goal, status, `target_on` (null clears it). |
@@ -154,8 +183,16 @@ board, so the console can replace its copy without a second read. Dates are
 ## 4. Console
 
 Workspace → Projects. The list hides archived projects until "Show archived",
-and each card shows the key prefix. A project page edits the name, summary, key
-prefix, kind and status, then shows the backlog and each group.
+and each card shows the key prefix and a clamped preview of the Markdown
+description. A project page edits the name, key prefix, kind and status, then
+shows the project information and the backlog and each group.
+
+Project information is four tabs: Description, Requirements, Roadmap and
+Lessons. Each renders Markdown through `Markdown.tsx`, and "Edit" opens the
+source beside a live preview. The card also shows a task progress bar
+computed from the board (dropped tasks are excluded), and the Requirements tab
+counts `- [ ]` / `- [x]` checkboxes. Nothing is editable until "Edit" is
+pressed, so opening a project cannot overwrite a plan.
 
 A task row in the list is read-only: it carries the key, status, priority, due
 date, labels, group and comment count — enough to choose a task — and nothing
@@ -179,8 +216,8 @@ filtered on the server by project, state, priority, label and free text. The
 count above it is the server's total, not the number of rows rendered, and each
 row links back to its project.
 
-A project summary is Markdown too, and is rendered through the same component as
-a task description.
+A project description is Markdown too, and is rendered through the same
+component as a task description.
 
 The page is for the signed-in account, not only administrators.
 
@@ -213,3 +250,8 @@ uv run python -m winnie_api.cli.token revoke <id>
 The token is printed once and stored as a SHA-256 hash. `--scope read` produces a
 credential that cannot mutate anything: the check lives in the shared auth
 dependency, so a route added later cannot forget it.
+
+`eqr-task project show WN` prints all four bodies with the task counts;
+`eqr-task project update WN --requirements-file ... --roadmap-file ...`
+writes them. Every body has a `-file` variant because a Markdown plan is not
+worth shell-quoting.

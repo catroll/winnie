@@ -257,5 +257,20 @@
   "Services": "Services",
   "Managed by tinyauth": "Managed by tinyauth",
   "Password and sign-in are managed by tinyauth.": "Password and sign-in are managed by tinyauth.",
-  "Open tinyauth": "Open tinyauth"
+  "Open tinyauth": "Open tinyauth",
+  "Project information": "Project information",
+  "Requirements": "Requirements",
+  "Roadmap": "Roadmap",
+  "Lessons": "Lessons",
+  "Updated {{when}}": "Updated {{when}}",
+  "Task progress": "Task progress",
+  "{{done}}/{{total}} tasks done": "{{done}}/{{total}} tasks done",
+  "{{done}} of {{total}} requirements met": "{{done}} of {{total}} requirements met",
+  "No requirements recorded yet.": "No requirements recorded yet.",
+  "No roadmap recorded yet.": "No roadmap recorded yet.",
+  "No project-specific lessons recorded yet.": "No project-specific lessons recorded yet.",
+  "Only lessons specific to this project; a lesson any project would repeat belongs in ~/.agents/lessons/.": "Only lessons specific to this project; a lesson any project would repeat belongs in ~/.agents/lessons/.",
+  "Markdown": "Markdown",
+  "Markdown preview": "Markdown preview",
+  "Nothing to preview.": "Nothing to preview."
 }

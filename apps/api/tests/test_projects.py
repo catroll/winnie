@@ -74,11 +74,12 @@ async def _register(client: httpx.AsyncClient, username: str) -> dict[str, str]:
 async def test_a_project_holds_a_version_and_a_backlog(client: httpx.AsyncClient) -> None:
     created = await client.post(
         "/api/v1/projects",
-        json={"name": "  Winnie  ", "summary": "the assistant", "kind": "software"},
+        json={"name": "  Winnie  ", "description": "the assistant", "kind": "software"},
     )
     assert created.status_code == 201, created.text
     project = created.json()
     assert project["name"] == "Winnie"
+    assert project["description"] == "the assistant"
     assert project["kind"] == "software"
     assert project["status"] == "active"
     project_id = project["id"]
@@ -113,6 +114,55 @@ async def test_a_project_holds_a_version_and_a_backlog(client: httpx.AsyncClient
     assert row["open_tasks"] == 2
     assert row["open_groups"] == 1
     assert row["doing_tasks"] == 0
+
+
+async def test_project_information_is_markdown_beside_the_board(
+    client: httpx.AsyncClient,
+) -> None:
+    created = await client.post(
+        "/api/v1/projects",
+        json={"name": "Winnie", "description": "# Goals\n\nShip the board."},
+    )
+    assert created.status_code == 201, created.text
+    project = created.json()
+    assert project["description"] == "# Goals\n\nShip the board."
+    assert project["content_updated_at"]
+    project_id = project["id"]
+
+    board = (await client.get(f"/api/v1/projects/{project_id}")).json()
+    assert board["documents"] == {
+        "requirements": "",
+        "roadmap": "",
+        "lessons": "",
+    }
+
+    updated = await client.patch(
+        f"/api/v1/projects/{project_id}/documents",
+        json={
+            "requirements": "- [ ] R1: one\n- [x] R2: two",
+            "roadmap": "## 0.4\n\n- ship the page",
+            "lessons": "Keep the migration reversible.",
+        },
+    )
+    assert updated.status_code == 200, updated.text
+    body = updated.json()
+    assert body["documents"]["requirements"].startswith("- [ ] R1")
+    assert body["documents"]["roadmap"].startswith("## 0.4")
+    assert body["documents"]["lessons"] == "Keep the migration reversible."
+    assert body["project"]["content_updated_at"]
+
+    # The description is a project field; editing it does not touch the three
+    # documents, and an empty documents call is a refusal rather than a no-op.
+    patched = await client.patch(
+        f"/api/v1/projects/{project_id}", json={"description": "Updated goals."}
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["description"] == "Updated goals."
+    empty = await client.patch(
+        f"/api/v1/projects/{project_id}/documents", json={}
+    )
+    assert empty.status_code == 400
+    assert "nothing to update" in empty.json()["detail"]
 
 
 async def test_shipping_a_version_leaves_unfinished_tasks(
