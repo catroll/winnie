@@ -234,9 +234,10 @@ failures are 400.
 | PATCH | `/labels/{label_id}` | Rename or recolour. |
 | DELETE | `/labels/{label_id}` | Delete a label and its links. |
 
-Creates and mutations other than project create/update/delete return the whole
-board, so the console can replace its copy without a second read. Dates are
-`YYYY-MM-DD` or `""`. Timestamps are UTC with a trailing `Z`.
+Project, group, task and document mutations return the whole board, so the
+console can replace its copy without a second read; label and comment calls
+return their own row. Dates are `YYYY-MM-DD` or `""`. Timestamps are UTC with a
+trailing `Z`.
 
 A machine token may be read-only. The scope check lives once, in the shared auth
 dependency, so a route added later cannot forget it. A read-only token is
