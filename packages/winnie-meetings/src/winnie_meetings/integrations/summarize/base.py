@@ -47,6 +47,14 @@ class MinutesDraft:
     usage: Usage | None = None
 
 
+class MinutesGenerationError(RuntimeError):
+    """The supplier answered, but the answer was not usable minutes.
+
+    Distinct from a transport failure: the call succeeded and was billed. The
+    message is shown to the console, so it names what to change.
+    """
+
+
 @dataclass(frozen=True)
 class TranscriptLine:
     seq: int

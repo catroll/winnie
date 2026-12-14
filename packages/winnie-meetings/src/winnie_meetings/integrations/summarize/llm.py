@@ -11,6 +11,7 @@ from winnie_meetings.integrations.summarize.base import (
     ActionItem,
     Decision,
     Highlight,
+    MinutesGenerationError,
     MinutesDraft,
     Summarizer,
     Topic,
@@ -37,13 +38,8 @@ class LLMSummarizer(Summarizer):
 
         chunks = _chunks(transcript.lines, self.max_chunk_chars)
         if len(chunks) == 1:
-            completion = await self.llm.complete(_messages(transcript))
-            return _parse_draft(
-                completion.text,
-                transcript,
-                usage=completion.usage,
-                model=self.llm.model,
-            )
+            completion = await self.llm.chat(_messages(transcript))
+            return self._draft(completion, transcript, usage=completion.usage)
 
         usages: list[Usage] = []
         partials: list[dict[str, Any]] = []
@@ -53,24 +49,44 @@ class LLMSummarizer(Summarizer):
                 local_language=transcript.local_language,
                 lines=chunk,
             )
-            completion = await self.llm.complete(_messages(view))
-            partial = _parse_draft(
-                completion.text,
-                view,
-                usage=completion.usage,
-                model=self.llm.model,
-            )
+            completion = await self.llm.chat(_messages(view))
+            partial = self._draft(completion, view, usage=completion.usage)
             partials.append(_draft_payload(partial))
             usages.append(completion.usage)
 
-        completion = await self.llm.complete(_reduce_messages(transcript, partials))
+        completion = await self.llm.chat(_reduce_messages(transcript, partials))
         usages.append(completion.usage)
-        return _parse_draft(
-            completion.text,
-            transcript,
-            usage=_merge_usage(usages),
-            model=self.llm.model,
-        )
+        return self._draft(completion, transcript, usage=_merge_usage(usages))
+
+    def _draft(
+        self,
+        completion: Any,
+        transcript: TranscriptView,
+        *,
+        usage: Any,
+    ) -> MinutesDraft:
+        try:
+            return _parse_draft(
+                completion.text,
+                transcript,
+                usage=usage,
+                model=self.llm.model,
+            )
+        except (ValueError, RuntimeError) as exc:
+            # "length" is the provider saying the answer was cut off, not that
+            # it was malformed. Saying so points at the setting to change; the
+            # truncated text itself parses as a JSON error and used to be
+            # reported as one.
+            if getattr(completion, "finish_reason", None) == "length":
+                raise MinutesGenerationError(
+                    "the model stopped at its output-token limit "
+                    f"({self.llm.max_output_tokens}) before the minutes JSON was "
+                    "complete; raise max_output_tokens under Admin -> Model "
+                    "runtime, or lower summary_chunk_chars"
+                ) from exc
+            raise MinutesGenerationError(
+                f"the model's answer could not be read as minutes: {exc}"
+            ) from exc
 
 
 def _chunks(

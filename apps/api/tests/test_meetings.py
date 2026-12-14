@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import uuid
 from contextlib import asynccontextmanager
 from pathlib import Path
 
@@ -178,6 +179,35 @@ async def test_minutes_require_transcript(meeting_client: httpx.AsyncClient) -> 
         f"/api/v1/meetings/{meeting['id']}/minutes/regenerate"
     )
     assert regenerate.status_code == 409
+
+
+async def test_regenerating_minutes_clears_an_earlier_failure(
+    meeting_client: httpx.AsyncClient,
+) -> None:
+    """A meeting that missed its minutes must not stay "failed" once they exist.
+
+    On 2026-12-14 a regenerate succeeded while the page still said failed and
+    showed the truncation error from the first run.
+    """
+    meeting = await _create_meeting(meeting_client)
+    await _upload_and_process(meeting_client, meeting["id"])
+    service = meeting_client._transport.app.state.meeting_service  # type: ignore[attr-defined]
+    await service._update(
+        uuid.UUID(meeting["id"]),
+        status="failed",
+        stage="minutes",
+        error="ValueError: model response did not contain valid JSON",
+    )
+
+    regenerate = await meeting_client.post(
+        f"/api/v1/meetings/{meeting['id']}/minutes/regenerate"
+    )
+    assert regenerate.status_code == 200, regenerate.text
+
+    refreshed = await meeting_client.get(f"/api/v1/meetings/{meeting['id']}")
+    assert refreshed.json()["status"] == "ready"
+    assert refreshed.json()["stage"] == "done"
+    assert refreshed.json()["error"] is None
 
 
 async def test_upload_size_limit(meeting_client: httpx.AsyncClient) -> None:

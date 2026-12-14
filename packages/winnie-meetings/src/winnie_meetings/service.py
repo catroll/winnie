@@ -337,6 +337,11 @@ class MeetingService:
         minutes = await self._save_minutes(meeting_id, draft)
         await self._record_usage(meeting_id, draft.usage)
         await self.note_writer.write(_note(meeting), _note_content(draft))
+        # A regenerate that succeeds is the meeting's current state. Without
+        # this the page keeps the "failed" status and the error from the run
+        # that first missed its minutes, so it reports a failure that no
+        # longer exists.
+        await self._update(meeting_id, status="ready", stage="done", error=None)
         return minutes
 
     async def get_transcript(

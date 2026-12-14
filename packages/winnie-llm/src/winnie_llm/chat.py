@@ -68,6 +68,9 @@ class ChatResult:
 
     ``message`` is the provider's assistant message, replayed verbatim when the
     tool results are sent back. ``text`` is empty when the turn is tool-only.
+    ``finish_reason`` is the provider's own stop reason (``stop``, ``length``,
+    ...); ``length`` means the output budget ran out mid-answer, which callers
+    parsing structured content must not read as malformed content.
     """
 
     text: str
@@ -75,6 +78,7 @@ class ChatResult:
     model: str
     usage: Usage
     message: dict[str, Any]
+    finish_reason: str | None = None
 
 
 @dataclass(frozen=True)
@@ -202,6 +206,7 @@ class ChatClient:
             model=str(body.get("model") or self.model),
             usage=_usage(body),
             message=_assistant_message(body),
+            finish_reason=_finish_reason(body),
         )
 
     async def stream(
@@ -241,6 +246,7 @@ class ChatClient:
         calls: dict[int, dict[str, str]] = {}
         usage: Any = None
         provider_model = self.model
+        finish_reason: str | None = None
         try:
             async with client.stream(
                 "POST",
@@ -279,6 +285,7 @@ class ChatClient:
                     if chunk.get("usage"):
                         usage = chunk["usage"]
                     for choice in chunk.get("choices") or []:
+                        finish_reason = choice.get("finish_reason") or finish_reason
                         delta = choice.get("delta") or {}
                         piece = delta.get("content")
                         if piece:
@@ -354,6 +361,7 @@ class ChatClient:
                 model=provider_model,
                 usage=_usage({"usage": usage} if usage else {}),
                 message=message,
+                finish_reason=finish_reason,
             )
         )
 
@@ -513,6 +521,14 @@ def _first_message(body: dict[str, Any]) -> dict[str, Any]:
     if not choices:
         raise RuntimeError("LLM response contained no choices")
     return choices[0].get("message") or {}
+
+
+def _finish_reason(body: dict[str, Any]) -> str | None:
+    choices = body.get("choices") or []
+    if not choices:
+        return None
+    reason = choices[0].get("finish_reason")
+    return str(reason) if reason else None
 
 
 def _message_text_or_none(body: dict[str, Any]) -> str:

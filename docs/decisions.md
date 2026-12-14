@@ -3,6 +3,43 @@
 Architecture and dependency choices that are not obvious from the code. Each
 entry records the alternative that was rejected and why.
 
+## Meeting minutes turn the chain of thought off (2026-12-14)
+
+**Decision.** `meetings.summarize` declares `thinking=False`, joining the three
+news features. Minutes generation no longer asks DeepSeek to think first.
+
+**Why.** The owner's 11:43 meeting produced no minutes. The ledger and the log
+agree on the cause: `deepseek-flash` spent 3,624 of the 4,096
+`max_output_tokens` on reasoning and the answer stopped mid-JSON, so
+`parse_json_value` raised "model response did not contain valid JSON" and the
+meeting was marked `failed` at stage `minutes`. The transcript was 1,801
+characters — far below `summary_chunk_chars` (24,000) — so the limit, not the
+input size, was the constraint. Re-running the same transcript with the switch
+off produced complete minutes (4 topics, 3 decisions, 4 action items) in 936
+output tokens and zero reasoning tokens.
+
+**The failure now names the limit.** A truncated answer is not malformed
+content, and the old message pointed at the model's output instead of the
+setting that stopped it. `ChatResult` carries the provider's `finish_reason`;
+when it is `length`, the summarizer raises `MinutesGenerationError` naming
+`max_output_tokens` and `summary_chunk_chars`, and regenerate answers `502`
+with that text. Raising the global `max_output_tokens` was rejected as the
+primary fix: it would let a thinking model spend more money on every capability
+to cover one that does not need reasoning.
+
+**A successful regenerate clears the failure.** The regenerate path saved the
+minutes but left `status=failed` and the original error on the meeting, so the
+console reported a failure that no longer existed. It now sets
+`ready`/`done` and `error=None`.
+
+**Verified.** `apps/api/tests/test_llm.py` (a `length` answer names the limit, a
+prose answer does not blame it), `apps/api/tests/test_meetings.py`
+(regenerate clears an earlier failure), `packages/winnie-llm/tests/test_chat_thinking.py`
+(`meetings.summarize` resolves with `thinking=False`), and the real meeting
+regenerated through `build_runtime` against `deepseek-flash`: ledger row
+`2026-12-14T04:09:18Z`, `meetings.summarize`, 147 input / 936 output / no
+reasoning tokens, meeting `ready`/`done` with no error.
+
 ## The task board runs on `winnie-projects` (2026-12-08)
 
 **Decision.** The cross-session task board moved off the separately deployed

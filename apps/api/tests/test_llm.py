@@ -8,7 +8,11 @@ import httpx
 import pytest
 
 from winnie_llm import ChatClient
-from winnie_meetings.integrations.summarize.base import TranscriptLine, TranscriptView
+from winnie_meetings.integrations.summarize.base import (
+    MinutesGenerationError,
+    TranscriptLine,
+    TranscriptView,
+)
 from winnie_meetings.integrations.summarize.llm import LLMSummarizer
 from winnie_meetings.integrations.translate.llm import LLMTranslator
 
@@ -202,6 +206,85 @@ async def test_summarizer_rejects_empty_summary() -> None:
         await summarizer.summarize(
             TranscriptView(
                 meeting_title="Empty",
+                local_language="zh",
+                lines=[
+                    TranscriptLine(
+                        seq=1,
+                        text="hello",
+                        translated_text=None,
+                        detected_language="en",
+                    )
+                ],
+            )
+        )
+
+
+async def test_summarizer_names_the_output_limit_instead_of_malformed_json() -> None:
+    """The 2026-12-14 failure: reasoning spent the budget, JSON was cut short.
+
+    The truncated text fails to parse, so the old code reported "did not contain
+    valid JSON" and pointed at the model's output rather than at the limit that
+    actually stopped it. ``finish_reason: length`` is the provider saying so.
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {
+                            "content": '{"summary":"会议围绕在AI趋势下探索新的'
+                        },
+                        "finish_reason": "length",
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 1964,
+                    "completion_tokens": 4096,
+                    "completion_tokens_details": {"reasoning_tokens": 3624},
+                },
+            },
+        )
+
+    summarizer = LLMSummarizer(_llm(handler, max_output_tokens=4096))
+    with pytest.raises(MinutesGenerationError, match="output-token limit \\(4096\\)"):
+        await summarizer.summarize(
+            TranscriptView(
+                meeting_title="Truncated",
+                local_language="zh",
+                lines=[
+                    TranscriptLine(
+                        seq=1,
+                        text="想法。",
+                        translated_text=None,
+                        detected_language="zh",
+                    )
+                ],
+            )
+        )
+
+
+async def test_summarizer_reports_unreadable_json_without_blaming_the_limit() -> None:
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={
+                "choices": [
+                    {
+                        "message": {"content": "I cannot help with that."},
+                        "finish_reason": "stop",
+                    }
+                ],
+                "usage": {"total_tokens": 5},
+            },
+        )
+
+    summarizer = LLMSummarizer(_llm(handler))
+    with pytest.raises(MinutesGenerationError, match="could not be read as minutes"):
+        await summarizer.summarize(
+            TranscriptView(
+                meeting_title="Prose",
                 local_language="zh",
                 lines=[
                     TranscriptLine(

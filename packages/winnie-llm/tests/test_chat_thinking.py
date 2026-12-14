@@ -51,6 +51,9 @@ bindings:
   news.review:
     vendor: deepseek
     model: deepseek-flash
+  meetings.summarize:
+    vendor: deepseek
+    model: deepseek-flash
 """
 
 
@@ -88,7 +91,14 @@ async def test_news_features_turn_thinking_off_and_the_assistant_stays_silent(
 ) -> None:
     registry = _registry(tmp_path)
 
-    for feature in ("news.extract", "news.write", "news.review"):
+    # Meeting minutes joined them on 2026-12-14: a chain of thought took 3.6k of
+    # the 4096-token budget and cut a five-minute meeting's minutes mid-JSON.
+    for feature in (
+        "news.extract",
+        "news.write",
+        "news.review",
+        "meetings.summarize",
+    ):
         assert registry.chat_for(feature).thinking is False, feature
 
     # None means "send nothing": an undeclared capability must keep the request

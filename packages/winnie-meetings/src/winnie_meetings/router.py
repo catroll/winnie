@@ -28,6 +28,7 @@ from winnie_llm.asr import (
     StreamStarted,
     TranscriptUpdate,
 )
+from winnie_meetings.integrations.summarize.base import MinutesGenerationError
 from winnie_meetings.schemas import (
     MeetingCreate,
     MeetingList,
@@ -197,6 +198,10 @@ async def regenerate_minutes(
         raise _not_found() from None
     except MeetingNotReady as exc:
         raise HTTPException(status_code=409, detail=str(exc)) from exc
+    except MinutesGenerationError as exc:
+        # 502, not 500: the supplier answered and billed the call, and the
+        # message names the setting to change. The console shows it verbatim.
+        raise HTTPException(status_code=502, detail=str(exc)) from exc
     return MinutesRead.model_validate(minutes)
 
 

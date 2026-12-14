@@ -100,6 +100,10 @@ FEATURES: tuple[FeatureSpec, ...] = (
         description="Turns a transcript into structured minutes, decisions and action items.",
         kinds=("openai", "fake"),
         requires_model=True,
+        # Structured extraction, like the news stages: the JSON is what the
+        # caller wants, and on 2026-12-14 a chain of thought took 3.6k of the
+        # 4096-token budget, cutting a 5-minute meeting's minutes mid-JSON.
+        thinking=False,
     ),
     FeatureSpec(
         key="news.extract",

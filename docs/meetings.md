@@ -312,6 +312,19 @@ and usage is summed across every call. Highlights in the merged result are
 validated against the full transcript, so a chunk-local sequence cannot leak
 into the stored minutes.
 
+`meetings.summarize` declares `thinking=False`, like the news stages. The
+minutes are a structured extraction and the JSON is the whole answer, so a
+chain of thought spends the shared `max_output_tokens` budget on text nobody
+reads. On 2026-12-14 it took 3,624 of 4,096 tokens on a five-minute, 1,801-
+character meeting and the answer was cut off mid-JSON; with the switch off the
+same transcript produced complete minutes in 936 output tokens with no
+reasoning. A call that still ends at the limit (`finish_reason: length`) fails
+with a message naming `max_output_tokens` and `summary_chunk_chars` rather than
+the JSON parser's "did not contain valid JSON", and the regenerate endpoint
+answers `502` with that text. A successful regenerate sets the meeting back to
+`ready`/`done` and clears `error`, so a meeting that first missed its minutes
+does not keep showing the old failure.
+
 ## 6. API surface
 
 All product endpoints live under `/api/v1`; the existing gateway contract under
