@@ -7,10 +7,10 @@ agree. ``user_id`` is copied onto every row so a query can enforce ownership
 without a join.
 
 A project also carries its own Markdown: a description, the requirements
-checklist, the roadmap and the project-specific lessons. They are columns rather
-than a document table because there are exactly four and the console shows them
-on one page; ``content_updated_at`` is separate from ``updated_at`` so a task
-edit does not make a stale plan look current.
+checklist, the roadmap, the project-specific lessons and a memo. They are
+columns rather than a document table because the set is fixed and the console
+shows them on one page; ``content_updated_at`` is separate from ``updated_at``
+so a task edit does not make a stale plan look current.
 
 Three shapes exist so the board can replace a separate task server:
 
@@ -102,12 +102,14 @@ class Project(Base):
     # The project's own Markdown. Rendered on the project page, never inserted
     # as HTML, so a tag in an imported description stays visible text.
     description: Mapped[str] = mapped_column(Text, default="")
-    # The three living documents an agent updates as work lands. Requirements
+    # The four living documents an agent updates as work lands. Requirements
     # hold the checklist, roadmap the plan and progress narrative, lessons only
-    # what this project itself taught (global lessons stay in ~/.agents).
+    # what this project itself taught (global lessons stay in ~/.agents), and
+    # memo the working context that does not belong in the project repository.
     requirements: Mapped[str] = mapped_column(Text, default="")
     roadmap: Mapped[str] = mapped_column(Text, default="")
     lessons: Mapped[str] = mapped_column(Text, default="")
+    memo: Mapped[str] = mapped_column(Text, default="")
     # general | software. Software is a label: groups are shown as versions.
     kind: Mapped[str] = mapped_column(String(16), default="general")
     # active | paused | done | archived

@@ -121,8 +121,9 @@ class DocumentUpdate(BaseModel):
     requirements: str | None = Field(default=None, max_length=50000)
     roadmap: str | None = Field(default=None, max_length=50000)
     lessons: str | None = Field(default=None, max_length=50000)
+    memo: str | None = Field(default=None, max_length=50000)
 
-    @field_validator("requirements", "roadmap", "lessons")
+    @field_validator("requirements", "roadmap", "lessons", "memo")
     @classmethod
     def strip_body(cls, value: str | None) -> str | None:
         if value is None:
@@ -435,17 +436,19 @@ class ProjectList(BaseModel):
 
 
 class ProjectDocuments(BaseModel):
-    """The three Markdown documents an agent maintains beside the board.
+    """The four Markdown documents an agent maintains beside the board.
 
     Requirements is the checklist (``- [ ]`` items), roadmap is the plan and
     the narrative of what has shipped, lessons is what this project itself
-    taught. They travel with the board so one read gives a new agent everything
-    it needs to continue.
+    taught, and memo is the working memory that cannot live in the project
+    repository. They travel with the board so one read gives a new agent
+    everything it needs to continue.
     """
 
     requirements: str = ""
     roadmap: str = ""
     lessons: str = ""
+    memo: str = ""
 
 
 class Board(BaseModel):

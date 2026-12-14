@@ -294,7 +294,7 @@ including the ASR evaluation and provider verification, are in
 - [docs/openai-proxy.md](./docs/openai-proxy.md) — gateway contract, configuration and examples
 - [docs/usage.md](./docs/usage.md) — what the usage ledger records, pricing, provider balances and limits
 - [docs/meetings.md](./docs/meetings.md) — meeting-notes integration design
-- [docs/projects.md](./docs/projects.md) — projects, tasks and groups (a software group is a version), plus the Markdown description, requirements, roadmap and lessons agents keep current
+- [docs/projects.md](./docs/projects.md) — the complete project-management reference: projects, groups (a software group is a version), tasks, labels, history, trash, and the five Markdown bodies (description, requirements, roadmap, lessons, memo) agents keep current
 - [docs/news.md](./docs/news.md) — news pipeline: stages, contracts, configuration and limits
 - [docs/phone.md](./docs/phone.md) — phone data: sync contract, write path, privacy and limits
 - [docs/state.md](./docs/state.md) — personal state: what is measurable, the hardware options and the proactive pipeline (proposal)

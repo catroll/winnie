@@ -37,10 +37,10 @@ DEFAULT_BASE_URL = "http://127.0.0.1:8000"
 DEFAULT_TOKEN_FILE = Path("~/.config/winnie/eqr-task.token")
 
 PRIORITIES = {"P0", "P1", "P2", "P3", "NONE"}
-# The three Markdown documents a project carries beside its description. The
+# The four Markdown documents a project carries beside its description. The
 # description lives on the project row because the list card renders it; these
 # are edited through the documents endpoint.
-PROJECT_DOCUMENTS = ("requirements", "roadmap", "lessons")
+PROJECT_DOCUMENTS = ("requirements", "roadmap", "lessons", "memo")
 
 
 class TaskError(Exception):
@@ -455,6 +455,7 @@ def cmd_project_show(args: argparse.Namespace) -> int:
         ("Requirements", documents.get("requirements") or ""),
         ("Roadmap", documents.get("roadmap") or ""),
         ("Lessons", documents.get("lessons") or ""),
+        ("Memo", documents.get("memo") or ""),
     ):
         print()
         print(f"## {heading}")
@@ -538,7 +539,7 @@ def cmd_project_update(args: argparse.Namespace) -> int:
     if not patch and not documents:
         raise TaskError(
             "nothing to update; pass --description/--requirements/--roadmap/"
-            "--lessons (or a -file variant), --status or --kind"
+            "--lessons/--memo (or a -file variant), --status or --kind"
         )
     if patch:
         api_ok("PATCH", f"/api/v1/projects/{project['id']}", patch)
@@ -656,7 +657,8 @@ def build_parser() -> argparse.ArgumentParser:
     project_create.set_defaults(func=cmd_project_create)
 
     project_show = project_sub.add_parser(
-        "show", help="print the description, requirements, roadmap and lessons"
+        "show",
+        help="print the description, requirements, roadmap, lessons and memo",
     )
     project_show.add_argument("ref", help="project identifier, name or substring")
     project_show.add_argument("--json", action="store_true")

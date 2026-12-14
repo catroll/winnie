@@ -1654,11 +1654,12 @@ export interface ProjectBoard {
   trash_count: number;
 }
 
-/** The project's three living Markdown documents. */
+/** The project's four living Markdown documents. */
 export interface ProjectDocuments {
   requirements: string;
   roadmap: string;
   lessons: string;
+  memo: string;
 }
 
 export interface ProjectTaskPage {

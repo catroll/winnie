@@ -1,44 +1,45 @@
 # Projects
 
-Status: done, and this is the host's task board since 2026-12-08. The store
-covers keys with older ids resolvable, labels, comments, search, a 30-day trash
-and machine tokens; the console shows them; `eqr-task` drives them from a
-shell. Since 2026-12-10 the console keeps a task's history (field changes
-recorded by the API, merged with comments) and edits a task only on its own
-page. Since 2026-12-14 a project also carries its own Markdown — a rendered
-description, a requirements checklist, a progress/roadmap narrative and the
-lessons that are specific to it — so one board response is enough for an agent
-to see the plan and continue the unfinished work. The migration off Vikunja,
-the measured data and the cutover gates are
-in [projects-vikunja-migration.md](./projects-vikunja-migration.md); the old
-instance is kept read-only for 30 days as the rollback.
+Status: the host's task board since 2026-12-08. A project holds tasks, ordered
+groups (a software project shows a group as a version), labels, comments and a
+merged history; each project also carries five Markdown bodies — description,
+requirements, roadmap, lessons and memo — so one board response is enough for a
+new agent to understand the effort and continue it. The console and `eqr-task`
+read and write the same API. The Vikunja migration, its measured data and the
+cutover gates are in [projects-vikunja-migration.md](./projects-vikunja-migration.md);
+the old instance stays read-only for 30 days as the rollback.
 
-The assistant cannot read or write projects yet; that is the next increment,
-recorded in [todo.md](./todo.md).
+This is a capability of the assistant's owner, not a team tracker: one account's
+data, no assignees, no second user inside a project.
 
-A project is one effort the owner is tracking. Winnie can hold several. Each
-project has tasks, and tasks can be gathered into groups. A software project
-uses a group as a version (`0.4`, `2026.11`); a general project uses the same
-group as a phase or a theme. The stored shape does not change with the kind.
+## 1. What a project is
 
-This is a capability of the assistant's owner, not a team tracker. There is one
-account's data, no assignees, and no second user inside a project.
+A project is one effort, one per repository or system. It has:
 
-## 1. Model
+- an identity: name, optional key prefix (`H`, `WN`, `STD`), kind and status;
+- five Markdown bodies: description, requirements, roadmap, lessons, memo;
+- ordered groups (versions or phases), tasks, labels, comments and history;
+- a trash for deleted tasks.
+
+The stored shape does not change with `kind`; the word "version" instead of
+"group" is the only difference in the console.
 
 ```text
 Project
+  name                              # a label: two projects may share it
   identifier                        # H, WN, STD; unique per owner, optional
   kind: general | software          # a label, not a second schema
   status: active | paused | done | archived
-  description                       # Markdown, rendered on the project page
+  description                       # Markdown, rendered on the list card + page
   requirements                      # Markdown checklist: - [ ] / - [x]
   roadmap                           # Markdown plan and progress narrative
   lessons                           # Markdown, this project only
-  content_updated_at                # when the four bodies last changed
+  memo                              # Markdown working memory outside the repo
+  content_updated_at                # when any of the five bodies changed
   TaskGroup                         # ordered; a version when kind is software
     status: open | shipped | dropped
     target_on                       # optional calendar date
+    shipped_at                      # set when status becomes shipped
   Task
     group_id null                   # the backlog
     number                          # per project, never reused; forms the key
@@ -53,42 +54,59 @@ Project
   TaskAlias                         # H-038 -> a task, for ids quoted earlier
 ```
 
-Names are labels, not keys. Two projects may share a name. Every row carries
-the owner's user id, and a row that belongs to someone else is a 404, the same
-as a missing row.
+Every row carries the owner's user id. A row that belongs to someone else is a
+404, the same as a missing row.
 
 `priority` has five values because the board's own convention is P0..P3. `none`
 is a task nobody ranked; it is not the least urgent one, and a console must not
 render it as P3.
 
 `number` is allocated once and never reused, including after a delete, so a key
-quoted in a commit or a comment keeps naming the same task. Without an
-identifier the key is `#7` and only resolves inside its project.
+quoted in a commit or a comment keeps naming the same task. Without an identifier
+the key is `#7` and only resolves inside its project.
 
-`kind` only changes the words in the console: a software project says
-"Versions" and "Released"; a general project says "Groups" and "Finished".
-Changing kind does not move or rewrite tasks.
+`kind` only changes the words in the console: a software project says "Versions"
+and "Released"; a general project says "Groups" and "Finished". Changing kind
+does not move or rewrite tasks.
 
-## 2. Rules that are easy to get wrong
+## 2. Project information (five bodies)
 
-**Project information is four Markdown bodies, and it is not a second task
-list.** `description` is the project row's own text (the list card renders it
-clamped, the project page renders it whole). `requirements`, `roadmap` and
-`lessons` travel with the board as `documents` and are edited through
-`PATCH /projects/{id}/documents`. The convention is:
+`description` lives on the project row because the project list needs it for the
+card. The other four travel with the board as `documents` and are edited through
+`PATCH /projects/{id}/documents`.
 
-- `requirements` is a checklist: `- [ ] R1: ...` is open, `- [x] R1: ...` is
-  met. The console counts the boxes; it does not infer progress from prose.
-- `roadmap` is the plan and the narrative of what has shipped. The progress bar
-  and the task counts come from the board's tasks and groups, never from
-  parsing this text.
-- `lessons` is only what this project itself taught. A lesson any project would
-  repeat belongs in `~/.agents/lessons/`, not here.
+| Body | Purpose | Convention |
+|---|---|---|
+| `description` | What the project is for and what it is not | Markdown; rendered whole on the project page, clamped on the list card |
+| `requirements` | The requirement checklist | `- [ ] R1: …` open, `- [x] R1: …` met; keep the id stable so a task can quote it |
+| `roadmap` | The plan, phases, versions and what has shipped | Narrative Markdown; task progress is computed from the board, never parsed from it |
+| `lessons` | What this project itself taught | Project-specific only; a lesson any project would repeat goes to `~/.agents/lessons/` |
+| `memo` | Working context that cannot live in the repository | Markdown; agents may write it on their own initiative; never secrets or credentials |
 
-`content_updated_at` moves only when one of the four bodies changes;
-`updated_at` also moves on a task edit, so it cannot answer "is the plan
-current?". Sending the body a document already has is a no-op, not an error;
-a call that names no document is a 400.
+`content_updated_at` moves only when one of the five bodies changes. `updated_at`
+also moves on any task edit, so it cannot answer "is the plan current?".
+
+Update semantics:
+
+- A field present in the request replaces the whole body; it never appends.
+- A missing field is left alone; an empty string clears it.
+- An explicit `null` is treated as absent, not as a clear.
+- Sending the body a document already has is a no-op, not an error.
+- A request that names no document is a 400.
+- Each body is capped at 50,000 characters; `description` at 20,000.
+
+**The memo is the one body an agent may grow on its own.** It holds context that
+does not belong in the project repository: machine-local paths, external links,
+open questions, the shape of an investigation, what was tried. It is memory, not
+a second requirements list: a requirement goes in `requirements`, a plan in
+`roadmap`, a durable lesson in `lessons`. The global rule still applies — no
+secrets, tokens, passwords or private keys in any body.
+
+The console renders every body through `Markdown.tsx`, which never inserts HTML,
+so a raw tag is shown as text rather than executed. A bare `<placeholder>` should
+still be written in backticks so a reader can tell it from a tag.
+
+## 3. Rules that are easy to get wrong
 
 **Deleting a group returns its tasks to the backlog**, in the order they had
 inside the group. The group was a plan. The tasks are the work. They are
@@ -138,22 +156,62 @@ in time order, with `kind: "comment"` for one and the event kind for the other.
 `comments` and `events` stay separate for a caller that wants one kind only.
 `eqr-task show` prints the merged list.
 
-A task cannot move to a group in another project. The group id has to belong to
-the project in the URL.
+**A task cannot move to a group in another project.** The group id has to belong
+to the project in the URL.
 
-## 3. HTTP
+**The list count and the progress bar differ on purpose.** A project list's
+`open_tasks` is every task that is not done, dropped included: dropped work is
+still unresolved. The project page's progress bar excludes `dropped` from both
+the numerator and the denominator, because it is no longer planned work.
+
+## 4. Workflows
+
+**Start a project.** The console creates one from the Projects page; an agent
+uses `eqr-task project create`. One project per repository or system. The CLI
+refuses a duplicate name or prefix and names the existing project to update. The
+API itself enforces only prefix uniqueness, so the console can still create two
+projects with the same name — a name is a label, not a key.
+
+**Plan.** Put the checklist in `requirements`, the phases in `roadmap`, and
+either a group (general) or a version group (software) for each phase that tasks
+belong to. Groups are optional: the backlog is a first-class place.
+
+**Work.** A task starts as `todo`; `doing` communicates active work; `done`
+records completion. Priority is P0..P3 or `none`. Due dates are calendar dates.
+Labels are free text, created on first use. Comments carry progress and evidence;
+the event stream records field changes automatically.
+
+**Finish.** Mark the task done and attach the evidence as a comment
+(`eqr-task done KEY --note "date, command/file, observed result"`). If the change
+moved a requirement, the roadmap or a lesson, update the project body in the same
+turn. A done task beside a stale roadmap is not done.
+
+**Hand off.** A new agent reads `eqr-task project show <project>` for the five
+bodies and task counts, then `eqr-task list --open --project <project>` for the
+work. That pair is the intended handoff; no conversation context is required.
+
+**Pause or archive.** `status` is only a label; archiving hides the project from
+the default list and leaves the board intact. Delete only when the effort is
+gone; delete cascades.
+
+**Recover.** Deleting a task moves it to the trash for 30 days. A restore inside
+the window puts it back in its bucket; after the window it is refused.
+
+## 5. HTTP
 
 Mounted at `/api/v1/projects` when `projects.enabled` is true. The host database
-has to be open (it is, whenever accounts or another database capability is
-on). Without it the routes answer 503.
+has to be open (it is, whenever accounts or another database capability is on).
+Without it the routes answer 503. Every route is scoped to the authenticated
+account: a missing row and another account's row are both 404, validation
+failures are 400.
 
 | Method | Path | Effect |
 |---|---|---|
-| GET | `/projects` | The account's projects. Archived are hidden unless asked for. |
+| GET | `/projects` | The account's projects. Archived are hidden unless `include_archived=true` or `status=archived`. |
 | POST | `/projects` | Create. Body: `name`, optional `description`, `kind`, `identifier`. |
-| GET | `/projects/{id}` | The board: project, `documents`, groups with their tasks, backlog, `trash_count`. |
+| GET | `/projects/{id}` | The board: `project`, `documents`, groups with their tasks, backlog, `trash_count`. |
 | PATCH | `/projects/{id}` | Name, `description`, kind, status, `identifier` (null clears it). |
-| PATCH | `/projects/{id}/documents` | `requirements`, `roadmap` or `lessons` (Markdown). A missing field is left alone; an empty body is a 400. Returns the board. |
+| PATCH | `/projects/{id}/documents` | `requirements`, `roadmap`, `lessons` or `memo` (Markdown). A missing field is left alone; an empty body is a 400. Returns the board. |
 | DELETE | `/projects/{id}` | Delete the project, its groups and its tasks. |
 | POST | `/projects/{id}/groups` | Append a group. |
 | PATCH | `/projects/{id}/groups/{group_id}` | Name, goal, status, `target_on` (null clears it). |
@@ -180,64 +238,129 @@ Creates and mutations other than project create/update/delete return the whole
 board, so the console can replace its copy without a second read. Dates are
 `YYYY-MM-DD` or `""`. Timestamps are UTC with a trailing `Z`.
 
-## 4. Console
+A machine token may be read-only. The scope check lives once, in the shared auth
+dependency, so a route added later cannot forget it. A read-only token is
+rejected with 403 on any method outside GET/HEAD/OPTIONS.
+
+## 6. CLI: `eqr-task`
+
+`eqr-task` is the shell client (`~/.local/bin/eqr-task`, source in
+`packages/winnie-projects/src/winnie_projects/cli.py`, installed by
+`make eqr-task-install`). It talks to the loopback API with a machine token, so
+no browser or login is involved. Every read command accepts `--json`.
+
+| Command | What it does |
+|---|---|
+| `eqr-task projects` | One line per project with open/total task counts. `--json` for the full list. |
+| `eqr-task project create --name … [--identifier X] [--kind …] [--<body>-file …]` | Create a project and optionally write its five bodies. Refuses a duplicate name or prefix. |
+| `eqr-task project show <ref>` | The five bodies plus task counts and `content_updated_at`. `--json` for the board. |
+| `eqr-task project update <ref> [--<body>…] [--status …] [--kind …]` | Replace one or more bodies; omit a body to leave it. |
+| `eqr-task list [--project X] [--open\|--done] [--label L]… [--priority P] [--due-before D] [--search Q] [--limit N]` | The aggregate task list. No `--project` means every project. |
+| `eqr-task show <ref>` | One task: facts, description, comments and changes in one timeline. |
+| `eqr-task add --project X --title … [--desc …] [--desc-file …] [--priority P] [--label L]… [--due D] [--note …]` | Create a task; `--note` attaches the first comment. |
+| `eqr-task update <ref> [--title …] [--desc …] [--due D\|none] [--priority P] [--done\|--reopen] [--label-add L] [--label-remove L] [--note …]` | Change fields, labels, or attach a comment. |
+| `eqr-task done <ref> [--note …]` | Mark done and attach evidence. |
+| `eqr-task note <ref> "…"` | Append a comment. |
+| `eqr-task search "…"` | Title/description substring search across projects. |
+
+A project reference is matched by identifier first, then exact name, then a
+unique substring; an ambiguous substring is refused with the candidates. A task
+reference is a key (`H-27`), an older id (`H-038`) or a UUID; the server resolves
+all three.
+
+Every body has a literal flag and a `-file` variant (`--requirements` /
+`--requirements-file`, and so on); the file form is safer for Markdown with
+backticks. A body flag **replaces** the whole body. An empty string clears it
+(`--roadmap ""`); omit the flag to leave it.
+
+Credentials: `WINNIE_TASK_TOKEN` if set, else the file named by
+`WINNIE_TASK_TOKEN_FILE`, else `~/.config/winnie/eqr-task.token` (0600, a `wnt_`
+machine token). The base URL comes from `WINNIE_TASK_URL` and defaults to
+`http://127.0.0.1:8000`. Never put the token on a command line or in a note.
+
+## 7. Console
 
 Workspace → Projects. The list hides archived projects until "Show archived",
-and each card shows the key prefix and a clamped preview of the Markdown
-description. A project page edits the name, key prefix, kind and status, then
-shows the project information and the backlog and each group.
+and each card shows the key prefix, kind, status, a clamped preview of the
+Markdown description, and open/doing/group counts. "Add a project" creates one.
 
-Project information is four tabs: Description, Requirements, Roadmap and
-Lessons. Each renders Markdown through `Markdown.tsx`, and "Edit" opens the
-source beside a live preview. The card also shows a task progress bar
-computed from the board (dropped tasks are excluded), and the Requirements tab
-counts `- [ ]` / `- [x]` checkboxes. Nothing is editable until "Edit" is
-pressed, so opening a project cannot overwrite a plan.
+A project page:
+
+- edits the name, key prefix, kind and status; Delete removes the project;
+- shows the project information card: five tabs (Description, Requirements,
+  Roadmap, Lessons, Memo), each rendered as Markdown, with "Edit" opening the
+  source beside a live preview; a task progress bar (dropped excluded) and a
+  requirements checkbox count;
+- toggles between the grouped List and the three-column status Board;
+- shows the backlog and each group/version with its status and target date;
+- shows a Trash card only when the project has deleted tasks, with Restore.
 
 A task row in the list is read-only: it carries the key, status, priority, due
 date, labels, group and comment count — enough to choose a task — and nothing
 that changes it. Clicking the title opens the task page at
 `/projects/{projectId}/tasks/{taskId}`. That page shows the description, the
-facts and the history (changes and comments in one stream), and nothing on it
-is editable until "Edit" is pressed; Save applies the edit and Cancel discards
-it. Only there can a task be deleted.
-
-Descriptions and comments render through `Markdown.tsx`, which never inserts
-HTML, so a `<script>` in an imported description is displayed as text rather
-than run.
-
-The List/Board toggle switches between the grouped layout and three columns by
-status. Both render the same tasks from the same response, so the count above
-the toggle matches either view. The trash card appears only when a project has
-deleted tasks and offers a restore.
+facts and the history (changes and comments in one stream), and nothing is
+editable until "Edit" is pressed; Save applies the edit and Cancel discards it.
+Only there can a task be deleted.
 
 Workspace → All tasks is the aggregate view: every project's tasks in one table,
 filtered on the server by project, state, priority, label and free text. The
 count above it is the server's total, not the number of rows rendered, and each
 row links back to its project.
 
-A project description is Markdown too, and is rendered through the same
-component as a task description.
+Markdown is rendered through `Markdown.tsx`, which never inserts HTML, so a
+`<script>` in an imported description is displayed as text rather than run.
+Images are not loaded; link targets are limited to http(s), mailto and relative
+URLs.
 
-The page is for the signed-in account, not only administrators.
+## 8. Agent contract
 
-## 5. Out of scope
+The board is the only home for project requirements and execution status. The
+chat and the session list own nothing.
+
+- Before planning, read `eqr-task list --open` (narrowed by project/priority/
+  label) and `eqr-task project show <project>`.
+- If the board has no project for the repository or system, create it first:
+  `eqr-task project create --name … --identifier … --kind …`. Never park the
+  requirements in a README, a `TODO.md` or the chat "until the project exists".
+- Update the task and the project bodies in the same turn as the work: a task
+  starts, finishes, blocks or changes scope. The task carries the evidence; the
+  requirements/roadmap carry the plan.
+- `memo` may be written on the agent's own initiative: working memory that
+  cannot live in the repo. It is not a requirements list, a plan or a lessons
+  file, and it never holds secrets.
+- `lessons` is project-specific only. A general lesson goes to
+  `~/.agents/lessons/` with its `INDEX.md` line.
+- Write board content in Chinese; keep code, commands, paths, identifiers,
+  product names, dates, numbers and log strings verbatim. Code and docs in this
+  repository stay in English.
+
+The operational guide for agents is the `eqr-task` skill in `~/.agents`; this
+document is the design and full reference behind it.
+
+## 9. Out of scope
 
 - Assignees, attachments, estimates, dependencies and subtasks.
 - A separate version table. A group is the version.
 - Completing tasks because their group shipped.
 - Git tags, milestones from a forge, or a sync with the weekly schedule.
-- The assistant. It should be able to list open work and file a task the owner
-  asked for. That skill is not in this increment; the confirmation gate for a
-  write belongs in the executor policy, not in a prompt.
+- A second task list, a second project store or a second memory store.
+- Assistant writes. The assistant can list projects and tasks and read one;
+  a gated write belongs in the executor policy, not in a prompt.
 
-## 6. Where it lives
+## 10. Where it lives
 
 `packages/winnie-projects` owns the tables, the service and the router. `apps/api`
 mounts it and creates `ProjectService` when the database runtime is up.
 `apps/admin` is the page. Tables: `projects`, `project_groups`, `project_tasks`,
 `project_labels`, `project_task_labels`, `project_task_comments`,
-`project_task_aliases`, and `auth_tokens` in `winnie_core.auth`.
+`project_task_aliases`, `project_task_events`, and `auth_tokens` in
+`winnie_core.auth`.
+
+The project-information columns were added by `966f4b1b0fd6` (`description`,
+`requirements`, `roadmap`, `lessons`, `content_updated_at`) and `b7962f922ae7`
+(`memo`). `alembic check` must stay clean; `uv run alembic upgrade head` is the
+upgrade path.
 
 A machine client authenticates with a token minted on the host:
 
@@ -248,15 +371,4 @@ uv run python -m winnie_api.cli.token revoke <id>
 ```
 
 The token is printed once and stored as a SHA-256 hash. `--scope read` produces a
-credential that cannot mutate anything: the check lives in the shared auth
-dependency, so a route added later cannot forget it.
-
-`eqr-task project show WN` prints all four bodies with the task counts;
-`eqr-task project update WN --requirements-file ... --roadmap-file ...`
-writes them. Every body has a `-file` variant because a Markdown plan is not
-worth shell-quoting.
-
-`eqr-task project create --name "..." --identifier XX --kind software`
-creates the board entry first. A repository or system that has no project gets
-one here, not a requirements file in the checkout; the command refuses a
-duplicate name or prefix and names the existing project to update instead.
+credential that cannot mutate anything.

@@ -135,6 +135,7 @@ def project_board(**overrides) -> dict:
             "requirements": "- [ ] R1: one\n- [x] R2: two",
             "roadmap": "## 0.4\n\n- ship",
             "lessons": "Keep the migration reversible.",
+            "memo": "Context that stays out of the repo.",
         },
         "groups": [],
         "backlog": [task()],
@@ -256,10 +257,11 @@ def test_project_show_prints_every_document(monkeypatch, capsys) -> None:
     printed = capsys.readouterr().out
     assert "WN  Winnie  [software, active]" in printed
     assert "tasks: 0/1 done" in printed
-    for heading in ("Description", "Requirements", "Roadmap", "Lessons"):
+    for heading in ("Description", "Requirements", "Roadmap", "Lessons", "Memo"):
         assert f"## {heading}" in printed
     assert "- [x] R2" in printed
     assert "Keep the migration reversible." in printed
+    assert "Context that stays out of the repo." in printed
 
 
 def test_project_create_posts_then_writes_the_documents(
@@ -333,6 +335,8 @@ def test_project_update_reads_files_and_sends_both_endpoints(
     requirements.write_text("- [ ] R1: one\n", encoding="utf-8")
     roadmap = tmp_path / "roadmap.md"
     roadmap.write_text("## 0.4\n\n- ship\n", encoding="utf-8")
+    memo = tmp_path / "memo.md"
+    memo.write_text("- machine-local note\n", encoding="utf-8")
     recorder = Recorder(
         {
             ("GET", "/api/v1/projects"): {"projects": [project("Winnie", "WN")]},
@@ -352,6 +356,8 @@ def test_project_update_reads_files_and_sends_both_endpoints(
             str(requirements),
             "--roadmap-file",
             str(roadmap),
+            "--memo-file",
+            str(memo),
         ],
         recorder,
     )
@@ -360,6 +366,7 @@ def test_project_update_reads_files_and_sends_both_endpoints(
     assert documents[2] == {
         "requirements": "- [ ] R1: one\n",
         "roadmap": "## 0.4\n\n- ship\n",
+        "memo": "- machine-local note\n",
     }
     description = next(
         call

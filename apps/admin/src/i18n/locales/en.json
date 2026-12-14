@@ -262,6 +262,7 @@
   "Requirements": "Requirements",
   "Roadmap": "Roadmap",
   "Lessons": "Lessons",
+  "Memo": "Memo",
   "Updated {{when}}": "Updated {{when}}",
   "Task progress": "Task progress",
   "{{done}}/{{total}} tasks done": "{{done}}/{{total}} tasks done",
@@ -269,7 +270,9 @@
   "No requirements recorded yet.": "No requirements recorded yet.",
   "No roadmap recorded yet.": "No roadmap recorded yet.",
   "No project-specific lessons recorded yet.": "No project-specific lessons recorded yet.",
+  "No memo yet.": "No memo yet.",
   "Only lessons specific to this project; a lesson any project would repeat belongs in ~/.agents/lessons/.": "Only lessons specific to this project; a lesson any project would repeat belongs in ~/.agents/lessons/.",
+  "Working context that does not belong in the project repository. Agents may add to it on their own initiative; never put secrets or credentials here.": "Working context that does not belong in the project repository. Agents may add to it on their own initiative; never put secrets or credentials here.",
   "Markdown": "Markdown",
   "Markdown preview": "Markdown preview",
   "Nothing to preview.": "Nothing to preview."

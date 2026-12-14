@@ -49,13 +49,19 @@ function moved(ids: string[], id: string, delta: number): string[] | null {
   return next;
 }
 
-type InfoTab = 'description' | 'requirements' | 'roadmap' | 'lessons';
+type InfoTab =
+  | 'description'
+  | 'requirements'
+  | 'roadmap'
+  | 'lessons'
+  | 'memo';
 
 const INFO_TABS: { key: InfoTab; label: string }[] = [
   { key: 'description', label: 'Description' },
   { key: 'requirements', label: 'Requirements' },
   { key: 'roadmap', label: 'Roadmap' },
   { key: 'lessons', label: 'Lessons' },
+  { key: 'memo', label: 'Memo' },
 ];
 
 const EMPTY_INFO: Record<InfoTab, string> = {
@@ -63,6 +69,7 @@ const EMPTY_INFO: Record<InfoTab, string> = {
   requirements: 'No requirements recorded yet.',
   roadmap: 'No roadmap recorded yet.',
   lessons: 'No project-specific lessons recorded yet.',
+  memo: 'No memo yet.',
 };
 
 function infoBody(board: ProjectBoard, tab: InfoTab): string {
@@ -408,7 +415,9 @@ function ProjectHeader({
 }
 
 /**
- * The project's own record: description, requirements, roadmap and lessons.
+ * The project's own record: description, requirements, roadmap, lessons and
+ * memo. The memo is the one body an agent may write on its own initiative:
+ * working context that cannot live in the project repository.
  *
  * Read first, edit on request, exactly like a task page: opening the project
  * changes nothing. Markdown is rendered through the same never-HTML component
@@ -598,6 +607,13 @@ function ProjectInfoCard({
               <p className="small text-secondary mt-3 mb-0">
                 {tr(
                   'Only lessons specific to this project; a lesson any project would repeat belongs in ~/.agents/lessons/.',
+                )}
+              </p>
+            ) : null}
+            {tab === 'memo' ? (
+              <p className="small text-secondary mt-3 mb-0">
+                {tr(
+                  'Working context that does not belong in the project repository. Agents may add to it on their own initiative; never put secrets or credentials here.',
                 )}
               </p>
             ) : null}

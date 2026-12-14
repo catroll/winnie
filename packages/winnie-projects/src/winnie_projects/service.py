@@ -113,6 +113,7 @@ def _documents_view(row: Project) -> ProjectDocuments:
         requirements=row.requirements,
         roadmap=row.roadmap,
         lessons=row.lessons,
+        memo=row.memo,
     )
 
 
@@ -206,6 +207,7 @@ class ProjectService:
                 defer(Project.requirements),
                 defer(Project.roadmap),
                 defer(Project.lessons),
+                defer(Project.memo),
             ).where(Project.user_id == user_id)
             if status:
                 stmt = stmt.where(Project.status == status)
@@ -320,10 +322,10 @@ class ProjectService:
             }
             if not data:
                 raise ProjectInvalid(
-                    "nothing to update; send requirements, roadmap or lessons"
+                    "nothing to update; send requirements, roadmap, lessons or memo"
                 )
             changed = False
-            for field in ("requirements", "roadmap", "lessons"):
+            for field in ("requirements", "roadmap", "lessons", "memo"):
                 if field in data and getattr(row, field) != data[field]:
                     setattr(row, field, data[field])
                     changed = True

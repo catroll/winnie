@@ -134,6 +134,7 @@ async def test_project_information_is_markdown_beside_the_board(
         "requirements": "",
         "roadmap": "",
         "lessons": "",
+        "memo": "",
     }
 
     updated = await client.patch(
@@ -142,6 +143,7 @@ async def test_project_information_is_markdown_beside_the_board(
             "requirements": "- [ ] R1: one\n- [x] R2: two",
             "roadmap": "## 0.4\n\n- ship the page",
             "lessons": "Keep the migration reversible.",
+            "memo": "The console is served from /usr/share/caddy/winnie.",
         },
     )
     assert updated.status_code == 200, updated.text
@@ -149,6 +151,7 @@ async def test_project_information_is_markdown_beside_the_board(
     assert body["documents"]["requirements"].startswith("- [ ] R1")
     assert body["documents"]["roadmap"].startswith("## 0.4")
     assert body["documents"]["lessons"] == "Keep the migration reversible."
+    assert body["documents"]["memo"].startswith("The console is served")
     assert body["project"]["content_updated_at"]
 
     # The description is a project field; editing it does not touch the three
