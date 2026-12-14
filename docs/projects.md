@@ -255,3 +255,8 @@ dependency, so a route added later cannot forget it.
 `eqr-task project update WN --requirements-file ... --roadmap-file ...`
 writes them. Every body has a `-file` variant because a Markdown plan is not
 worth shell-quoting.
+
+`eqr-task project create --name "..." --identifier XX --kind software`
+creates the board entry first. A repository or system that has no project gets
+one here, not a requirements file in the checkout; the command refuses a
+duplicate name or prefix and names the existing project to update instead.

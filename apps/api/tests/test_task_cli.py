@@ -262,6 +262,70 @@ def test_project_show_prints_every_document(monkeypatch, capsys) -> None:
     assert "Keep the migration reversible." in printed
 
 
+def test_project_create_posts_then_writes_the_documents(
+    monkeypatch, tmp_path, capsys
+) -> None:
+    requirements = tmp_path / "requirements.md"
+    requirements.write_text("- [ ] R1: one\n", encoding="utf-8")
+    recorder = Recorder(
+        {
+            ("GET", "/api/v1/projects"): {"projects": [project("Winnie", "WN")]},
+            ("POST", "/api/v1/projects"): project("New system", "NW"),
+            ("PATCH", "/api/v1/projects/NW/documents"): project_board(),
+        }
+    )
+    code = run(
+        monkeypatch,
+        [
+            "project",
+            "create",
+            "--name",
+            "New system",
+            "--identifier",
+            "nw",
+            "--kind",
+            "software",
+            "--description",
+            "What it is for.",
+            "--requirements-file",
+            str(requirements),
+        ],
+        recorder,
+    )
+    assert code == 0
+    created = next(call for call in recorder.calls if call[0] == "POST")
+    assert created[1] == "/api/v1/projects"
+    assert created[2] == {
+        "name": "New system",
+        "kind": "software",
+        "identifier": "NW",
+        "description": "What it is for.",
+    }
+    documents = next(call for call in recorder.calls if call[1].endswith("/documents"))
+    assert documents[2] == {"requirements": "- [ ] R1: one\n"}
+    assert "created NW  New system  (requirements)" in capsys.readouterr().out
+
+
+def test_project_create_refuses_an_existing_name_or_prefix(
+    monkeypatch, capsys
+) -> None:
+    recorder = Recorder(
+        {("GET", "/api/v1/projects"): {"projects": [project("Winnie", "WN")]}}
+    )
+    code = run(monkeypatch, ["project", "create", "--name", "Winnie"], recorder)
+    assert code == 1
+    assert "already exists" in capsys.readouterr().err
+    assert all(call[0] != "POST" for call in recorder.calls)
+
+    code = run(
+        monkeypatch,
+        ["project", "create", "--name", "Another", "--identifier", "wn"],
+        Recorder({("GET", "/api/v1/projects"): {"projects": [project("Winnie", "WN")]}}),
+    )
+    assert code == 1
+    assert "identifier WN" in capsys.readouterr().err
+
+
 def test_project_update_reads_files_and_sends_both_endpoints(
     monkeypatch, tmp_path, capsys
 ) -> None:

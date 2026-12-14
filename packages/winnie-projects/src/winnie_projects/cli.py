@@ -13,6 +13,7 @@ from recording what it did.
     eqr-task show H-038
     eqr-task add --project WN --title "..." --priority P2 --label B-backlog
     eqr-task done WN-9 --note "2026-12-08: tested, 625 passed"
+    eqr-task project create --name "New system" --identifier NW --kind software
     eqr-task project show WN
     eqr-task project update WN --requirements-file /tmp/wn-requirements.md
 
@@ -462,6 +463,59 @@ def cmd_project_show(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_project_create(args: argparse.Namespace) -> int:
+    """Create the project a repo/system needs before its work can be recorded.
+
+    The board is the only home for requirements and status, so a missing
+    project is created there rather than writing the plan into the checkout.
+    Refuse a duplicate name or prefix: two entries for one effort split the
+    record, and `project update` already edits an existing one.
+    """
+    wanted_name = args.name.strip()
+    if not wanted_name:
+        raise TaskError("name is required")
+    wanted_identifier = (args.identifier or "").strip().upper()
+    for row in projects():
+        if wanted_identifier and (row.get("identifier") or "").upper() == wanted_identifier:
+            raise TaskError(
+                f"identifier {wanted_identifier} already belongs to {row['name']!r}; "
+                f"use eqr-task project update {wanted_identifier}"
+            )
+        if row["name"].strip().casefold() == wanted_name.casefold():
+            existing_ref = row.get("identifier") or row["name"]
+            raise TaskError(
+                f"project {row['name']!r} already exists; "
+                f"use eqr-task project update {existing_ref}"
+            )
+    body: dict = {"name": wanted_name, "kind": args.kind}
+    if wanted_identifier:
+        body["identifier"] = wanted_identifier
+    description = document_text(
+        args.description, args.description_file, "description"
+    )
+    if description is not None:
+        body["description"] = description
+    created = api_ok("POST", "/api/v1/projects", body)
+    documents: dict = {}
+    for field in PROJECT_DOCUMENTS:
+        value = document_text(
+            getattr(args, field), getattr(args, f"{field}_file"), field
+        )
+        if value is not None:
+            documents[field] = value
+    if documents:
+        api_ok(
+            "PATCH",
+            f"/api/v1/projects/{created['id']}/documents",
+            documents,
+        )
+    print(
+        f"created {created['identifier'] or '-'}  {created['name']}  "
+        f"({', '.join(sorted(documents)) or 'no documents'})"
+    )
+    return 0
+
+
 def cmd_project_update(args: argparse.Namespace) -> int:
     project = find_project(args.ref)
     patch: dict = {}
@@ -575,6 +629,31 @@ def build_parser() -> argparse.ArgumentParser:
         "project", help="read or update a project's description and documents"
     )
     project_sub = project_cmd.add_subparsers(dest="project_command", required=True)
+
+    project_create = project_sub.add_parser(
+        "create", help="create a project and optionally write its information"
+    )
+    project_create.add_argument("--name", required=True, help="project name")
+    project_create.add_argument(
+        "--identifier",
+        help="short uppercase key prefix (H, WN); task keys use it",
+    )
+    project_create.add_argument(
+        "--kind",
+        choices=["general", "software"],
+        default="general",
+        help="software shows groups as versions",
+    )
+    for field in ("description",) + PROJECT_DOCUMENTS:
+        project_create.add_argument(
+            f"--{field}", help=f"{field} Markdown"
+        )
+        project_create.add_argument(
+            f"--{field}-file",
+            dest=f"{field}_file",
+            help=f"read the {field} from this file",
+        )
+    project_create.set_defaults(func=cmd_project_create)
 
     project_show = project_sub.add_parser(
         "show", help="print the description, requirements, roadmap and lessons"
