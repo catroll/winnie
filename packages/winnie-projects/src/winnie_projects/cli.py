@@ -16,6 +16,8 @@ from recording what it did.
     eqr-task project create --name "New system" --identifier NW --kind software
     eqr-task project show WN
     eqr-task project update WN --requirements-file /tmp/wn-requirements.md
+    eqr-task memo list WN
+    eqr-task memo add WN --title "..." --body-file /tmp/memo.md
 
 Credentials: ``WINNIE_TASK_TOKEN`` if set, else the file named by
 ``WINNIE_TASK_TOKEN_FILE``, else ``~/.config/winnie/eqr-task.token``. The base
@@ -37,10 +39,10 @@ DEFAULT_BASE_URL = "http://127.0.0.1:8000"
 DEFAULT_TOKEN_FILE = Path("~/.config/winnie/eqr-task.token")
 
 PRIORITIES = {"P0", "P1", "P2", "P3", "NONE"}
-# The four Markdown documents a project carries beside its description. The
+# The three Markdown documents a project carries beside its description. The
 # description lives on the project row because the list card renders it; these
 # are edited through the documents endpoint.
-PROJECT_DOCUMENTS = ("requirements", "roadmap", "lessons", "memo")
+PROJECT_DOCUMENTS = ("requirements", "roadmap", "lessons")
 
 
 class TaskError(Exception):
@@ -152,6 +154,36 @@ def project_board(project_id: str) -> dict:
     return api_ok("GET", f"/api/v1/projects/{project_id}")
 
 
+def find_memo(project_id: str, ref: str) -> dict:
+    """Resolve a memo by UUID, unique id prefix, exact title or title substring."""
+    rows = api_ok("GET", f"/api/v1/projects/{project_id}/memos")
+    wanted = ref.strip()
+    if not wanted:
+        raise TaskError("memo reference is empty")
+    wanted_id = wanted.lower()
+    for row in rows:
+        if row["id"].lower() == wanted_id:
+            return row
+    if len(wanted_id) >= 4:
+        by_prefix = [row for row in rows if row["id"].lower().startswith(wanted_id)]
+        if len(by_prefix) == 1:
+            return by_prefix[0]
+    by_title = [
+        row for row in rows if row["title"].strip().casefold() == wanted.casefold()
+    ]
+    if len(by_title) == 1:
+        return by_title[0]
+    liked = [
+        row for row in rows if wanted.casefold() in row["title"].strip().casefold()
+    ]
+    if len(liked) == 1:
+        return liked[0]
+    if not liked:
+        known = "; ".join(short_memo(row) for row in rows) or "none"
+        raise TaskError(f"no memo matches {ref!r}; known: {known}")
+    raise TaskError("memo title is ambiguous: " + ", ".join(r["title"] for r in liked))
+
+
 # --------------------------------------------------------------------------
 # Formatting
 # --------------------------------------------------------------------------
@@ -189,6 +221,13 @@ def short_task(task: dict) -> str:
 
 def print_task(task: dict) -> None:
     print(short_task(task))
+
+
+def short_memo(memo: dict) -> str:
+    return (
+        f"{memo['id'][:8]}  {memo['title']}  "
+        f"(updated {memo.get('updated_at') or '-'})"
+    )
 
 
 def document_text(
@@ -455,12 +494,20 @@ def cmd_project_show(args: argparse.Namespace) -> int:
         ("Requirements", documents.get("requirements") or ""),
         ("Roadmap", documents.get("roadmap") or ""),
         ("Lessons", documents.get("lessons") or ""),
-        ("Memo", documents.get("memo") or ""),
     ):
         print()
         print(f"## {heading}")
         print()
         print(body or f"(no {heading.lower()} yet)")
+    memos = board.get("memos") or []
+    print()
+    print("## Memos")
+    print()
+    if memos:
+        for memo in memos:
+            print(short_memo(memo))
+    else:
+        print("(no memos yet)")
     return 0
 
 
@@ -555,6 +602,79 @@ def cmd_project_update(args: argparse.Namespace) -> int:
     print(
         f"updated {updated['identifier'] or '-'}  {updated['name']}  ({changed})"
     )
+    return 0
+
+
+def cmd_memo_list(args: argparse.Namespace) -> int:
+    project = find_project(args.project)
+    rows = api_ok("GET", f"/api/v1/projects/{project['id']}/memos")
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return 0
+    for row in rows:
+        print(short_memo(row))
+    if not rows:
+        print("no memos", file=sys.stderr)
+    return 0
+
+
+def cmd_memo_show(args: argparse.Namespace) -> int:
+    project = find_project(args.project)
+    row = find_memo(project["id"], args.ref)
+    memo = api_ok(
+        "GET", f"/api/v1/projects/{project['id']}/memos/{row['id']}"
+    )
+    if args.json:
+        print(json.dumps(memo, ensure_ascii=False, indent=2))
+        return 0
+    print(f"{memo['title']}  [{project['identifier'] or '-'} memo {memo['id'][:8]}]")
+    print(f"updated: {memo['updated_at']}")
+    print()
+    print(memo["body"] or "(empty memo)")
+    return 0
+
+
+def cmd_memo_add(args: argparse.Namespace) -> int:
+    project = find_project(args.project)
+    body = document_text(args.body, args.body_file, "body")
+    memo = api_ok(
+        "POST",
+        f"/api/v1/projects/{project['id']}/memos",
+        {"title": args.title, "body": body or ""},
+    )
+    print(f"created memo {memo['id'][:8]}  {memo['title']}")
+    return 0
+
+
+def cmd_memo_update(args: argparse.Namespace) -> int:
+    project = find_project(args.project)
+    row = find_memo(project["id"], args.ref)
+    patch: dict = {}
+    if args.title is not None:
+        patch["title"] = args.title
+    body = document_text(args.body, args.body_file, "body")
+    if body is not None:
+        patch["body"] = body
+    if not patch:
+        raise TaskError("nothing to update; pass --title/--body/--body-file")
+    memo = api_ok(
+        "PATCH",
+        f"/api/v1/projects/{project['id']}/memos/{row['id']}",
+        patch,
+    )
+    print(f"updated memo {memo['id'][:8]}  {memo['title']}")
+    return 0
+
+
+def cmd_memo_delete(args: argparse.Namespace) -> int:
+    if not args.yes:
+        raise TaskError("pass --yes to delete a memo; memos have no trash")
+    project = find_project(args.project)
+    row = find_memo(project["id"], args.ref)
+    api_ok(
+        "DELETE", f"/api/v1/projects/{project['id']}/memos/{row['id']}"
+    )
+    print(f"deleted memo {row['id'][:8]}  {row['title']}")
     return 0
 
 
@@ -680,6 +800,45 @@ def build_parser() -> argparse.ArgumentParser:
     project_update.add_argument("--status", help="active, paused, done or archived")
     project_update.add_argument("--kind", help="general or software")
     project_update.set_defaults(func=cmd_project_update)
+
+    memo_cmd = sub.add_parser(
+        "memo", help="list, read, add, edit or delete a project's memo documents"
+    )
+    memo_sub = memo_cmd.add_subparsers(dest="memo_command", required=True)
+
+    memo_list = memo_sub.add_parser("list", help="list a project's memos")
+    memo_list.add_argument("--project", required=True, help="project title or identifier")
+    memo_list.add_argument("--json", action="store_true")
+    memo_list.set_defaults(func=cmd_memo_list)
+
+    memo_show = memo_sub.add_parser("show", help="print one memo's body")
+    memo_show.add_argument("--project", required=True, help="project title or identifier")
+    memo_show.add_argument("ref", help="memo id, unique id prefix, title or substring")
+    memo_show.add_argument("--json", action="store_true")
+    memo_show.set_defaults(func=cmd_memo_show)
+
+    memo_add = memo_sub.add_parser("add", help="add a memo document")
+    memo_add.add_argument("--project", required=True, help="project title or identifier")
+    memo_add.add_argument("--title", required=True)
+    memo_add.add_argument("--body", help="Markdown body")
+    memo_add.add_argument("--body-file", help="read the body from this file")
+    memo_add.set_defaults(func=cmd_memo_add)
+
+    memo_update = memo_sub.add_parser("update", help="edit a memo's title or body")
+    memo_update.add_argument("--project", required=True, help="project title or identifier")
+    memo_update.add_argument("ref", help="memo id, unique id prefix, title or substring")
+    memo_update.add_argument("--title")
+    memo_update.add_argument("--body", help="Markdown body")
+    memo_update.add_argument("--body-file", help="read the body from this file")
+    memo_update.set_defaults(func=cmd_memo_update)
+
+    memo_delete = memo_sub.add_parser("delete", help="delete a memo document")
+    memo_delete.add_argument("--project", required=True, help="project title or identifier")
+    memo_delete.add_argument("ref", help="memo id, unique id prefix, title or substring")
+    memo_delete.add_argument(
+        "--yes", action="store_true", help="required: memos have no trash"
+    )
+    memo_delete.set_defaults(func=cmd_memo_delete)
 
     search_cmd = sub.add_parser("search", help="search titles and notes")
     search_cmd.add_argument("query")

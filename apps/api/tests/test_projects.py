@@ -134,7 +134,6 @@ async def test_project_information_is_markdown_beside_the_board(
         "requirements": "",
         "roadmap": "",
         "lessons": "",
-        "memo": "",
     }
 
     updated = await client.patch(
@@ -143,7 +142,6 @@ async def test_project_information_is_markdown_beside_the_board(
             "requirements": "- [ ] R1: one\n- [x] R2: two",
             "roadmap": "## 0.4\n\n- ship the page",
             "lessons": "Keep the migration reversible.",
-            "memo": "The console is served from /usr/share/caddy/winnie.",
         },
     )
     assert updated.status_code == 200, updated.text
@@ -151,7 +149,6 @@ async def test_project_information_is_markdown_beside_the_board(
     assert body["documents"]["requirements"].startswith("- [ ] R1")
     assert body["documents"]["roadmap"].startswith("## 0.4")
     assert body["documents"]["lessons"] == "Keep the migration reversible."
-    assert body["documents"]["memo"].startswith("The console is served")
     assert body["project"]["content_updated_at"]
 
     # The description is a project field; editing it does not touch the three
@@ -166,6 +163,72 @@ async def test_project_information_is_markdown_beside_the_board(
     )
     assert empty.status_code == 400
     assert "nothing to update" in empty.json()["detail"]
+
+
+async def test_memos_are_a_list_of_documents(
+    client: httpx.AsyncClient,
+) -> None:
+    project = (
+        await client.post("/api/v1/projects", json={"name": "Winnie"})
+    ).json()
+    project_id = project["id"]
+    assert (await client.get(f"/api/v1/projects/{project_id}")).json()["memos"] == []
+
+    first = await client.post(
+        f"/api/v1/projects/{project_id}/memos",
+        json={
+            "title": "当前上下文",
+            "body": "- 共享目录在主机本地\n- 待确认 assistant 写入门控",
+        },
+    )
+    assert first.status_code == 201, first.text
+    first = first.json()
+    assert first["title"] == "当前上下文"
+    assert "待确认" in first["body"]
+
+    second = await client.post(
+        f"/api/v1/projects/{project_id}/memos",
+        json={"title": "外部参考", "body": "见 docs/projects.md"},
+    )
+    assert second.status_code == 201
+    second = second.json()
+
+    board = (await client.get(f"/api/v1/projects/{project_id}")).json()
+    assert {memo["title"] for memo in board["memos"]} == {
+        "当前上下文",
+        "外部参考",
+    }
+    assert "body" not in board["memos"][0]
+
+    detail = await client.get(
+        f"/api/v1/projects/{project_id}/memos/{first['id']}"
+    )
+    assert detail.status_code == 200
+    assert "共享目录" in detail.json()["body"]
+
+    patched = await client.patch(
+        f"/api/v1/projects/{project_id}/memos/{first['id']}",
+        json={"title": "当前上下文（更新）", "body": "新的上下文"},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["title"].endswith("（更新）")
+    assert patched.json()["body"] == "新的上下文"
+
+    deleted = await client.delete(
+        f"/api/v1/projects/{project_id}/memos/{second['id']}"
+    )
+    assert deleted.status_code == 204
+    remaining = await client.get(f"/api/v1/projects/{project_id}/memos")
+    assert [memo["title"] for memo in remaining.json()] == ["当前上下文（更新）"]
+
+    # Deleting the project removes its memos too.
+    assert (
+        await client.delete(f"/api/v1/projects/{project_id}")
+    ).status_code == 204
+    missing = await client.get(
+        f"/api/v1/projects/{project_id}/memos/{first['id']}"
+    )
+    assert missing.status_code == 404
 
 
 async def test_shipping_a_version_leaves_unfinished_tasks(

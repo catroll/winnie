@@ -34,6 +34,10 @@ from winnie_projects.schemas import (
     LabelList,
     LabelUpdate,
     LabelView,
+    MemoCreate,
+    MemoSummary,
+    MemoUpdate,
+    MemoView,
     ProjectCreate,
     ProjectList,
     ProjectUpdate,
@@ -149,6 +153,76 @@ async def update_project_documents(
         return await get_service(request).update_documents(
             user_id, project_id, payload
         )
+    except ProjectError as exc:
+        raise _http_error(exc) from exc
+
+
+# -- memos ----------------------------------------------------------------
+
+
+@projects.get("/{project_id}/memos")
+async def list_memos(
+    request: Request,
+    project_id: uuid.UUID,
+    user_id: str = Depends(get_user_id),
+) -> list[MemoSummary]:
+    try:
+        return await get_service(request).list_memos(user_id, project_id)
+    except ProjectError as exc:
+        raise _http_error(exc) from exc
+
+
+@projects.post("/{project_id}/memos", status_code=201)
+async def create_memo(
+    request: Request,
+    project_id: uuid.UUID,
+    payload: MemoCreate,
+    user_id: str = Depends(get_user_id),
+) -> MemoView:
+    try:
+        return await get_service(request).create_memo(user_id, project_id, payload)
+    except ProjectError as exc:
+        raise _http_error(exc) from exc
+
+
+@projects.get("/{project_id}/memos/{memo_id}")
+async def read_memo(
+    request: Request,
+    project_id: uuid.UUID,
+    memo_id: uuid.UUID,
+    user_id: str = Depends(get_user_id),
+) -> MemoView:
+    try:
+        return await get_service(request).memo(user_id, project_id, memo_id)
+    except ProjectError as exc:
+        raise _http_error(exc) from exc
+
+
+@projects.patch("/{project_id}/memos/{memo_id}")
+async def update_memo(
+    request: Request,
+    project_id: uuid.UUID,
+    memo_id: uuid.UUID,
+    payload: MemoUpdate,
+    user_id: str = Depends(get_user_id),
+) -> MemoView:
+    try:
+        return await get_service(request).update_memo(
+            user_id, project_id, memo_id, payload
+        )
+    except ProjectError as exc:
+        raise _http_error(exc) from exc
+
+
+@projects.delete("/{project_id}/memos/{memo_id}", status_code=204)
+async def delete_memo(
+    request: Request,
+    project_id: uuid.UUID,
+    memo_id: uuid.UUID,
+    user_id: str = Depends(get_user_id),
+) -> None:
+    try:
+        await get_service(request).delete_memo(user_id, project_id, memo_id)
     except ProjectError as exc:
         raise _http_error(exc) from exc
 

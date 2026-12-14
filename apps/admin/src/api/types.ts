@@ -1649,17 +1649,30 @@ export interface ProjectGroup {
 export interface ProjectBoard {
   project: Project;
   documents: ProjectDocuments;
+  memos: ProjectMemoSummary[];
   groups: ProjectGroup[];
   backlog: ProjectTask[];
   trash_count: number;
 }
 
-/** The project's four living Markdown documents. */
+/** The project's three living Markdown documents. */
 export interface ProjectDocuments {
   requirements: string;
   roadmap: string;
   lessons: string;
-  memo: string;
+}
+
+/** One row of a project's memo list; the body is read on its own. */
+export interface ProjectMemoSummary {
+  id: string;
+  project_id: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectMemo extends ProjectMemoSummary {
+  body: string;
 }
 
 export interface ProjectTaskPage {

@@ -121,9 +121,8 @@ class DocumentUpdate(BaseModel):
     requirements: str | None = Field(default=None, max_length=50000)
     roadmap: str | None = Field(default=None, max_length=50000)
     lessons: str | None = Field(default=None, max_length=50000)
-    memo: str | None = Field(default=None, max_length=50000)
 
-    @field_validator("requirements", "roadmap", "lessons", "memo")
+    @field_validator("requirements", "roadmap", "lessons")
     @classmethod
     def strip_body(cls, value: str | None) -> str | None:
         if value is None:
@@ -436,24 +435,79 @@ class ProjectList(BaseModel):
 
 
 class ProjectDocuments(BaseModel):
-    """The four Markdown documents an agent maintains beside the board.
+    """The three Markdown documents an agent maintains beside the board.
 
     Requirements is the checklist (``- [ ]`` items), roadmap is the plan and
     the narrative of what has shipped, lessons is what this project itself
-    taught, and memo is the working memory that cannot live in the project
-    repository. They travel with the board so one read gives a new agent
-    everything it needs to continue.
+    taught. They travel with the board so one read gives a new agent the plan;
+    memos travel separately as a list of their own documents.
     """
 
     requirements: str = ""
     roadmap: str = ""
     lessons: str = ""
-    memo: str = ""
+
+
+class MemoCreate(BaseModel):
+    """A new memo document: a title plus its Markdown body."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(default="", max_length=50000)
+
+    @field_validator("title")
+    @classmethod
+    def strip_title(cls, value: str) -> str:
+        return _required_text(value, "title")
+
+    @field_validator("body")
+    @classmethod
+    def strip_body(cls, value: str) -> str:
+        return value.strip()
+
+
+class MemoUpdate(BaseModel):
+    """Change a memo's title or body. A missing field is left alone."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    body: str | None = Field(default=None, max_length=50000)
+
+    @field_validator("title")
+    @classmethod
+    def strip_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _required_text(value, "title")
+
+    @field_validator("body")
+    @classmethod
+    def strip_body(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
+
+
+class MemoSummary(BaseModel):
+    """One row of a project's memo list. The body is read on its own."""
+
+    id: str
+    project_id: str
+    title: str
+    created_at: str
+    updated_at: str
+
+
+class MemoView(MemoSummary):
+    body: str
 
 
 class Board(BaseModel):
     project: ProjectView
     documents: ProjectDocuments
+    memos: list[MemoSummary] = Field(default_factory=list)
     groups: list[GroupView]
     backlog: list[TaskView]
     trash_count: int = 0

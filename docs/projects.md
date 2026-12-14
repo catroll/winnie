@@ -2,12 +2,14 @@
 
 Status: the host's task board since 2026-12-08. A project holds tasks, ordered
 groups (a software project shows a group as a version), labels, comments and a
-merged history; each project also carries five Markdown bodies — description,
-requirements, roadmap, lessons and memo — so one board response is enough for a
-new agent to understand the effort and continue it. The console and `eqr-task`
-read and write the same API. The Vikunja migration, its measured data and the
-cutover gates are in [projects-vikunja-migration.md](./projects-vikunja-migration.md);
-the old instance stays read-only for 30 days as the rollback.
+merged history; each project also carries four Markdown bodies — description,
+requirements, roadmap and lessons — plus a list of memo documents for context
+that cannot live in the repository. One board response plus a chosen memo is
+enough for a new agent to understand the effort and continue it. The console
+and `eqr-task` read and write the same API. The Vikunja migration, its measured
+data and the cutover gates are in
+[projects-vikunja-migration.md](./projects-vikunja-migration.md); the old
+instance stays read-only for 30 days as the rollback.
 
 This is a capability of the assistant's owner, not a team tracker: one account's
 data, no assignees, no second user inside a project.
@@ -17,7 +19,8 @@ data, no assignees, no second user inside a project.
 A project is one effort, one per repository or system. It has:
 
 - an identity: name, optional key prefix (`H`, `WN`, `STD`), kind and status;
-- five Markdown bodies: description, requirements, roadmap, lessons, memo;
+- four Markdown bodies: description, requirements, roadmap, lessons;
+- a list of memo documents (working memory outside the repository);
 - ordered groups (versions or phases), tasks, labels, comments and history;
 - a trash for deleted tasks.
 
@@ -34,8 +37,10 @@ Project
   requirements                      # Markdown checklist: - [ ] / - [x]
   roadmap                           # Markdown plan and progress narrative
   lessons                           # Markdown, this project only
-  memo                              # Markdown working memory outside the repo
-  content_updated_at                # when any of the five bodies changed
+  content_updated_at                # when any of the four bodies changed
+  ProjectMemo                       # many documents, newest update first
+    title                           # what the memo is about
+    body                            # Markdown working memory outside the repo
   TaskGroup                         # ordered; a version when kind is software
     status: open | shipped | dropped
     target_on                       # optional calendar date
@@ -69,10 +74,10 @@ the key is `#7` and only resolves inside its project.
 and "Released"; a general project says "Groups" and "Finished". Changing kind
 does not move or rewrite tasks.
 
-## 2. Project information (five bodies)
+## 2. Project information (four bodies + memos)
 
 `description` lives on the project row because the project list needs it for the
-card. The other four travel with the board as `documents` and are edited through
+card. The other three travel with the board as `documents` and are edited through
 `PATCH /projects/{id}/documents`.
 
 | Body | Purpose | Convention |
@@ -81,9 +86,8 @@ card. The other four travel with the board as `documents` and are edited through
 | `requirements` | The requirement checklist | `- [ ] R1: …` open, `- [x] R1: …` met; keep the id stable so a task can quote it |
 | `roadmap` | The plan, phases, versions and what has shipped | Narrative Markdown; task progress is computed from the board, never parsed from it |
 | `lessons` | What this project itself taught | Project-specific only; a lesson any project would repeat goes to `~/.agents/lessons/` |
-| `memo` | Working context that cannot live in the repository | Markdown; agents may write it on their own initiative; never secrets or credentials |
 
-`content_updated_at` moves only when one of the five bodies changes. `updated_at`
+`content_updated_at` moves only when one of the four bodies changes. `updated_at`
 also moves on any task edit, so it cannot answer "is the plan current?".
 
 Update semantics:
@@ -95,12 +99,19 @@ Update semantics:
 - A request that names no document is a 400.
 - Each body is capped at 50,000 characters; `description` at 20,000.
 
-**The memo is the one body an agent may grow on its own.** It holds context that
-does not belong in the project repository: machine-local paths, external links,
-open questions, the shape of an investigation, what was tried. It is memory, not
-a second requirements list: a requirement goes in `requirements`, a plan in
-`roadmap`, a durable lesson in `lessons`. The global rule still applies — no
-secrets, tokens, passwords or private keys in any body.
+Memos are a document list, not a fifth body: a project can hold several, each
+with its own title, body and timestamps. `GET /projects/{id}` returns them as
+summaries (`id`, `title`, `created_at`, `updated_at`) newest update first; the
+body is read one at a time with `GET /projects/{id}/memos/{memo_id}`. They are
+created, edited and deleted independently, so one long memo never bloats the
+board response.
+
+**A memo is the one document an agent may grow on its own.** It holds context
+that does not belong in the project repository: machine-local paths, external
+links, open questions, the shape of an investigation, what was tried. It is
+memory, not a second requirements list: a requirement goes in `requirements`, a
+plan in `roadmap`, a durable lesson in `lessons`. The global rule still applies
+— no secrets, tokens, passwords or private keys in any memo or body.
 
 The console renders every body through `Markdown.tsx`, which never inserts HTML,
 so a raw tag is shown as text rather than executed. A bare `<placeholder>` should
@@ -184,11 +195,14 @@ the event stream records field changes automatically.
 **Finish.** Mark the task done and attach the evidence as a comment
 (`eqr-task done KEY --note "date, command/file, observed result"`). If the change
 moved a requirement, the roadmap or a lesson, update the project body in the same
-turn. A done task beside a stale roadmap is not done.
+turn; working context that cannot live in the repository goes into a memo. A done
+task beside a stale roadmap is not done.
 
-**Hand off.** A new agent reads `eqr-task project show <project>` for the five
-bodies and task counts, then `eqr-task list --open --project <project>` for the
-work. That pair is the intended handoff; no conversation context is required.
+**Hand off.** A new agent reads `eqr-task project show <project>` for the four
+bodies, the memo list and the task counts, then `eqr-task list --open --project
+<project>` for the work. A memo's body is read with `eqr-task memo show` when
+its title looks relevant. That is the intended handoff; no conversation context
+is required.
 
 **Pause or archive.** `status` is only a label; archiving hides the project from
 the default list and leaves the board intact. Delete only when the effort is
@@ -209,9 +223,14 @@ failures are 400.
 |---|---|---|
 | GET | `/projects` | The account's projects. Archived are hidden unless `include_archived=true` or `status=archived`. |
 | POST | `/projects` | Create. Body: `name`, optional `description`, `kind`, `identifier`. |
-| GET | `/projects/{id}` | The board: `project`, `documents`, groups with their tasks, backlog, `trash_count`. |
+| GET | `/projects/{id}` | The board: `project`, `documents`, `memos` (summaries), groups with their tasks, backlog, `trash_count`. |
 | PATCH | `/projects/{id}` | Name, `description`, kind, status, `identifier` (null clears it). |
-| PATCH | `/projects/{id}/documents` | `requirements`, `roadmap`, `lessons` or `memo` (Markdown). A missing field is left alone; an empty body is a 400. Returns the board. |
+| PATCH | `/projects/{id}/documents` | `requirements`, `roadmap` or `lessons` (Markdown). A missing field is left alone; an empty body is a 400. Returns the board. |
+| GET | `/projects/{id}/memos` | The memo summaries, newest update first. |
+| POST | `/projects/{id}/memos` | Create a memo. Body: `title`, optional `body`. |
+| GET | `/projects/{id}/memos/{memo_id}` | One memo with its Markdown body. |
+| PATCH | `/projects/{id}/memos/{memo_id}` | `title` or `body`; a missing field is left alone. |
+| DELETE | `/projects/{id}/memos/{memo_id}` | Delete the memo. There is no trash for memos. |
 | DELETE | `/projects/{id}` | Delete the project, its groups and its tasks. |
 | POST | `/projects/{id}/groups` | Append a group. |
 | PATCH | `/projects/{id}/groups/{group_id}` | Name, goal, status, `target_on` (null clears it). |
@@ -235,9 +254,9 @@ failures are 400.
 | DELETE | `/labels/{label_id}` | Delete a label and its links. |
 
 Project, group, task and document mutations return the whole board, so the
-console can replace its copy without a second read; label and comment calls
-return their own row. Dates are `YYYY-MM-DD` or `""`. Timestamps are UTC with a
-trailing `Z`.
+console can replace its copy without a second read; label, comment and memo
+calls return their own row. Dates are `YYYY-MM-DD` or `""`. Timestamps are UTC
+with a trailing `Z`.
 
 A machine token may be read-only. The scope check lives once, in the shared auth
 dependency, so a route added later cannot forget it. A read-only token is
@@ -253,9 +272,14 @@ no browser or login is involved. Every read command accepts `--json`.
 | Command | What it does |
 |---|---|
 | `eqr-task projects` | One line per project with open/total task counts. `--json` for the full list. |
-| `eqr-task project create --name … [--identifier X] [--kind …] [--<body>-file …]` | Create a project and optionally write its five bodies. Refuses a duplicate name or prefix. |
-| `eqr-task project show <ref>` | The five bodies plus task counts and `content_updated_at`. `--json` for the board. |
+| `eqr-task project create --name … [--identifier X] [--kind …] [--<body>-file …]` | Create a project and optionally write its four bodies. Refuses a duplicate name or prefix. |
+| `eqr-task project show <ref>` | The four bodies, the memo list, task counts and `content_updated_at`. `--json` for the board. |
 | `eqr-task project update <ref> [--<body>…] [--status …] [--kind …]` | Replace one or more bodies; omit a body to leave it. |
+| `eqr-task memo list --project X` | The project's memo documents, newest update first. |
+| `eqr-task memo show --project X <ref>` | One memo with its Markdown body. |
+| `eqr-task memo add --project X --title … [--body …\|--body-file …]` | Add a memo document. |
+| `eqr-task memo update --project X <ref> [--title …] [--body …\|--body-file …]` | Edit a memo. |
+| `eqr-task memo delete --project X <ref> --yes` | Delete a memo. `--yes` is required: memos have no trash. |
 | `eqr-task list [--project X] [--open\|--done] [--label L]… [--priority P] [--due-before D] [--search Q] [--limit N]` | The aggregate task list. No `--project` means every project. |
 | `eqr-task show <ref>` | One task: facts, description, comments and changes in one timeline. |
 | `eqr-task add --project X --title … [--desc …] [--desc-file …] [--priority P] [--label L]… [--due D] [--note …]` | Create a task; `--note` attaches the first comment. |
@@ -267,12 +291,15 @@ no browser or login is involved. Every read command accepts `--json`.
 A project reference is matched by identifier first, then exact name, then a
 unique substring; an ambiguous substring is refused with the candidates. A task
 reference is a key (`H-27`), an older id (`H-038`) or a UUID; the server resolves
-all three.
+all three. A memo reference is a UUID, a unique id prefix (four characters or
+more), an exact title or a unique title substring.
 
-Every body has a literal flag and a `-file` variant (`--requirements` /
+Every project body has a literal flag and a `-file` variant (`--requirements` /
 `--requirements-file`, and so on); the file form is safer for Markdown with
 backticks. A body flag **replaces** the whole body. An empty string clears it
-(`--roadmap ""`); omit the flag to leave it.
+(`--roadmap ""`); omit the flag to leave it. A memo has the same `--body` /
+`--body-file` pair; a memo update replaces the whole body, and `--title` without
+`--body` leaves the body alone.
 
 Credentials: `WINNIE_TASK_TOKEN` if set, else the file named by
 `WINNIE_TASK_TOKEN_FILE`, else `~/.config/winnie/eqr-task.token` (0600, a `wnt_`
@@ -288,10 +315,13 @@ Markdown description, and open/doing/group counts. "Add a project" creates one.
 A project page:
 
 - edits the name, key prefix, kind and status; Delete removes the project;
-- shows the project information card: five tabs (Description, Requirements,
-  Roadmap, Lessons, Memo), each rendered as Markdown, with "Edit" opening the
+- shows the project information card: four tabs (Description, Requirements,
+  Roadmap, Lessons), each rendered as Markdown, with "Edit" opening the
   source beside a live preview; a task progress bar (dropped excluded) and a
   requirements checkbox count;
+- shows a memo card: a list of memo documents with title and last update; a
+  title expands its Markdown in place, and "New memo", "Edit" and "Delete"
+  work from the same list — no separate memo page;
 - toggles between the grouped List and the three-column status Board;
 - shows the backlog and each group/version with its status and target date;
 - shows a Trash card only when the project has deleted tasks, with Restore.
@@ -327,9 +357,9 @@ chat and the session list own nothing.
 - Update the task and the project bodies in the same turn as the work: a task
   starts, finishes, blocks or changes scope. The task carries the evidence; the
   requirements/roadmap carry the plan.
-- `memo` may be written on the agent's own initiative: working memory that
-  cannot live in the repo. It is not a requirements list, a plan or a lessons
-  file, and it never holds secrets.
+- Memos are documents an agent may add on its own initiative: working memory
+  that cannot live in the repo. Use `eqr-task memo list/show/add/update`; they
+  are not requirements, a plan or a lessons file, and they never hold secrets.
 - `lessons` is project-specific only. A general lesson goes to
   `~/.agents/lessons/` with its `INDEX.md` line.
 - Write board content in Chinese; keep code, commands, paths, identifiers,
@@ -355,12 +385,14 @@ document is the design and full reference behind it.
 mounts it and creates `ProjectService` when the database runtime is up.
 `apps/admin` is the page. Tables: `projects`, `project_groups`, `project_tasks`,
 `project_labels`, `project_task_labels`, `project_task_comments`,
-`project_task_aliases`, `project_task_events`, and `auth_tokens` in
-`winnie_core.auth`.
+`project_task_aliases`, `project_task_events`, `project_memos`, and
+`auth_tokens` in `winnie_core.auth`.
 
 The project-information columns were added by `966f4b1b0fd6` (`description`,
-`requirements`, `roadmap`, `lessons`, `content_updated_at`) and `b7962f922ae7`
-(`memo`). `alembic check` must stay clean; `uv run alembic upgrade head` is the
+`requirements`, `roadmap`, `lessons`, `content_updated_at`). `b7962f922ae7`
+briefly added a single `projects.memo` column; `506267c2022f` moved its content
+into `project_memos` and dropped the column, because memos are a list of
+documents. `alembic check` must stay clean; `uv run alembic upgrade head` is the
 upgrade path.
 
 A machine client authenticates with a token minted on the host:

@@ -33,6 +33,7 @@ from sqlalchemy.orm import defer
 from winnie_projects.models import (
     Label,
     Project,
+    ProjectMemo,
     Task,
     TaskAlias,
     TaskComment,
@@ -55,6 +56,10 @@ from winnie_projects.schemas import (
     LabelCreate,
     LabelUpdate,
     LabelView,
+    MemoCreate,
+    MemoSummary,
+    MemoUpdate,
+    MemoView,
     ProjectCreate,
     ProjectDocuments,
     ProjectList,
@@ -113,7 +118,23 @@ def _documents_view(row: Project) -> ProjectDocuments:
         requirements=row.requirements,
         roadmap=row.roadmap,
         lessons=row.lessons,
-        memo=row.memo,
+    )
+
+
+def _memo_summary(row: ProjectMemo) -> MemoSummary:
+    return MemoSummary(
+        id=str(row.id),
+        project_id=str(row.project_id),
+        title=row.title,
+        created_at=iso_utc(row.created_at),
+        updated_at=iso_utc(row.updated_at),
+    )
+
+
+def _memo_view(row: ProjectMemo) -> MemoView:
+    return MemoView(
+        **_memo_summary(row).model_dump(),
+        body=row.body,
     )
 
 
@@ -207,7 +228,6 @@ class ProjectService:
                 defer(Project.requirements),
                 defer(Project.roadmap),
                 defer(Project.lessons),
-                defer(Project.memo),
             ).where(Project.user_id == user_id)
             if status:
                 stmt = stmt.where(Project.status == status)
@@ -322,10 +342,10 @@ class ProjectService:
             }
             if not data:
                 raise ProjectInvalid(
-                    "nothing to update; send requirements, roadmap, lessons or memo"
+                    "nothing to update; send requirements, roadmap or lessons"
                 )
             changed = False
-            for field in ("requirements", "roadmap", "lessons", "memo"):
+            for field in ("requirements", "roadmap", "lessons"):
                 if field in data and getattr(row, field) != data[field]:
                     setattr(row, field, data[field])
                     changed = True
@@ -363,6 +383,90 @@ class ProjectService:
             await session.execute(
                 delete(TaskGroup).where(TaskGroup.project_id == row.id)
             )
+            await session.execute(
+                delete(ProjectMemo).where(ProjectMemo.project_id == row.id)
+            )
+            await session.delete(row)
+            await session.commit()
+
+    # -- memos ------------------------------------------------------------
+
+    async def list_memos(
+        self, user_id: str, project_id: uuid.UUID
+    ) -> list[MemoSummary]:
+        async with self.session_factory() as session:
+            project = await self._project(session, user_id, project_id)
+            rows = await session.scalars(
+                select(ProjectMemo)
+                .where(
+                    ProjectMemo.project_id == project.id,
+                    ProjectMemo.user_id == user_id,
+                )
+                .order_by(
+                    ProjectMemo.updated_at.desc(), ProjectMemo.created_at.desc()
+                )
+            )
+            return [_memo_summary(row) for row in rows]
+
+    async def memo(
+        self, user_id: str, project_id: uuid.UUID, memo_id: uuid.UUID
+    ) -> MemoView:
+        async with self.session_factory() as session:
+            return _memo_view(
+                await self._memo(session, user_id, project_id, memo_id)
+            )
+
+    async def create_memo(
+        self, user_id: str, project_id: uuid.UUID, payload: MemoCreate
+    ) -> MemoView:
+        async with self.session_factory() as session:
+            project = await self._project(session, user_id, project_id)
+            now = utcnow()
+            row = ProjectMemo(
+                project_id=project.id,
+                user_id=user_id,
+                title=payload.title,
+                body=payload.body,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(row)
+            await session.commit()
+            await session.refresh(row)
+            return _memo_view(row)
+
+    async def update_memo(
+        self,
+        user_id: str,
+        project_id: uuid.UUID,
+        memo_id: uuid.UUID,
+        payload: MemoUpdate,
+    ) -> MemoView:
+        async with self.session_factory() as session:
+            row = await self._memo(session, user_id, project_id, memo_id)
+            data = {
+                key: value
+                for key, value in payload.model_dump(exclude_unset=True).items()
+                if value is not None
+            }
+            if not data:
+                raise ProjectInvalid("nothing to update; send a title or a body")
+            changed = False
+            for field in ("title", "body"):
+                if field in data and getattr(row, field) != data[field]:
+                    setattr(row, field, data[field])
+                    changed = True
+            if changed:
+                row.updated_at = utcnow()
+                await session.commit()
+                await session.refresh(row)
+            return _memo_view(row)
+
+    async def delete_memo(
+        self, user_id: str, project_id: uuid.UUID, memo_id: uuid.UUID
+    ) -> None:
+        async with self.session_factory() as session:
+            row = await self._memo(session, user_id, project_id, memo_id)
             await session.delete(row)
             await session.commit()
 
@@ -1117,9 +1221,22 @@ class ProjectService:
                 Task.deleted_at.is_not(None),
             )
         )
+        memo_rows = list(
+            await session.scalars(
+                select(ProjectMemo)
+                .where(
+                    ProjectMemo.project_id == project.id,
+                    ProjectMemo.user_id == project.user_id,
+                )
+                .order_by(
+                    ProjectMemo.updated_at.desc(), ProjectMemo.created_at.desc()
+                )
+            )
+        )
         return Board(
             project=_project_view(project),
             documents=_documents_view(project),
+            memos=[_memo_summary(row) for row in memo_rows],
             groups=[_group_view(group, by_group.get(group.id, [])) for group in groups],
             backlog=backlog,
             trash_count=int(trash_count or 0),
@@ -1151,6 +1268,24 @@ class ProjectService:
         )
         if row is None:
             raise ProjectNotFound("group not found")
+        return row
+
+    async def _memo(
+        self,
+        session: AsyncSession,
+        user_id: str,
+        project_id: uuid.UUID,
+        memo_id: uuid.UUID,
+    ) -> ProjectMemo:
+        row = await session.scalar(
+            select(ProjectMemo).where(
+                ProjectMemo.id == memo_id,
+                ProjectMemo.project_id == project_id,
+                ProjectMemo.user_id == user_id,
+            )
+        )
+        if row is None:
+            raise ProjectNotFound("memo not found")
         return row
 
     async def _task(

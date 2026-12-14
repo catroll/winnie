@@ -135,8 +135,16 @@ def project_board(**overrides) -> dict:
             "requirements": "- [ ] R1: one\n- [x] R2: two",
             "roadmap": "## 0.4\n\n- ship",
             "lessons": "Keep the migration reversible.",
-            "memo": "Context that stays out of the repo.",
         },
+        "memos": [
+            {
+                "id": "11111111-1111-4111-8111-111111111111",
+                "project_id": "WN",
+                "title": "Working context",
+                "created_at": "2026-12-15T00:00:00Z",
+                "updated_at": "2026-12-15T00:00:00Z",
+            }
+        ],
         "groups": [],
         "backlog": [task()],
         "trash_count": 0,
@@ -257,11 +265,11 @@ def test_project_show_prints_every_document(monkeypatch, capsys) -> None:
     printed = capsys.readouterr().out
     assert "WN  Winnie  [software, active]" in printed
     assert "tasks: 0/1 done" in printed
-    for heading in ("Description", "Requirements", "Roadmap", "Lessons", "Memo"):
+    for heading in ("Description", "Requirements", "Roadmap", "Lessons", "Memos"):
         assert f"## {heading}" in printed
     assert "- [x] R2" in printed
     assert "Keep the migration reversible." in printed
-    assert "Context that stays out of the repo." in printed
+    assert "Working context" in printed
 
 
 def test_project_create_posts_then_writes_the_documents(
@@ -335,8 +343,6 @@ def test_project_update_reads_files_and_sends_both_endpoints(
     requirements.write_text("- [ ] R1: one\n", encoding="utf-8")
     roadmap = tmp_path / "roadmap.md"
     roadmap.write_text("## 0.4\n\n- ship\n", encoding="utf-8")
-    memo = tmp_path / "memo.md"
-    memo.write_text("- machine-local note\n", encoding="utf-8")
     recorder = Recorder(
         {
             ("GET", "/api/v1/projects"): {"projects": [project("Winnie", "WN")]},
@@ -356,8 +362,6 @@ def test_project_update_reads_files_and_sends_both_endpoints(
             str(requirements),
             "--roadmap-file",
             str(roadmap),
-            "--memo-file",
-            str(memo),
         ],
         recorder,
     )
@@ -366,7 +370,6 @@ def test_project_update_reads_files_and_sends_both_endpoints(
     assert documents[2] == {
         "requirements": "- [ ] R1: one\n",
         "roadmap": "## 0.4\n\n- ship\n",
-        "memo": "- machine-local note\n",
     }
     description = next(
         call
@@ -375,3 +378,104 @@ def test_project_update_reads_files_and_sends_both_endpoints(
     )
     assert description[2] == {"description": "new description"}
     assert "updated WN  Winnie" in capsys.readouterr().out
+
+
+def memo(**overrides) -> dict:
+    base = {
+        "id": "11111111-1111-4111-8111-111111111111",
+        "project_id": "WN",
+        "title": "Working context",
+        "created_at": "2026-12-15T00:00:00Z",
+        "updated_at": "2026-12-15T00:00:00Z",
+    }
+    base.update(overrides)
+    return base
+
+
+def test_memo_list_and_show(monkeypatch, capsys) -> None:
+    recorder = Recorder(
+        {
+            ("GET", "/api/v1/projects"): {"projects": [project("Winnie", "WN")]},
+            ("GET", "/api/v1/projects/WN/memos"): [memo()],
+            (
+                "GET",
+                "/api/v1/projects/WN/memos/11111111-1111-4111-8111-111111111111",
+            ): memo(body="- host-local note\n- open question"),
+        }
+    )
+    assert run(monkeypatch, ["memo", "list", "--project", "WN"], recorder) == 0
+    assert "Working context" in capsys.readouterr().out
+
+    assert (
+        run(
+            monkeypatch,
+            ["memo", "show", "--project", "WN", "11111111"],
+            recorder,
+        )
+        == 0
+    )
+    printed = capsys.readouterr().out
+    assert "host-local note" in printed
+    assert "open question" in printed
+
+
+def test_memo_add_update_and_delete(monkeypatch, tmp_path, capsys) -> None:
+    body = tmp_path / "memo.md"
+    body.write_text("- context\n", encoding="utf-8")
+    recorder = Recorder(
+        {
+            ("GET", "/api/v1/projects"): {"projects": [project("Winnie", "WN")]},
+            ("GET", "/api/v1/projects/WN/memos"): [memo()],
+            ("POST", "/api/v1/projects/WN/memos"): memo(title="New memo"),
+            ("PATCH", "/api/v1/projects/WN/memos/"): memo(title="Edited"),
+            ("DELETE", "/api/v1/projects/WN/memos/"): None,
+        }
+    )
+
+    assert (
+        run(
+            monkeypatch,
+            [
+                "memo",
+                "add",
+                "--project",
+                "WN",
+                "--title",
+                "New memo",
+                "--body-file",
+                str(body),
+            ],
+            recorder,
+        )
+        == 0
+    )
+    created = next(call for call in recorder.calls if call[0] == "POST")
+    assert created[2] == {"title": "New memo", "body": "- context\n"}
+
+    assert (
+        run(
+            monkeypatch,
+            ["memo", "update", "--project", "WN", "Working", "--title", "Edited"],
+            recorder,
+        )
+        == 0
+    )
+    patched = next(call for call in recorder.calls if call[0] == "PATCH")
+    assert patched[2] == {"title": "Edited"}
+
+    code = run(
+        monkeypatch, ["memo", "delete", "--project", "WN", "Working"], recorder
+    )
+    assert code == 1
+    assert "pass --yes" in capsys.readouterr().err
+    assert all(call[0] != "DELETE" for call in recorder.calls)
+
+    assert (
+        run(
+            monkeypatch,
+            ["memo", "delete", "--project", "WN", "Working", "--yes"],
+            recorder,
+        )
+        == 0
+    )
+    assert any(call[0] == "DELETE" for call in recorder.calls)

@@ -84,6 +84,8 @@ import type {
   ProjectComment,
   ProjectLabel,
   ProjectList,
+  ProjectMemo,
+  ProjectMemoSummary,
   ProjectTaskDetail,
   ProjectTaskPage,
   ProjectTrash,
@@ -1469,6 +1471,43 @@ export const api = {
     return request<ProjectBoard>(`/api/v1/projects/${projectId}/documents`, {
       method: 'PATCH',
       body: payload,
+    });
+  },
+
+  projectMemos(projectId: string): Promise<ProjectMemoSummary[]> {
+    return request<ProjectMemoSummary[]>(`/api/v1/projects/${projectId}/memos`);
+  },
+
+  projectMemo(projectId: string, memoId: string): Promise<ProjectMemo> {
+    return request<ProjectMemo>(
+      `/api/v1/projects/${projectId}/memos/${memoId}`,
+    );
+  },
+
+  createProjectMemo(
+    projectId: string,
+    payload: { title: string; body?: string },
+  ): Promise<ProjectMemo> {
+    return request<ProjectMemo>(`/api/v1/projects/${projectId}/memos`, {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  updateProjectMemo(
+    projectId: string,
+    memoId: string,
+    payload: { title?: string; body?: string },
+  ): Promise<ProjectMemo> {
+    return request<ProjectMemo>(
+      `/api/v1/projects/${projectId}/memos/${memoId}`,
+      { method: 'PATCH', body: payload },
+    );
+  },
+
+  deleteProjectMemo(projectId: string, memoId: string): Promise<void> {
+    return request<void>(`/api/v1/projects/${projectId}/memos/${memoId}`, {
+      method: 'DELETE',
     });
   },
 
