@@ -84,6 +84,11 @@ A recurring phone event is special: WLB gets two weeks of `[手机] [系列实�
 lines, the mirror gets **one RRULE event**, and GitPIM gets one event with
 `rrule`. The mirror excludes `系列实例` and GitPIM skips it, so the recurring
 class is not duplicated as two weeks of instances.
+
+The mirror is a **one-way projection**: a remote-only event is ignored (never
+imported as a new line), a remote edit is overwritten from WLB, and a deleted
+remote resource is recreated from the line. A CalDAV client that writes into
+`手机镜像` cannot create a second WLB line; its change is discarded.
 A new event created in the mirror is imported with the `[手机]` tag, keeping
 routing stable.
 

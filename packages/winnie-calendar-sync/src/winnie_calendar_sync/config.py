@@ -38,6 +38,10 @@ class SyncConfig:
     include_tag: str = ""
     exclude_tag: str = ""
     import_tag: str = ""
+    # A one-way collection is a projection: WLB changes are pushed, remote
+    # edits and remote-only events are ignored, and a deleted remote resource
+    # is recreated from the line instead of deleting it.
+    one_way: bool = False
     dry_run: bool = False
     approve_deletions: bool = False
 

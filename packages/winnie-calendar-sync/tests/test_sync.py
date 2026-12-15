@@ -551,3 +551,59 @@ def test_series_occurrences_stay_out_of_the_mirror(tmp_path: Path) -> None:
         assert "系列实例行" not in body
     finally:
         calendar.close()
+
+
+def test_a_one_way_collection_does_not_import_remote_only_events(
+    tmp_path: Path, calendar: FakeCalDAV
+) -> None:
+    root = tmp_path / "WLB"
+    monday = date.today() - timedelta(days=date.today().weekday())
+    write_week(root, monday, {0: [f"- [ ] `{monday:%m/%d}` 普通任务"]})
+    uid = "12121212-1212-4212-8212-121212121212"
+    item = Item(uid=uid, date=monday, summary="Ubuntu 写入镜像", all_day=True)
+    calendar.put(
+        uid,
+        build_calendar(
+            item,
+            timezone=ZoneInfo("Asia/Shanghai"),
+            default_duration_minutes=30,
+            done_policy="keep",
+        ),
+    )
+
+    report = run(make_config(root, calendar, tmp_path, one_way=True))
+
+    assert report.ok, report.errors
+    assert "Ubuntu 写入镜像" not in markdown(root)
+
+
+def test_a_one_way_collection_restores_local_edits_and_deleted_events(
+    tmp_path: Path, calendar: FakeCalDAV
+) -> None:
+    root = tmp_path / "WLB"
+    monday = date.today() - timedelta(days=date.today().weekday())
+    uid = "34343434-3434-4434-8434-343434343434"
+    write_week(
+        root,
+        monday,
+        {0: [f"- [ ] `{monday:%m/%d}` [手机] 给妈妈打电话 <!-- winnie:uid={uid} -->"]},
+    )
+    config = make_config(root, calendar, tmp_path, one_way=True)
+    run(config)
+    href, (body, etag) = next(iter(calendar.items.items()))
+
+    document = Calendar.from_ical(body)
+    document.walk("VEVENT")[0].pop("SUMMARY")
+    document.walk("VEVENT")[0].add("SUMMARY", "Ubuntu 改名")
+    calendar.put(Path(href).stem, document.to_ical(), etag=etag)
+    report = run(config)
+    assert report.ok, report.errors
+    assert "给妈妈打电话" in markdown(root)
+    assert "Ubuntu 改名" not in markdown(root)
+    assert "给妈妈打电话" in next(iter(calendar.items.values()))[0].decode()
+
+    # A remote deletion is a client mistake in a projection: recreate it.
+    calendar.items.clear()
+    report = run(config)
+    assert report.ok, report.errors
+    assert calendar.items

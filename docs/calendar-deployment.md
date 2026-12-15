@@ -203,6 +203,10 @@ apps/api/.venv/bin/python scripts/schedule-sync.py --status
   mirror excludes `系列实例` and GitPIM skips it. The series itself is written
   **once** as an RRULE event to `手机镜像` and GitPIM, so Ubuntu/GitPIM show
   one recurring entry, not two weeks of instances.
+- The mirror is **one-way**. Editing or creating an event in `手机镜像` on
+  Ubuntu does not create a WLB line; the edit is overwritten and a remote-only
+  event is ignored. This is what prevents the duplicate `给妈妈打电话` line:
+  Evolution wrote one into the mirror, and the old bridge imported it.
 - The import is one-way: the phone snapshot wins. The resulting WLB lines are
   tagged `[手机]` and only go to `手机镜像`.
 
@@ -306,6 +310,7 @@ GitPIM uses a separate `gpk_` key: update `主机/eqr/gitpim-api`, rebuild
 | Every update returns `412` | The ETag was quoted twice; fixed in `caldav.py` (2026-12-13). Update the checkout |
 | Alarms fire at the wrong hour | Absolute UTC triggers were misread by DAVx⁵; use the relative `-PT4H`/`PT9H` triggers already in `ics.py` |
 | Same event twice on a phone | The phone selected `手机镜像`; unselect it. Phones keep only `WLB 计划` |
+| Two WLB lines for one event | One is the phone snapshot, the other came from a client writing into `手机镜像`; the mirror is one-way now, so delete the extra line and its mirror event |
 | Phone-local time is 8 hours early | `phone_calendar_events` stores UTC; the importer converts to the row timezone. Update the checkout after 2026-12-14 |
 | Editing a phone-local time left the old line | The phone deletion guard was inverted; fixed 2026-12-14. Re-run the importer; a stale batch above the guard needs one `--approve-deletions` |
 | Ubuntu has no `手机镜像` | GOA refresh; otherwise add the CalDAV calendar URL from §6 |

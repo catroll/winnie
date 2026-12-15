@@ -105,6 +105,9 @@ def main() -> int:
                     # Expanded phone-series occurrences are WLB-only; the
                     # mirror carries one RRULE event for the series.
                     exclude_tag="系列实例",
+                    # The mirror is a read-only projection: a client writing
+                    # into it must never create a second WLB line.
+                    one_way=True,
                 ),
             )
         )

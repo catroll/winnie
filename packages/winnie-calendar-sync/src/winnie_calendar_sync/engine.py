@@ -232,7 +232,8 @@ class Engine:
             elif local:
                 self._create_remote(local.item, report)
             elif remote:
-                self._import_remote(remote, report)
+                if not self.config.one_way:
+                    self._import_remote(remote, report)
             return
 
         base = Item.from_dict(json.loads(row["base"]))
@@ -246,9 +247,29 @@ class Engine:
             if row is not None and row["href"] in self._unreadable:
                 report.skipped += 1
                 return
+            if self.config.one_way:
+                # A projection ignores a remote deletion: recreate the event
+                # from the line rather than deleting the owner's plan.
+                self._create_remote(local.item, report)
+                return
             deletions.append(Deletion(kind="calendar", uid=uid, local=local))
             return
         assert local is not None and remote is not None
+
+        if self.config.one_way:
+            if _same(local.item, remote.item):
+                self._remember(local.item, remote, report)
+            else:
+                etag = self._update_remote(local.item, remote, report)
+                if not self.config.dry_run:
+                    self.state.save(
+                        local.item.uid,
+                        href=remote.href,
+                        etag=etag or remote.etag,
+                        base=local.item,
+                    )
+                report.pushed += 1
+            return
 
         if _same(local.item, remote.item):
             self._remember(local.item, remote, report)
