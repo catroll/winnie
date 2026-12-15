@@ -13,7 +13,7 @@ WLB Markdown (source of truth)
   │  schedule-sync (every 60 s, main + mirror)
   ├── Radicale /winnie/wlb/   "WLB 计划"  ── DAVx⁵ phone (only this one)
   │                                      └─ GOA/Evolution Ubuntu (both)
-  ├── Radicale /winnie/phone/ "手机镜像"  ── Ubuntu / other computers (read-only)
+  ├── Radicale /winnie/phone/ "手机镜像 · NAM-AL00"  ── Ubuntu / other computers (read-only)
   │        ▲ phone-local snapshot (phone_calendar_events, [手机] lines)
   └── GitPIM personal/work/family (every 5 min, two-way via HTTP API)
 
@@ -23,13 +23,22 @@ phone local "我的日历" ── Winnie app snapshot ──► WLB [手机] lin
 | Endpoint | Sees | Does not see |
 |---|---|---|
 | WLB / Winnie console | the Markdown tree | — |
-| Phone DAVx⁵ | `WLB 计划` | `手机镜像` (avoids a second copy of the local event) |
+| Phone DAVx⁵ | `WLB 计划`; a spare phone also the mirror | `手机镜像` is not selected on the phone whose local calendar feeds it (avoids a second copy of the local event) |
 | Ubuntu GOA | `WLB 计划` + `手机镜像` | — |
 | Another computer | both collections (recommended) | — |
 | GitPIM | all active day items, all three calendars | `手机镜像` as a separate thing; the same lines are exported to `work`/tagged calendar |
 
 The phone keeps exactly one copy of each event: local events stay in `Phone`,
-everything else arrives in `WLB 计划`, and `手机镜像` is not selected there.
+everything else arrives in `WLB 计划`. A phone whose local calendar is the
+snapshot source must not select the mirror either, or the same event appears
+twice; a phone with no local calendar data may select both.
+
+The mirror is a projection of **one** phone, fixed by `WINNIE_PHONE_DEVICE`, so
+its display name carries that phone's model: `手机镜像 · NAM-AL00` (the path
+stays `/winnie/phone/`). Never leave it as the bare `手机镜像` once more than
+one handset exists — a reader cannot tell whose events it holds. Giving each
+phone its own collection is WN-26; until then a second handset's local calendar
+must not be imported.
 
 ## 2. Component inventory
 
@@ -112,7 +121,7 @@ make calendar-check
 - `/winnie/` (principal home)
 - `/winnie/wlb/` → display name `WLB 计划`
 - `/winnie/contacts/` → `个人通讯录` (CardDAV)
-- `/winnie/phone/` → `手机镜像`
+- `/winnie/phone/` → `手机镜像 · NAM-AL00`
 
 If the remote relay already exists, `provision` is optional; `ARGS=check` is the
 safe command. The tunnel unit is `winnie-cal-tunnel.service`; the public path is
@@ -207,6 +216,10 @@ apps/api/.venv/bin/python scripts/schedule-sync.py --status
   Ubuntu does not create a WLB line; the edit is overwritten and a remote-only
   event is ignored. This is what prevents the duplicate `给妈妈打电话` line:
   Evolution wrote one into the mirror, and the old bridge imported it.
+- The display name names the source phone (`手机镜像 · NAM-AL00`, set with a
+  `PROPPATCH` on the collection; the bridge never renames an existing
+  collection). A second handset's local calendar is **not** imported until
+  WN-26 gives it a collection of its own.
 - The import is one-way: the phone snapshot wins. The resulting WLB lines are
   tagged `[手机]` and only go to `手机镜像`.
 
@@ -225,14 +238,19 @@ after the first `[手机]` import.
 
 ## 5. Add a phone
 
-1. Install DAVx⁵ 4.5.x and the Winnie app.
+1. Install DAVx⁵ and the Winnie app. Use the build the working phone runs
+   (`com.cozyla.davx`, from the AppGallery); the F-Droid
+   `at.bitfire.davdroid` 4.5.22 build re-creates a local calendar on every pass
+   on TAS-AL00 and never syncs — see `calendar-activation.md` §10.8.
 2. Grant DAVx⁵ `READ_CALENDAR`, `WRITE_CALENDAR`, `READ_CONTACTS`,
    `WRITE_CONTACTS` **before** adding the account. A missing write permission
    shows as "account works but no calendar".
 3. Add account: URL `https://www.markjour.com/winnie-dav/`, user `winnie`,
-   password from the vault, select **only `WLB 计划`**. Do not select
-   `手机镜像` on a phone that has the local calendar, or the same event appears
-   twice.
+   password from the vault. A phone whose local calendar is the snapshot
+   source selects **only `WLB 计划`**; any other phone may also select the
+   mirror (`手机镜像 · NAM-AL00`), which shows the source phone's local events.
+   Selecting the mirror on the source phone itself duplicates every local
+   event.
 4. Sync interval 15 min; set DAVx⁵ and Winnie to unrestricted battery /
    manual app launch on Huawei ROMs.
 5. Verify the local calendar row:
@@ -309,7 +327,7 @@ GitPIM uses a separate `gpk_` key: update `主机/eqr/gitpim-api`, rebuild
 | Calendar row absent in CalendarContract | DAVx⁵ creates it on its first calendar sync, not at account creation |
 | Every update returns `412` | The ETag was quoted twice; fixed in `caldav.py` (2026-12-13). Update the checkout |
 | Alarms fire at the wrong hour | Absolute UTC triggers were misread by DAVx⁵; use the relative `-PT4H`/`PT9H` triggers already in `ics.py` |
-| Same event twice on a phone | The phone selected `手机镜像`; unselect it. Phones keep only `WLB 计划` |
+| Same event twice on a phone | The source phone selected `手机镜像`; unselect it. A phone needs the mirror only when it has no local calendar data of its own |
 | Two WLB lines for one event | One is the phone snapshot, the other came from a client writing into `手机镜像`; the mirror is one-way now, so delete the extra line and its mirror event |
 | Phone-local time is 8 hours early | `phone_calendar_events` stores UTC; the importer converts to the row timezone. Update the checkout after 2026-12-14 |
 | Editing a phone-local time left the old line | The phone deletion guard was inverted; fixed 2026-12-14. Re-run the importer; a stale batch above the guard needs one `--approve-deletions` |
@@ -327,7 +345,7 @@ GitPIM uses a separate `gpk_` key: update `主机/eqr/gitpim-api`, rebuild
 - [ ] `make calendar-status` is healthy; units match git.
 - [ ] `schedule-sync.py --status` shows main and mirror reachable.
 - [ ] `pim-sync.py` says `in sync` for the window.
-- [ ] Phone: `WLB 计划` exists, `手机镜像` is absent, one copy of each event.
+- [ ] Phone: `WLB 计划` exists; the mirror is absent on the source phone and one copy of each event remains.
 - [ ] Ubuntu: both collections visible; `手机镜像` is not edited.
 - [ ] Create/edit/delete one event in each direction; verify no duplicates
       (`title + dtstart`).

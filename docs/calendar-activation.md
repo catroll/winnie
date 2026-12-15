@@ -302,6 +302,42 @@ behaviour.
 - The system calendar can hide an empty calendar. A missing calendar in the
   app is not proof the account failed; check `CalendarContract` first.
 
+### 10.8 The F-Droid build loops on the spare phone (2026-12-15)
+
+**Symptom.** On the second handset (TAS-AL00, HarmonyOS 12) the F-Droid build
+`at.bitfire.davdroid 4.5.22-ose` added the account, listed both collections,
+and never synced a single event. Instead every collection refresh inserted
+**another** `WLB 计划` row into `CalendarContract.Calendars`; the row count grew
+from 0 to 8 across a reboot, all rows carried the same `_sync_id=3` and
+different colours, and `/winnie/wlb/` never saw a calendar-query — Radicale only
+logged repeated `PROPFIND /` and `PROPFIND /winnie/` discovery.
+
+**What was ruled out, in order.** `READ/WRITE_CALENDAR` and
+`READ/WRITE_CONTACTS` were granted before the account was added; the base URL and
+password were verified against `/winnie/` with a `PROPFIND` (207, both
+collections listed); data saver was disabled for the app
+(`cmd netpolicy add restrict-background-whitelist 10201`) and Doze was
+whitelisted (`cmd deviceidle whitelist +at.bitfire.davdroid`); a clean
+`pm clear` + fresh account creation behaved the same; deleting the duplicate
+rows and syncing again re-created them; a reboot did not stop it.
+
+**Reading.** The duplicate rows are created during collection refresh, and the
+calendar sync itself never starts, so the failure is in DAVx⁵'s own
+collection↔local-calendar mapping on this ROM — not in credentials, permissions,
+network or Radicale. The same server works with the AppGallery build
+`com.cozyla.davx` on NAM-AL00, which is why the fix is to use that build.
+
+**State left behind.** The app, its account and every `WLB 计划` row were
+removed; the phone is back to its four original calendars. The APK is cached at
+`.tmp/apk/at.bitfire.davdroid_405220004.apk` (sha256 verified against the
+F-Droid index).
+
+**Next attempt.** Install DAVx⁵ from the AppGallery (the build the other phone
+runs) and add the account with the values in §5 of the deployment runbook; if
+it repeats, try ICSx⁵
+against the read-only collection export (`GET /winnie/wlb/` returns the whole
+collection as `text/calendar` with Basic auth).
+
 ## 11. Editing rules across the five stores
 
 A change is propagated only when the item looks like a calendar entry to the
