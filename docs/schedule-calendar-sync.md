@@ -1,9 +1,12 @@
 # Three-way schedule sync: Markdown, phone and Ubuntu
 
 Status: deployed and running. The bridge writes two collections (`WLB 计划`
-and the phone mirror `手机镜像`), the phone and Ubuntu are connected, GitPIM
+and the phone mirror `手机镜像`), Ubuntu is connected over CalDAV, GitPIM
 syncs two-way on a five-minute timer, and the daily backup covers every state
-dir. Last updated: 2026-12-14.
+dir. Last updated: 2026-12-15. **The phone is no longer a CalDAV client**:
+DAVx⁵ was replaced by an on-demand sync between the app and the host, designed
+in [phone-calendar-sync.md](./phone-calendar-sync.md). The sections below
+describe the bridge, which is unchanged.
 
 Redeploy runbook: [calendar-deployment.md](./calendar-deployment.md).
 
@@ -33,8 +36,8 @@ schedule.
 ## 2. Architecture
 
 ```
-Android (DAVx⁵) ──CalDAV/CardDAV/HTTPS──┐
-Ubuntu (GOA/Evolution) ──CalDAV/CardDAV──┤
+Android (Winnie app) ──HTTPS, on demand──► Winnie API ──┐
+Ubuntu (GOA/Evolution) ──CalDAV/CardDAV────────────────┤
                                 │  https://www.markjour.com/winnie-dav/
                                 ▼
                     nginx on woodyhosted01 (TLS, ICP-filed)
@@ -54,19 +57,20 @@ Ubuntu (GOA/Evolution) ──CalDAV/CardDAV──┤
 - **Radicale** is the shared store. It authenticates, authorizes, stores and
   serves iCalendar and vCard; it has no merge logic. Version 3.9.2, pinned,
   GPLv3, run as a separate process.
-- **Phone and Ubuntu are ordinary CalDAV clients.** DAVx⁵ adds a local calendar
-  account on Android; GNOME Online Accounts (or Evolution) adds one on Ubuntu.
-  The public URL is the same for both.
+- **Ubuntu is an ordinary CalDAV client.** GNOME Online Accounts (or Evolution)
+  adds an account at the public URL. The phone is not a CalDAV client any more:
+  the Winnie app posts its calendar rows to the API, which diffs them against
+  this collection and returns the operations the app applies.
 - **The bridge** is the only component that understands Markdown. It maps the
   dedicated collection to week-file lines, reconciles by a stable UID, and
   enforces the guards.
 - **The home host has no public CalDAV port.** The only listener is loopback;
   the relay is an SSH remote forward, and the key may only open
   `127.0.0.1:15232` on the remote, with no shell.
-- **The existing Android app remains a reader.** It uploads DAVx⁵ calendars as
-  `CalendarContract` rows, so the assistant gains read access for free. Its
-  `calendar.create` command still writes to the phone's default calendar, not
-  this collection.
+- **The Android app is the phone client.** It still uploads `CalendarContract`
+  rows for the assistant, and its `calendar.create` command still writes to the
+  phone's default calendar; the managed `WLB 计划` calendar is synced only when
+  the owner presses the sync button.
 
 ### Why not a vendor calendar
 
@@ -79,7 +83,7 @@ design keeps the data on the home host and uses the already-filed domain.
 
 A second collection, `/winnie/phone/` (`手机镜像`), carries the phone-local
 calendar. Items tagged `[手机]` are excluded from `WLB 计划` and published
-there; the phone's DAVx⁵ does not select it, so the same phone keeps one copy.
+there; the app never reads it, so the same phone keeps one copy.
 A recurring phone event is special: WLB gets two weeks of `[手机] [系列实例]`
 lines, the mirror gets **one RRULE event**, and GitPIM gets one event with
 `rrule`. The mirror excludes `系列实例` and GitPIM skips it, so the recurring
@@ -362,16 +366,15 @@ apps/api/.venv/bin/python scripts/schedule-sync.py --status
 
 ### Clients
 
-Phone (DAVx⁵ 4.5.x, F-Droid or Play):
+Phone (Winnie app, on demand):
 
-1. Add an account with URL `https://www.markjour.com/winnie-dav/`, the user
-   `winnie` and the generated password.
-2. Select `WLB 计划`; if contact sync is wanted, also select `个人通讯录`. Set
-   the sync interval to 15 minutes and allow DAVx⁵ to wake through battery
-   optimization.
-3. The system calendar shows a local `WLB 计划` calendar; editing an event
-   syncs back. Check that the ROM's vendor sync does not upload other accounts'
-   calendars.
+1. Install the app and grant the Calendar and Contacts scopes.
+2. Account → *Calendar & contacts sync* → *Sync now*: the app creates the local
+   `WLB 计划` calendar, posts its rows, applies the returned operations and then
+   exports the contact snapshot.
+3. There is no account, no sync interval and no background sync. See
+   [calendar-deployment.md](./calendar-deployment.md) §5 and
+   [phone-calendar-sync.md](./phone-calendar-sync.md).
 
 Ubuntu (GNOME 50 / GOA 3.58):
 

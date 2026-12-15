@@ -18,7 +18,7 @@ peer that can edit the same fields.
 
 ```text
 WLB Markdown ([日程])
-   ├── winnie-calendar-sync → Radicale → DAVx⁵ / Evolution
+   ├── winnie-calendar-sync → Radicale → Winnie app (on demand) / Evolution
    └── winnie-pim-sync     → GitPIM HTTP API → web / CLI / TUI / MCP
 ```
 

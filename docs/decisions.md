@@ -3118,6 +3118,55 @@ password now exposes contacts as well as events.
 the address book; test vCard `PUT` 201, `GET` with `UID`/`FN`/`TEL`, `DELETE`
 200; the calendar path still answers.
 
+## The phone syncs on demand, through the host, not through DAVx⁵ (2026-12-15)
+
+**Decision.** DAVx⁵ is removed from the phone. The Winnie app posts its
+`WLB 计划` rows to `POST /api/v1/phone/devices/{id}/calendar-sync`, applies the
+create/update/delete operations the host returns, and calls `contacts-sync` to
+publish the contact snapshot as vCards in `个人通讯录`. Radicale stays, because
+Ubuntu still speaks CalDAV, and the Markdown bridge is unchanged. The contract
+is [phone-calendar-sync.md](./phone-calendar-sync.md).
+
+**Why.** The owner only wants a sync when he asks for one. Without background
+sync there is no reason to register an Android account or a sync adapter, which
+is where most of DAVx⁵'s complexity lives. Moving the protocol, the UID map and
+the conflict policy to the host reuses the tested `winnie-calendar-sync` code
+and keeps the phone a dumb executor; the CalDAV password never reaches the
+phone.
+
+**Rejected: rewriting DAVx⁵ inside the app.** The Android pieces (account, sync
+adapter, provider writes) are only a small part; the expensive part is
+iCalendar semantics (recurrence, timezones, alarms) and reconciliation, which
+the host already implements and tests. Owning them in Kotlin means weeks of work
+whose bugs corrupt the owner's real calendar.
+
+**Rejected: the host acting as a CalDAV client for the phone.** It would add a
+second CalDAV client and make the phone depend on Radicale's availability. The
+sync reads and writes the same collection through the existing client, so only
+the diff is new.
+
+**Contacts are one way in v1.** The snapshot already covers name, phones,
+emails, organisation and birthday. Writing the system address book would need
+raw-contact management and provider aggregation — the part that would actually
+reimplement DAVx⁵ — so the phone stays authoritative and desktop edits stay in
+Radicale.
+
+**Guards.** An empty snapshot, more than 10 deletions, or more than 20 % of at
+least 10 linked events hold every deletion and restore the phone instead. A lost
+app-side UID map is reconciled by event id, then by content signature, never by
+creating a second copy.
+
+**Security and cost.** The phone no longer stores the CalDAV password or reaches
+the public DAV path; the host keeps the credential in the vault and
+`apps/api/.env`. No paid call and no new timer: the action runs once, in the
+foreground, and ends.
+
+**Verified.** The calendar diff runs in tests (create, phone edit, remote edit,
+both-changed conflict, phone deletion, empty-snapshot guard, lost UID map,
+all-day, recurrence) and a read-only run against the live collection parsed all
+29 events with no errors; the contacts export has 16 tests. The app build and the
+on-phone round trip are recorded in [calendar-deployment.md](./calendar-deployment.md) §5.
+
 ## Deployments behind the tinyauth gate (2026-11-18, corrected 2026-11-19)
 
 The console and the phone API sit behind Caddy's `forward_auth`, which turns a

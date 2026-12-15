@@ -7,6 +7,11 @@ The design, field ownership and guards are in
 [calendar-deployment.md](./calendar-deployment.md). This file is only what to
 do and what to observe.
 
+> 2026-12-15: the phone client described below (DAVx⁵) was replaced by the
+> Winnie app's on-demand sync ([phone-calendar-sync.md](./phone-calendar-sync.md)).
+> The DAVx⁵ sections stay as the incident record; the deployment steps for a new
+> phone are in [calendar-deployment.md](./calendar-deployment.md) §5.
+
 ## 1. Where it stands (2026-12-13)
 
 | Check | Result |
