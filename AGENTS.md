@@ -111,12 +111,14 @@ make senses-service-check   # diff the installed unit against git; non-zero exit
 Requirements, execution status and project-specific lessons go on the Winnie
 board, not into this file or a scratch note. Before starting or handing off
 work, read `eqr-task list --open --project WN` and `eqr-task project show WN`;
-after a change, update the task and the project's `requirements` / `roadmap` /
-`lessons` through `eqr-task project update`. Memos are a separate document list
-for working context that cannot live in this repository — add one on your own
-initiative with `eqr-task memo add`, never with secrets in it. The console shows
-the four bodies and the memo list on the project page; the complete feature
-reference is `docs/projects.md` and the `eqr-task` skill.
+after a change, update the task and the project's `requirements` / `roadmap`
+through `eqr-task project update`. Project lessons are files too: add one with
+`eqr-task lesson add` (`YYYYMMDD-<slug>`), not to this file or `docs/lessons/`.
+Memos are a separate document list for working context that cannot live in this
+repository — add one on your own initiative with `eqr-task memo add`, never with
+secrets in it. The console shows the three bodies, the lesson files and the memo
+list on the project page; the complete feature reference is `docs/projects.md`
+and the `eqr-task` skill.
 
 ## Other sessions edit this checkout at the same time
 

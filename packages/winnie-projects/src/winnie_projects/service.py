@@ -33,6 +33,7 @@ from sqlalchemy.orm import defer
 from winnie_projects.models import (
     Label,
     Project,
+    ProjectLesson,
     ProjectMemo,
     Task,
     TaskAlias,
@@ -56,6 +57,10 @@ from winnie_projects.schemas import (
     LabelCreate,
     LabelUpdate,
     LabelView,
+    LessonCreate,
+    LessonSummary,
+    LessonUpdate,
+    LessonView,
     MemoCreate,
     MemoSummary,
     MemoUpdate,
@@ -117,7 +122,24 @@ def _documents_view(row: Project) -> ProjectDocuments:
     return ProjectDocuments(
         requirements=row.requirements,
         roadmap=row.roadmap,
-        lessons=row.lessons,
+    )
+
+
+def _lesson_summary(row: ProjectLesson) -> LessonSummary:
+    return LessonSummary(
+        id=str(row.id),
+        project_id=str(row.project_id),
+        slug=row.slug,
+        title=row.title,
+        created_at=iso_utc(row.created_at),
+        updated_at=iso_utc(row.updated_at),
+    )
+
+
+def _lesson_view(row: ProjectLesson) -> LessonView:
+    return LessonView(
+        **_lesson_summary(row).model_dump(),
+        body=row.body,
     )
 
 
@@ -227,7 +249,6 @@ class ProjectService:
             stmt = select(Project).options(
                 defer(Project.requirements),
                 defer(Project.roadmap),
-                defer(Project.lessons),
             ).where(Project.user_id == user_id)
             if status:
                 stmt = stmt.where(Project.status == status)
@@ -342,10 +363,10 @@ class ProjectService:
             }
             if not data:
                 raise ProjectInvalid(
-                    "nothing to update; send requirements, roadmap or lessons"
+                    "nothing to update; send requirements or roadmap"
                 )
             changed = False
-            for field in ("requirements", "roadmap", "lessons"):
+            for field in ("requirements", "roadmap"):
                 if field in data and getattr(row, field) != data[field]:
                     setattr(row, field, data[field])
                     changed = True
@@ -386,6 +407,99 @@ class ProjectService:
             await session.execute(
                 delete(ProjectMemo).where(ProjectMemo.project_id == row.id)
             )
+            await session.execute(
+                delete(ProjectLesson).where(ProjectLesson.project_id == row.id)
+            )
+            await session.delete(row)
+            await session.commit()
+
+    # -- lessons ----------------------------------------------------------
+
+    async def list_lessons(
+        self, user_id: str, project_id: uuid.UUID
+    ) -> list[LessonSummary]:
+        async with self.session_factory() as session:
+            project = await self._project(session, user_id, project_id)
+            rows = await session.scalars(
+                select(ProjectLesson)
+                .where(
+                    ProjectLesson.project_id == project.id,
+                    ProjectLesson.user_id == user_id,
+                )
+                .order_by(ProjectLesson.slug.desc())
+            )
+            return [_lesson_summary(row) for row in rows]
+
+    async def lesson(
+        self, user_id: str, project_id: uuid.UUID, lesson_id: uuid.UUID
+    ) -> LessonView:
+        async with self.session_factory() as session:
+            return _lesson_view(
+                await self._lesson(session, user_id, project_id, lesson_id)
+            )
+
+    async def create_lesson(
+        self, user_id: str, project_id: uuid.UUID, payload: LessonCreate
+    ) -> LessonView:
+        async with self.session_factory() as session:
+            project = await self._project(session, user_id, project_id)
+            existing = await session.scalar(
+                select(ProjectLesson.id).where(
+                    ProjectLesson.project_id == project.id,
+                    func.lower(ProjectLesson.slug) == payload.slug.lower(),
+                )
+            )
+            if existing is not None:
+                raise ProjectInvalid(
+                    f"a lesson with slug {payload.slug!r} already exists"
+                )
+            now = utcnow()
+            row = ProjectLesson(
+                project_id=project.id,
+                user_id=user_id,
+                slug=payload.slug,
+                title=payload.title,
+                body=payload.body,
+                created_at=now,
+                updated_at=now,
+            )
+            session.add(row)
+            await session.commit()
+            await session.refresh(row)
+            return _lesson_view(row)
+
+    async def update_lesson(
+        self,
+        user_id: str,
+        project_id: uuid.UUID,
+        lesson_id: uuid.UUID,
+        payload: LessonUpdate,
+    ) -> LessonView:
+        async with self.session_factory() as session:
+            row = await self._lesson(session, user_id, project_id, lesson_id)
+            data = {
+                key: value
+                for key, value in payload.model_dump(exclude_unset=True).items()
+                if value is not None
+            }
+            if not data:
+                raise ProjectInvalid("nothing to update; send a title or a body")
+            changed = False
+            for field in ("title", "body"):
+                if field in data and getattr(row, field) != data[field]:
+                    setattr(row, field, data[field])
+                    changed = True
+            if changed:
+                row.updated_at = utcnow()
+                await session.commit()
+                await session.refresh(row)
+            return _lesson_view(row)
+
+    async def delete_lesson(
+        self, user_id: str, project_id: uuid.UUID, lesson_id: uuid.UUID
+    ) -> None:
+        async with self.session_factory() as session:
+            row = await self._lesson(session, user_id, project_id, lesson_id)
             await session.delete(row)
             await session.commit()
 
@@ -1233,9 +1347,20 @@ class ProjectService:
                 )
             )
         )
+        lesson_rows = list(
+            await session.scalars(
+                select(ProjectLesson)
+                .where(
+                    ProjectLesson.project_id == project.id,
+                    ProjectLesson.user_id == project.user_id,
+                )
+                .order_by(ProjectLesson.slug.desc())
+            )
+        )
         return Board(
             project=_project_view(project),
             documents=_documents_view(project),
+            lessons=[_lesson_summary(row) for row in lesson_rows],
             memos=[_memo_summary(row) for row in memo_rows],
             groups=[_group_view(group, by_group.get(group.id, [])) for group in groups],
             backlog=backlog,
@@ -1286,6 +1411,24 @@ class ProjectService:
         )
         if row is None:
             raise ProjectNotFound("memo not found")
+        return row
+
+    async def _lesson(
+        self,
+        session: AsyncSession,
+        user_id: str,
+        project_id: uuid.UUID,
+        lesson_id: uuid.UUID,
+    ) -> ProjectLesson:
+        row = await session.scalar(
+            select(ProjectLesson).where(
+                ProjectLesson.id == lesson_id,
+                ProjectLesson.project_id == project_id,
+                ProjectLesson.user_id == user_id,
+            )
+        )
+        if row is None:
+            raise ProjectNotFound("lesson not found")
         return row
 
     async def _task(

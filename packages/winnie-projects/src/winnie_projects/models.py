@@ -7,11 +7,11 @@ agree. ``user_id`` is copied onto every row so a query can enforce ownership
 without a join.
 
 A project also carries its own Markdown: a description, the requirements
-checklist, the roadmap and the project-specific lessons. They are columns rather
-than a document table because the set is fixed; ``content_updated_at`` is
-separate from ``updated_at`` so a task edit does not make a stale plan look
-current. Memos are different: there can be many, each an independent document,
-so they live in ``project_memos`` and the console shows them as a list.
+checklist and the roadmap. They are columns rather than a document table because
+the set is fixed; ``content_updated_at`` is separate from ``updated_at`` so a
+task edit does not make a stale plan look current. Lessons and memos are
+different: there can be many, each an independent document, so they live in
+``project_lessons`` and ``project_memos`` and the console shows them as lists.
 
 Three shapes exist so the board can replace a separate task server:
 
@@ -103,12 +103,11 @@ class Project(Base):
     # The project's own Markdown. Rendered on the project page, never inserted
     # as HTML, so a tag in an imported description stays visible text.
     description: Mapped[str] = mapped_column(Text, default="")
-    # The three living documents an agent updates as work lands. Requirements
-    # hold the checklist, roadmap the plan and progress narrative, lessons only
-    # what this project itself taught (global lessons stay in ~/.agents).
+    # The two living documents beside the description. Requirements holds the
+    # checklist, roadmap the plan and progress narrative. Project-specific
+    # lessons are separate files, like ~/.agents/lessons.
     requirements: Mapped[str] = mapped_column(Text, default="")
     roadmap: Mapped[str] = mapped_column(Text, default="")
-    lessons: Mapped[str] = mapped_column(Text, default="")
     # general | software. Software is a label: groups are shown as versions.
     kind: Mapped[str] = mapped_column(String(16), default="general")
     # active | paused | done | archived
@@ -146,6 +145,37 @@ class ProjectMemo(Base):
         Uuid, ForeignKey("projects.id", ondelete="CASCADE")
     )
     user_id: Mapped[str] = mapped_column(String(128))
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)
+
+
+class ProjectLesson(Base):
+    """One project lesson file.
+
+    The shape mirrors ``~/.agents/lessons``: one lesson per file, a filename
+    (``YYYYMMDD-<slug>.md`` shown as ``slug`` + ``.md``) that does not change,
+    a title, and the full Markdown body. Global lessons stay in
+    ``~/.agents/lessons``; these are the ones that belong to one project.
+    """
+
+    __tablename__ = "project_lessons"
+    __table_args__ = (
+        UniqueConstraint(
+            "project_id", "slug", name="uq_project_lessons_project_slug"
+        ),
+        Index("ix_project_lessons_user", "user_id"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("projects.id", ondelete="CASCADE")
+    )
+    user_id: Mapped[str] = mapped_column(String(128))
+    # The file stem; the displayed file name is ``<slug>.md``. Never reused
+    # inside a project, because a lesson may be quoted by its file name.
+    slug: Mapped[str] = mapped_column(String(120))
     title: Mapped[str] = mapped_column(String(200))
     body: Mapped[str] = mapped_column(Text, default="")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow)

@@ -34,6 +34,10 @@ from winnie_projects.schemas import (
     LabelList,
     LabelUpdate,
     LabelView,
+    LessonCreate,
+    LessonSummary,
+    LessonUpdate,
+    LessonView,
     MemoCreate,
     MemoSummary,
     MemoUpdate,
@@ -153,6 +157,76 @@ async def update_project_documents(
         return await get_service(request).update_documents(
             user_id, project_id, payload
         )
+    except ProjectError as exc:
+        raise _http_error(exc) from exc
+
+
+# -- lessons --------------------------------------------------------------
+
+
+@projects.get("/{project_id}/lessons")
+async def list_lessons(
+    request: Request,
+    project_id: uuid.UUID,
+    user_id: str = Depends(get_user_id),
+) -> list[LessonSummary]:
+    try:
+        return await get_service(request).list_lessons(user_id, project_id)
+    except ProjectError as exc:
+        raise _http_error(exc) from exc
+
+
+@projects.post("/{project_id}/lessons", status_code=201)
+async def create_lesson(
+    request: Request,
+    project_id: uuid.UUID,
+    payload: LessonCreate,
+    user_id: str = Depends(get_user_id),
+) -> LessonView:
+    try:
+        return await get_service(request).create_lesson(user_id, project_id, payload)
+    except ProjectError as exc:
+        raise _http_error(exc) from exc
+
+
+@projects.get("/{project_id}/lessons/{lesson_id}")
+async def read_lesson(
+    request: Request,
+    project_id: uuid.UUID,
+    lesson_id: uuid.UUID,
+    user_id: str = Depends(get_user_id),
+) -> LessonView:
+    try:
+        return await get_service(request).lesson(user_id, project_id, lesson_id)
+    except ProjectError as exc:
+        raise _http_error(exc) from exc
+
+
+@projects.patch("/{project_id}/lessons/{lesson_id}")
+async def update_lesson(
+    request: Request,
+    project_id: uuid.UUID,
+    lesson_id: uuid.UUID,
+    payload: LessonUpdate,
+    user_id: str = Depends(get_user_id),
+) -> LessonView:
+    try:
+        return await get_service(request).update_lesson(
+            user_id, project_id, lesson_id, payload
+        )
+    except ProjectError as exc:
+        raise _http_error(exc) from exc
+
+
+@projects.delete("/{project_id}/lessons/{lesson_id}", status_code=204)
+async def delete_lesson(
+    request: Request,
+    project_id: uuid.UUID,
+    lesson_id: uuid.UUID,
+    user_id: str = Depends(get_user_id),
+) -> None:
+    try:
+        await get_service(request).delete_lesson(user_id, project_id, lesson_id)
     except ProjectError as exc:
         raise _http_error(exc) from exc
 

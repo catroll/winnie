@@ -85,14 +85,18 @@ def test_upgrade_creates_expected_schema(migrated_database) -> None:
         "description",
         "requirements",
         "roadmap",
-        "lessons",
         "content_updated_at",
     } <= project_columns
     assert "summary" not in project_columns
     assert "memo" not in project_columns
+    assert "lessons" not in project_columns
     assert "project_memos" in tables
     assert {"title", "body", "project_id", "user_id"} <= _columns(
         db_path, "project_memos"
+    )
+    assert "project_lessons" in tables
+    assert {"slug", "title", "body", "project_id", "user_id"} <= _columns(
+        db_path, "project_lessons"
     )
 
 

@@ -35,6 +35,9 @@ Priority = Literal["P0", "P1", "P2", "P3", "none"]
 # A key prefix is what a person types; keep it to letters and digits so it can
 # never be confused with the separator, and short enough to stay scannable.
 IDENTIFIER_PATTERN = re.compile(r"^[A-Z0-9]{1,8}$")
+# The stem of a lesson file. The console shows ``<slug>.md``; the files in
+# ~/.agents/lessons follow the same ASCII shape.
+LESSON_SLUG_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,119}$")
 
 
 def _required_text(value: str, field: str) -> str:
@@ -52,6 +55,18 @@ def _identifier(value: str | None) -> str | None:
         return None
     if IDENTIFIER_PATTERN.fullmatch(text) is None:
         raise ValueError("identifier must be 1-8 letters or digits")
+    return text
+
+
+def _lesson_slug(value: str) -> str:
+    text = value.strip()
+    if text.lower().endswith(".md"):
+        text = text[:-3]
+    if LESSON_SLUG_PATTERN.fullmatch(text) is None:
+        raise ValueError(
+            "slug must be a file stem of letters, digits, dot, dash or "
+            "underscore (at most 120)"
+        )
     return text
 
 
@@ -120,9 +135,8 @@ class DocumentUpdate(BaseModel):
 
     requirements: str | None = Field(default=None, max_length=50000)
     roadmap: str | None = Field(default=None, max_length=50000)
-    lessons: str | None = Field(default=None, max_length=50000)
 
-    @field_validator("requirements", "roadmap", "lessons")
+    @field_validator("requirements", "roadmap")
     @classmethod
     def strip_body(cls, value: str | None) -> str | None:
         if value is None:
@@ -435,17 +449,78 @@ class ProjectList(BaseModel):
 
 
 class ProjectDocuments(BaseModel):
-    """The three Markdown documents an agent maintains beside the board.
+    """The two Markdown bodies beside the description.
 
     Requirements is the checklist (``- [ ]`` items), roadmap is the plan and
-    the narrative of what has shipped, lessons is what this project itself
-    taught. They travel with the board so one read gives a new agent the plan;
-    memos travel separately as a list of their own documents.
+    the narrative of what has shipped. Lessons and memos travel separately as
+    lists of their own documents.
     """
 
     requirements: str = ""
     roadmap: str = ""
-    lessons: str = ""
+
+
+class LessonCreate(BaseModel):
+    """A new lesson file: a file stem, a title and the Markdown body."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    slug: str = Field(min_length=1, max_length=120)
+    title: str = Field(min_length=1, max_length=200)
+    body: str = Field(default="", max_length=50000)
+
+    @field_validator("slug")
+    @classmethod
+    def normalize_slug(cls, value: str) -> str:
+        return _lesson_slug(value)
+
+    @field_validator("title")
+    @classmethod
+    def strip_title(cls, value: str) -> str:
+        return _required_text(value, "title")
+
+    @field_validator("body")
+    @classmethod
+    def strip_body(cls, value: str) -> str:
+        return value.strip()
+
+
+class LessonUpdate(BaseModel):
+    """Change a lesson's title or body. The slug (file name) is immutable."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    title: str | None = Field(default=None, min_length=1, max_length=200)
+    body: str | None = Field(default=None, max_length=50000)
+
+    @field_validator("title")
+    @classmethod
+    def strip_title(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return _required_text(value, "title")
+
+    @field_validator("body")
+    @classmethod
+    def strip_body(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        return value.strip()
+
+
+class LessonSummary(BaseModel):
+    """One row of a project's lesson list. The body is read on its own."""
+
+    id: str
+    project_id: str
+    slug: str
+    title: str
+    created_at: str
+    updated_at: str
+
+
+class LessonView(LessonSummary):
+    body: str
 
 
 class MemoCreate(BaseModel):
@@ -507,6 +582,7 @@ class MemoView(MemoSummary):
 class Board(BaseModel):
     project: ProjectView
     documents: ProjectDocuments
+    lessons: list[LessonSummary] = Field(default_factory=list)
     memos: list[MemoSummary] = Field(default_factory=list)
     groups: list[GroupView]
     backlog: list[TaskView]

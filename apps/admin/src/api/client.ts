@@ -83,6 +83,8 @@ import type {
   ProjectInput,
   ProjectComment,
   ProjectLabel,
+  ProjectLesson,
+  ProjectLessonSummary,
   ProjectList,
   ProjectMemo,
   ProjectMemoSummary,
@@ -1509,6 +1511,46 @@ export const api = {
     return request<void>(`/api/v1/projects/${projectId}/memos/${memoId}`, {
       method: 'DELETE',
     });
+  },
+
+  projectLessons(projectId: string): Promise<ProjectLessonSummary[]> {
+    return request<ProjectLessonSummary[]>(
+      `/api/v1/projects/${projectId}/lessons`,
+    );
+  },
+
+  projectLesson(projectId: string, lessonId: string): Promise<ProjectLesson> {
+    return request<ProjectLesson>(
+      `/api/v1/projects/${projectId}/lessons/${lessonId}`,
+    );
+  },
+
+  createProjectLesson(
+    projectId: string,
+    payload: { slug: string; title: string; body?: string },
+  ): Promise<ProjectLesson> {
+    return request<ProjectLesson>(`/api/v1/projects/${projectId}/lessons`, {
+      method: 'POST',
+      body: payload,
+    });
+  },
+
+  updateProjectLesson(
+    projectId: string,
+    lessonId: string,
+    payload: { title?: string; body?: string },
+  ): Promise<ProjectLesson> {
+    return request<ProjectLesson>(
+      `/api/v1/projects/${projectId}/lessons/${lessonId}`,
+      { method: 'PATCH', body: payload },
+    );
+  },
+
+  deleteProjectLesson(projectId: string, lessonId: string): Promise<void> {
+    return request<void>(
+      `/api/v1/projects/${projectId}/lessons/${lessonId}`,
+      { method: 'DELETE' },
+    );
   },
 
   deleteProject(projectId: string): Promise<void> {

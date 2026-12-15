@@ -16,6 +16,8 @@ from recording what it did.
     eqr-task project create --name "New system" --identifier NW --kind software
     eqr-task project show WN
     eqr-task project update WN --requirements-file /tmp/wn-requirements.md
+    eqr-task lesson list --project WN
+    eqr-task lesson add --project WN --slug 20261215-example --title "..." --body-file /tmp/lesson.md
     eqr-task memo list WN
     eqr-task memo add WN --title "..." --body-file /tmp/memo.md
 
@@ -39,10 +41,10 @@ DEFAULT_BASE_URL = "http://127.0.0.1:8000"
 DEFAULT_TOKEN_FILE = Path("~/.config/winnie/eqr-task.token")
 
 PRIORITIES = {"P0", "P1", "P2", "P3", "NONE"}
-# The three Markdown documents a project carries beside its description. The
+# The two Markdown documents a project carries beside its description. The
 # description lives on the project row because the list card renders it; these
 # are edited through the documents endpoint.
-PROJECT_DOCUMENTS = ("requirements", "roadmap", "lessons")
+PROJECT_DOCUMENTS = ("requirements", "roadmap")
 
 
 class TaskError(Exception):
@@ -184,6 +186,51 @@ def find_memo(project_id: str, ref: str) -> dict:
     raise TaskError("memo title is ambiguous: " + ", ".join(r["title"] for r in liked))
 
 
+def find_lesson(project_id: str, ref: str) -> dict:
+    """Resolve a lesson by UUID, id prefix, slug (with or without .md) or title."""
+    rows = api_ok("GET", f"/api/v1/projects/{project_id}/lessons")
+    wanted = ref.strip()
+    if not wanted:
+        raise TaskError("lesson reference is empty")
+    wanted_id = wanted.lower()
+    for row in rows:
+        if row["id"].lower() == wanted_id:
+            return row
+    if len(wanted_id) >= 4:
+        by_prefix = [row for row in rows if row["id"].lower().startswith(wanted_id)]
+        if len(by_prefix) == 1:
+            return by_prefix[0]
+    wanted_slug = wanted[:-3] if wanted.lower().endswith(".md") else wanted
+    by_slug = [
+        row for row in rows if row["slug"].casefold() == wanted_slug.casefold()
+    ]
+    if len(by_slug) == 1:
+        return by_slug[0]
+    by_slug_prefix = [
+        row
+        for row in rows
+        if row["slug"].casefold().startswith(wanted_slug.casefold())
+    ]
+    if len(by_slug_prefix) == 1:
+        return by_slug_prefix[0]
+    by_title = [
+        row for row in rows if row["title"].strip().casefold() == wanted.casefold()
+    ]
+    if len(by_title) == 1:
+        return by_title[0]
+    liked = [
+        row for row in rows if wanted.casefold() in row["title"].strip().casefold()
+    ]
+    if len(liked) == 1:
+        return liked[0]
+    if not liked:
+        known = "; ".join(short_lesson(row) for row in rows) or "none"
+        raise TaskError(f"no lesson matches {ref!r}; known: {known}")
+    raise TaskError(
+        "lesson title is ambiguous: " + ", ".join(r["slug"] for r in liked)
+    )
+
+
 # --------------------------------------------------------------------------
 # Formatting
 # --------------------------------------------------------------------------
@@ -227,6 +274,13 @@ def short_memo(memo: dict) -> str:
     return (
         f"{memo['id'][:8]}  {memo['title']}  "
         f"(updated {memo.get('updated_at') or '-'})"
+    )
+
+
+def short_lesson(lesson: dict) -> str:
+    return (
+        f"{lesson['slug']}.md  {lesson['title']}  "
+        f"(updated {lesson.get('updated_at') or '-'})"
     )
 
 
@@ -493,12 +547,20 @@ def cmd_project_show(args: argparse.Namespace) -> int:
         ("Description", project.get("description") or ""),
         ("Requirements", documents.get("requirements") or ""),
         ("Roadmap", documents.get("roadmap") or ""),
-        ("Lessons", documents.get("lessons") or ""),
     ):
         print()
         print(f"## {heading}")
         print()
         print(body or f"(no {heading.lower()} yet)")
+    lessons = board.get("lessons") or []
+    print()
+    print("## Lessons")
+    print()
+    if lessons:
+        for lesson in lessons:
+            print(short_lesson(lesson))
+    else:
+        print("(no project lessons yet)")
     memos = board.get("memos") or []
     print()
     print("## Memos")
@@ -585,8 +647,8 @@ def cmd_project_update(args: argparse.Namespace) -> int:
         patch["kind"] = args.kind
     if not patch and not documents:
         raise TaskError(
-            "nothing to update; pass --description/--requirements/--roadmap/"
-            "--lessons/--memo (or a -file variant), --status or --kind"
+            "nothing to update; pass --description/--requirements/--roadmap "
+            "(or a -file variant), --status or --kind"
         )
     if patch:
         api_ok("PATCH", f"/api/v1/projects/{project['id']}", patch)
@@ -602,6 +664,79 @@ def cmd_project_update(args: argparse.Namespace) -> int:
     print(
         f"updated {updated['identifier'] or '-'}  {updated['name']}  ({changed})"
     )
+    return 0
+
+
+def cmd_lesson_list(args: argparse.Namespace) -> int:
+    project = find_project(args.project)
+    rows = api_ok("GET", f"/api/v1/projects/{project['id']}/lessons")
+    if args.json:
+        print(json.dumps(rows, ensure_ascii=False, indent=2))
+        return 0
+    for row in rows:
+        print(short_lesson(row))
+    if not rows:
+        print("no lessons", file=sys.stderr)
+    return 0
+
+
+def cmd_lesson_show(args: argparse.Namespace) -> int:
+    project = find_project(args.project)
+    row = find_lesson(project["id"], args.ref)
+    lesson = api_ok(
+        "GET", f"/api/v1/projects/{project['id']}/lessons/{row['id']}"
+    )
+    if args.json:
+        print(json.dumps(lesson, ensure_ascii=False, indent=2))
+        return 0
+    print(f"{lesson['slug']}.md  {lesson['title']}")
+    print(f"updated: {lesson['updated_at']}")
+    print()
+    print(lesson["body"] or "(empty lesson)")
+    return 0
+
+
+def cmd_lesson_add(args: argparse.Namespace) -> int:
+    project = find_project(args.project)
+    body = document_text(args.body, args.body_file, "body")
+    lesson = api_ok(
+        "POST",
+        f"/api/v1/projects/{project['id']}/lessons",
+        {"slug": args.slug, "title": args.title, "body": body or ""},
+    )
+    print(f"created lesson {lesson['slug']}.md  {lesson['title']}")
+    return 0
+
+
+def cmd_lesson_update(args: argparse.Namespace) -> int:
+    project = find_project(args.project)
+    row = find_lesson(project["id"], args.ref)
+    patch: dict = {}
+    if args.title is not None:
+        patch["title"] = args.title
+    body = document_text(args.body, args.body_file, "body")
+    if body is not None:
+        patch["body"] = body
+    if not patch:
+        raise TaskError("nothing to update; pass --title/--body/--body-file")
+    lesson = api_ok(
+        "PATCH",
+        f"/api/v1/projects/{project['id']}/lessons/{row['id']}",
+        patch,
+    )
+    print(f"updated lesson {lesson['slug']}.md  {lesson['title']}")
+    return 0
+
+
+def cmd_lesson_delete(args: argparse.Namespace) -> int:
+    if not args.yes:
+        raise TaskError("pass --yes to delete a lesson; lessons have no trash")
+    project = find_project(args.project)
+    row = find_lesson(project["id"], args.ref)
+    api_ok(
+        "DELETE", f"/api/v1/projects/{project['id']}/lessons/{row['id']}"
+    )
+    print(f"deleted lesson {row['slug']}.md  {row['title']}")
     return 0
 
 
@@ -778,7 +913,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     project_show = project_sub.add_parser(
         "show",
-        help="print the description, requirements, roadmap, lessons and memo",
+        help="print the bodies, lesson list, memo list and task counts",
     )
     project_show.add_argument("ref", help="project identifier, name or substring")
     project_show.add_argument("--json", action="store_true")
@@ -800,6 +935,48 @@ def build_parser() -> argparse.ArgumentParser:
     project_update.add_argument("--status", help="active, paused, done or archived")
     project_update.add_argument("--kind", help="general or software")
     project_update.set_defaults(func=cmd_project_update)
+
+    lesson_cmd = sub.add_parser(
+        "lesson", help="list, read, add, edit or delete a project's lesson files"
+    )
+    lesson_sub = lesson_cmd.add_subparsers(dest="lesson_command", required=True)
+
+    lesson_list = lesson_sub.add_parser("list", help="list a project's lessons")
+    lesson_list.add_argument("--project", required=True, help="project title or identifier")
+    lesson_list.add_argument("--json", action="store_true")
+    lesson_list.set_defaults(func=cmd_lesson_list)
+
+    lesson_show = lesson_sub.add_parser("show", help="print one lesson file")
+    lesson_show.add_argument("--project", required=True, help="project title or identifier")
+    lesson_show.add_argument("ref", help="lesson id, id prefix, slug or title")
+    lesson_show.add_argument("--json", action="store_true")
+    lesson_show.set_defaults(func=cmd_lesson_show)
+
+    lesson_add = lesson_sub.add_parser("add", help="add a lesson file")
+    lesson_add.add_argument("--project", required=True, help="project title or identifier")
+    lesson_add.add_argument(
+        "--slug", required=True, help="file stem, e.g. 20261215-example"
+    )
+    lesson_add.add_argument("--title", required=True)
+    lesson_add.add_argument("--body", help="Markdown body")
+    lesson_add.add_argument("--body-file", help="read the body from this file")
+    lesson_add.set_defaults(func=cmd_lesson_add)
+
+    lesson_update = lesson_sub.add_parser("update", help="edit a lesson's title or body")
+    lesson_update.add_argument("--project", required=True, help="project title or identifier")
+    lesson_update.add_argument("ref", help="lesson id, id prefix, slug or title")
+    lesson_update.add_argument("--title")
+    lesson_update.add_argument("--body", help="Markdown body")
+    lesson_update.add_argument("--body-file", help="read the body from this file")
+    lesson_update.set_defaults(func=cmd_lesson_update)
+
+    lesson_delete = lesson_sub.add_parser("delete", help="delete a lesson file")
+    lesson_delete.add_argument("--project", required=True, help="project title or identifier")
+    lesson_delete.add_argument("ref", help="lesson id, id prefix, slug or title")
+    lesson_delete.add_argument(
+        "--yes", action="store_true", help="required: lessons have no trash"
+    )
+    lesson_delete.set_defaults(func=cmd_lesson_delete)
 
     memo_cmd = sub.add_parser(
         "memo", help="list, read, add, edit or delete a project's memo documents"

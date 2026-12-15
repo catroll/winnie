@@ -1649,17 +1649,32 @@ export interface ProjectGroup {
 export interface ProjectBoard {
   project: Project;
   documents: ProjectDocuments;
+  lessons: ProjectLessonSummary[];
   memos: ProjectMemoSummary[];
   groups: ProjectGroup[];
   backlog: ProjectTask[];
   trash_count: number;
 }
 
-/** The project's three living Markdown documents. */
+/** The project's two living Markdown documents. */
 export interface ProjectDocuments {
   requirements: string;
   roadmap: string;
-  lessons: string;
+}
+
+/** One row of a project's lesson list; the body is read on its own. */
+export interface ProjectLessonSummary {
+  id: string;
+  project_id: string;
+  /** File stem; the displayed file name is `<slug>.md`. */
+  slug: string;
+  title: string;
+  created_at: string;
+  updated_at: string;
+}
+
+export interface ProjectLesson extends ProjectLessonSummary {
+  body: string;
 }
 
 /** One row of a project's memo list; the body is read on its own. */

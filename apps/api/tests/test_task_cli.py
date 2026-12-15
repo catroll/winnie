@@ -134,8 +134,17 @@ def project_board(**overrides) -> dict:
         "documents": {
             "requirements": "- [ ] R1: one\n- [x] R2: two",
             "roadmap": "## 0.4\n\n- ship",
-            "lessons": "Keep the migration reversible.",
         },
+        "lessons": [
+            {
+                "id": "22222222-2222-4222-8222-222222222222",
+                "project_id": "WN",
+                "slug": "20261212-compound-reset-beats-component-class",
+                "title": "A compound reset beats the component class",
+                "created_at": "2026-12-15T00:00:00Z",
+                "updated_at": "2026-12-15T00:00:00Z",
+            }
+        ],
         "memos": [
             {
                 "id": "11111111-1111-4111-8111-111111111111",
@@ -268,7 +277,8 @@ def test_project_show_prints_every_document(monkeypatch, capsys) -> None:
     for heading in ("Description", "Requirements", "Roadmap", "Lessons", "Memos"):
         assert f"## {heading}" in printed
     assert "- [x] R2" in printed
-    assert "Keep the migration reversible." in printed
+    assert "20261212-compound-reset-beats-component-class.md" in printed
+    assert "A compound reset beats the component class" in printed
     assert "Working context" in printed
 
 
@@ -390,6 +400,133 @@ def memo(**overrides) -> dict:
     }
     base.update(overrides)
     return base
+
+
+def lesson(**overrides) -> dict:
+    base = {
+        "id": "22222222-2222-4222-8222-222222222222",
+        "project_id": "WN",
+        "slug": "20261212-compound-reset-beats-component-class",
+        "title": "A compound reset beats the component class",
+        "created_at": "2026-12-15T00:00:00Z",
+        "updated_at": "2026-12-15T00:00:00Z",
+    }
+    base.update(overrides)
+    return base
+
+
+def test_lesson_list_and_show(monkeypatch, capsys) -> None:
+    recorder = Recorder(
+        {
+            ("GET", "/api/v1/projects"): {"projects": [project("Winnie", "WN")]},
+            ("GET", "/api/v1/projects/WN/lessons"): [lesson()],
+            (
+                "GET",
+                "/api/v1/projects/WN/lessons/22222222-2222-4222-8222-222222222222",
+            ): lesson(body="# A compound reset\n\nSignal and procedure."),
+        }
+    )
+    assert run(monkeypatch, ["lesson", "list", "--project", "WN"], recorder) == 0
+    assert "20261212-compound-reset-beats-component-class.md" in capsys.readouterr().out
+
+    assert (
+        run(
+            monkeypatch,
+            ["lesson", "show", "--project", "WN", "20261212-compound-reset"],
+            recorder,
+        )
+        == 0
+    )
+    printed = capsys.readouterr().out
+    assert "A compound reset" in printed
+    assert "Signal and procedure" in printed
+
+
+def test_lesson_add_update_and_delete(monkeypatch, tmp_path, capsys) -> None:
+    body = tmp_path / "lesson.md"
+    body.write_text("# New lesson\n\nProcedure.\n", encoding="utf-8")
+    recorder = Recorder(
+        {
+            ("GET", "/api/v1/projects"): {"projects": [project("Winnie", "WN")]},
+            ("GET", "/api/v1/projects/WN/lessons"): [lesson()],
+            ("POST", "/api/v1/projects/WN/lessons"): lesson(
+                slug="20261215-new-lesson", title="New lesson"
+            ),
+            ("PATCH", "/api/v1/projects/WN/lessons/"): lesson(title="Edited"),
+            ("DELETE", "/api/v1/projects/WN/lessons/"): None,
+        }
+    )
+
+    assert (
+        run(
+            monkeypatch,
+            [
+                "lesson",
+                "add",
+                "--project",
+                "WN",
+                "--slug",
+                "20261215-new-lesson",
+                "--title",
+                "New lesson",
+                "--body-file",
+                str(body),
+            ],
+            recorder,
+        )
+        == 0
+    )
+    created = next(call for call in recorder.calls if call[0] == "POST")
+    assert created[2] == {
+        "slug": "20261215-new-lesson",
+        "title": "New lesson",
+        "body": "# New lesson\n\nProcedure.\n",
+    }
+
+    assert (
+        run(
+            monkeypatch,
+            [
+                "lesson",
+                "update",
+                "--project",
+                "WN",
+                "20261212-compound-reset",
+                "--title",
+                "Edited",
+            ],
+            recorder,
+        )
+        == 0
+    )
+    patched = next(call for call in recorder.calls if call[0] == "PATCH")
+    assert patched[2] == {"title": "Edited"}
+
+    code = run(
+        monkeypatch,
+        ["lesson", "delete", "--project", "WN", "20261212-compound-reset"],
+        recorder,
+    )
+    assert code == 1
+    assert "pass --yes" in capsys.readouterr().err
+    assert all(call[0] != "DELETE" for call in recorder.calls)
+
+    assert (
+        run(
+            monkeypatch,
+            [
+                "lesson",
+                "delete",
+                "--project",
+                "WN",
+                "20261212-compound-reset",
+                "--yes",
+            ],
+            recorder,
+        )
+        == 0
+    )
+    assert any(call[0] == "DELETE" for call in recorder.calls)
 
 
 def test_memo_list_and_show(monkeypatch, capsys) -> None:

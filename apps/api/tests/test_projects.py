@@ -133,7 +133,6 @@ async def test_project_information_is_markdown_beside_the_board(
     assert board["documents"] == {
         "requirements": "",
         "roadmap": "",
-        "lessons": "",
     }
 
     updated = await client.patch(
@@ -141,17 +140,15 @@ async def test_project_information_is_markdown_beside_the_board(
         json={
             "requirements": "- [ ] R1: one\n- [x] R2: two",
             "roadmap": "## 0.4\n\n- ship the page",
-            "lessons": "Keep the migration reversible.",
         },
     )
     assert updated.status_code == 200, updated.text
     body = updated.json()
     assert body["documents"]["requirements"].startswith("- [ ] R1")
     assert body["documents"]["roadmap"].startswith("## 0.4")
-    assert body["documents"]["lessons"] == "Keep the migration reversible."
     assert body["project"]["content_updated_at"]
 
-    # The description is a project field; editing it does not touch the three
+    # The description is a project field; editing it does not touch the two
     # documents, and an empty documents call is a refusal rather than a no-op.
     patched = await client.patch(
         f"/api/v1/projects/{project_id}", json={"description": "Updated goals."}
@@ -229,6 +226,76 @@ async def test_memos_are_a_list_of_documents(
         f"/api/v1/projects/{project_id}/memos/{first['id']}"
     )
     assert missing.status_code == 404
+
+
+async def test_lessons_are_files_with_a_stable_slug(
+    client: httpx.AsyncClient,
+) -> None:
+    project = (
+        await client.post("/api/v1/projects", json={"name": "Winnie"})
+    ).json()
+    project_id = project["id"]
+    assert (await client.get(f"/api/v1/projects/{project_id}")).json()["lessons"] == []
+
+    first = await client.post(
+        f"/api/v1/projects/{project_id}/lessons",
+        json={
+            "slug": "20261215-test-lesson",
+            "title": "A test lesson",
+            "body": "# A test lesson\n\nSignal and procedure.",
+        },
+    )
+    assert first.status_code == 201, first.text
+    first = first.json()
+    assert first["slug"] == "20261215-test-lesson"
+    assert first["title"] == "A test lesson"
+    assert first["body"].startswith("# A test lesson")
+
+    duplicate = await client.post(
+        f"/api/v1/projects/{project_id}/lessons",
+        json={"slug": "20261215-test-lesson", "title": "Another"},
+    )
+    assert duplicate.status_code == 400
+    assert "already exists" in duplicate.json()["detail"]
+
+    # A trailing .md is normalised away, so the stored value is a file stem.
+    second = await client.post(
+        f"/api/v1/projects/{project_id}/lessons",
+        json={"slug": "20261214-second.md", "title": "Second"},
+    )
+    assert second.status_code == 201, second.text
+    assert second.json()["slug"] == "20261214-second"
+
+    board = (await client.get(f"/api/v1/projects/{project_id}")).json()
+    assert [lesson["slug"] for lesson in board["lessons"]] == [
+        "20261215-test-lesson",
+        "20261214-second",
+    ]
+    assert "body" not in board["lessons"][0]
+
+    detail = await client.get(
+        f"/api/v1/projects/{project_id}/lessons/{first['id']}"
+    )
+    assert detail.status_code == 200
+    assert "Signal and procedure" in detail.json()["body"]
+
+    patched = await client.patch(
+        f"/api/v1/projects/{project_id}/lessons/{first['id']}",
+        json={"title": "A test lesson (updated)", "body": "new body"},
+    )
+    assert patched.status_code == 200, patched.text
+    assert patched.json()["title"].endswith("(updated)")
+    assert patched.json()["body"] == "new body"
+
+    assert (
+        await client.delete(
+            f"/api/v1/projects/{project_id}/lessons/{second.json()['id']}"
+        )
+    ).status_code == 204
+    remaining = await client.get(f"/api/v1/projects/{project_id}/lessons")
+    assert [lesson["slug"] for lesson in remaining.json()] == [
+        "20261215-test-lesson"
+    ]
 
 
 async def test_shipping_a_version_leaves_unfinished_tasks(

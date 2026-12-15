@@ -8,8 +8,6 @@ import type {
   ProjectGroup,
   ProjectGroupStatus,
   ProjectKind,
-  ProjectMemo,
-  ProjectMemoSummary,
   ProjectStatus,
   ProjectTask,
   ProjectTrash,
@@ -51,20 +49,18 @@ function moved(ids: string[], id: string, delta: number): string[] | null {
   return next;
 }
 
-type InfoTab = 'description' | 'requirements' | 'roadmap' | 'lessons';
+type InfoTab = 'description' | 'requirements' | 'roadmap';
 
 const INFO_TABS: { key: InfoTab; label: string }[] = [
   { key: 'description', label: 'Description' },
   { key: 'requirements', label: 'Requirements' },
   { key: 'roadmap', label: 'Roadmap' },
-  { key: 'lessons', label: 'Lessons' },
 ];
 
 const EMPTY_INFO: Record<InfoTab, string> = {
   description: 'No description yet.',
   requirements: 'No requirements recorded yet.',
   roadmap: 'No roadmap recorded yet.',
-  lessons: 'No project-specific lessons recorded yet.',
 };
 
 function infoBody(board: ProjectBoard, tab: InfoTab): string {
@@ -246,10 +242,77 @@ export function ProjectPage() {
             onSaveDocument={saveDocument}
           />
 
-          <ProjectMemosCard
-            projectId={projectId}
-            memos={board.memos}
+          <ProjectDocumentList
+            heading={tr('Project lessons')}
+            hint={tr(
+              'One lesson per file, like ~/.agents/lessons. Project-specific only; a lesson any project would repeat belongs in ~/.agents/lessons/.',
+            )}
+            emptyText={tr('No project lessons yet.')}
+            createLabel={tr('New lesson')}
+            titleLabel={tr('Lesson title')}
+            deletePrompt={tr('Delete this lesson file? It cannot be restored.')}
+            showSlug
+            documents={board.lessons.map((lesson) => ({
+              id: lesson.id,
+              title: lesson.title,
+              meta: `${lesson.slug}.md`,
+              updated_at: lesson.updated_at,
+            }))}
             onReload={reloadBoard}
+            load={(id) => api.projectLesson(projectId, id)}
+            create={(draft) =>
+              api
+                .createProjectLesson(projectId, {
+                  slug: draft.slug,
+                  title: draft.title,
+                  body: draft.body,
+                })
+                .then(() => undefined)
+            }
+            update={(id, draft) =>
+              api
+                .updateProjectLesson(projectId, id, {
+                  title: draft.title,
+                  body: draft.body,
+                })
+                .then(() => undefined)
+            }
+            remove={(id) => api.deleteProjectLesson(projectId, id)}
+          />
+
+          <ProjectDocumentList
+            heading={tr('Project memos')}
+            hint={tr(
+              'Agent working memory for this project: context that cannot live in the repository. Agents may add memos on their own initiative; never put secrets here.',
+            )}
+            emptyText={tr('No memos yet.')}
+            createLabel={tr('New memo')}
+            titleLabel={tr('Memo title')}
+            deletePrompt={tr('Delete this memo? It cannot be restored.')}
+            documents={board.memos.map((memo) => ({
+              id: memo.id,
+              title: memo.title,
+              updated_at: memo.updated_at,
+            }))}
+            onReload={reloadBoard}
+            load={(id) => api.projectMemo(projectId, id)}
+            create={(draft) =>
+              api
+                .createProjectMemo(projectId, {
+                  title: draft.title,
+                  body: draft.body,
+                })
+                .then(() => undefined)
+            }
+            update={(id, draft) =>
+              api
+                .updateProjectMemo(projectId, id, {
+                  title: draft.title,
+                  body: draft.body,
+                })
+                .then(() => undefined)
+            }
+            remove={(id) => api.deleteProjectMemo(projectId, id)}
           />
 
           <div className="d-flex flex-wrap gap-2 align-items-center mb-3">
@@ -420,7 +483,7 @@ function ProjectHeader({
 }
 
 /**
- * The project's own record: description, requirements, roadmap and lessons.
+ * The project's own record: description, requirements and roadmap.
  *
  * Read first, edit on request, exactly like a task page: opening the project
  * changes nothing. Markdown is rendered through the same never-HTML component
@@ -606,13 +669,6 @@ function ProjectInfoCard({
             ) : (
               <p className="text-secondary mb-0">{tr(EMPTY_INFO[tab])}</p>
             )}
-            {tab === 'lessons' ? (
-              <p className="small text-secondary mt-3 mb-0">
-                {tr(
-                  'Only lessons specific to this project; a lesson any project would repeat belongs in ~/.agents/lessons/.',
-                )}
-              </p>
-            ) : null}
           </div>
         )}
       </div>
@@ -620,29 +676,70 @@ function ProjectInfoCard({
   );
 }
 
+interface DocumentListItem {
+  id: string;
+  title: string;
+  meta?: string;
+  updated_at: string;
+}
+
+interface DocumentContent {
+  id: string;
+  title: string;
+  slug?: string;
+  body: string;
+}
+
+interface DocumentDraft {
+  title: string;
+  slug: string;
+  body: string;
+}
+
 /**
- * A project's memos as a document list, not a single body.
+ * A list of project documents (lesson files or memos).
  *
- * A memo is working memory an agent may write on its own: context that cannot
- * live in the project repository. The list shows titles and timestamps; the
- * chosen memo's Markdown body is read and edited in place, so no separate page
- * is needed. Create, edit and delete all reload the board afterwards.
+ * The two lists share the same read/expand/edit cycle; only the endpoint and
+ * labels differ. A lesson shows its `<slug>.md` file name and fixes it after
+ * creation, while a memo has no slug. Both are edited in place, never on a
+ * separate page.
  */
-function ProjectMemosCard({
-  projectId,
-  memos,
+function ProjectDocumentList({
+  heading,
+  hint,
+  emptyText,
+  createLabel,
+  titleLabel,
+  deletePrompt,
+  showSlug = false,
+  documents,
   onReload,
+  load,
+  create,
+  update,
+  remove,
 }: {
-  projectId: string;
-  memos: ProjectMemoSummary[];
+  heading: string;
+  hint: string;
+  emptyText: string;
+  createLabel: string;
+  titleLabel: string;
+  deletePrompt: string;
+  showSlug?: boolean;
+  documents: DocumentListItem[];
   onReload: () => Promise<void>;
+  load: (id: string) => Promise<DocumentContent>;
+  create: (draft: DocumentDraft) => Promise<void>;
+  update: (id: string, draft: DocumentDraft) => Promise<void>;
+  remove: (id: string) => Promise<void>;
 }) {
   const [openId, setOpenId] = useState<string | null>(null);
-  const [openMemo, setOpenMemo] = useState<ProjectMemo | null>(null);
+  const [openDoc, setOpenDoc] = useState<DocumentContent | null>(null);
   const [loadingId, setLoadingId] = useState<string | null>(null);
   const [form, setForm] = useState<{
     id: string | null;
     title: string;
+    slug: string;
     body: string;
   } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -650,28 +747,33 @@ function ProjectMemosCard({
 
   function startCreate() {
     setOpenId(null);
-    setOpenMemo(null);
+    setOpenDoc(null);
     setError('');
-    setForm({ id: null, title: '', body: '' });
+    setForm({ id: null, title: '', slug: '', body: '' });
   }
 
-  function startEdit(memo: ProjectMemo) {
+  function startEdit(doc: DocumentContent) {
     setError('');
-    setForm({ id: memo.id, title: memo.title, body: memo.body });
+    setForm({
+      id: doc.id,
+      title: doc.title,
+      slug: doc.slug ?? '',
+      body: doc.body,
+    });
   }
 
-  async function open(memo: ProjectMemoSummary) {
+  async function open(doc: DocumentListItem) {
     setError('');
-    if (openId === memo.id) {
+    if (openId === doc.id) {
       setOpenId(null);
-      setOpenMemo(null);
+      setOpenDoc(null);
       return;
     }
-    setOpenId(memo.id);
-    setOpenMemo(null);
-    setLoadingId(memo.id);
+    setOpenId(doc.id);
+    setOpenDoc(null);
+    setLoadingId(doc.id);
     try {
-      setOpenMemo(await api.projectMemo(projectId, memo.id));
+      setOpenDoc(await load(doc.id));
     } catch (problem) {
       setError(messageOf(problem));
       setOpenId(null);
@@ -682,23 +784,29 @@ function ProjectMemosCard({
 
   async function save() {
     if (!form || !form.title.trim()) return;
+    if (showSlug && !form.id && !form.slug.trim()) {
+      setError(tr('A file slug is required.'));
+      return;
+    }
     setSaving(true);
     setError('');
     try {
       if (form.id) {
-        await api.updateProjectMemo(projectId, form.id, {
+        await update(form.id, {
           title: form.title.trim(),
+          slug: form.slug.trim(),
           body: form.body,
         });
       } else {
-        await api.createProjectMemo(projectId, {
+        await create({
           title: form.title.trim(),
+          slug: form.slug.trim().replace(/\.md$/i, ''),
           body: form.body,
         });
       }
       setForm(null);
       setOpenId(null);
-      setOpenMemo(null);
+      setOpenDoc(null);
       await onReload();
     } catch (problem) {
       setError(messageOf(problem));
@@ -707,13 +815,13 @@ function ProjectMemosCard({
     }
   }
 
-  async function remove(memo: ProjectMemo) {
-    if (!window.confirm(tr('Delete this memo? It cannot be restored.'))) return;
+  async function removeDocument(doc: DocumentContent) {
+    if (!window.confirm(deletePrompt)) return;
     setError('');
     try {
-      await api.deleteProjectMemo(projectId, memo.id);
+      await remove(doc.id);
       setOpenId(null);
-      setOpenMemo(null);
+      setOpenDoc(null);
       await onReload();
     } catch (problem) {
       setError(messageOf(problem));
@@ -723,19 +831,15 @@ function ProjectMemosCard({
   return (
     <section className="card mb-3">
       <div className="card-header d-flex flex-wrap gap-2 align-items-center">
-        <strong className="me-auto">{tr('Project memos')}</strong>
+        <strong className="me-auto">{heading}</strong>
         {form ? null : (
           <button type="button" className="btn btn-sm btn-primary" onClick={startCreate}>
-            {tr('New memo')}
+            {createLabel}
           </button>
         )}
       </div>
       <div className="card-body">
-        <p className="small text-secondary">
-          {tr(
-            'Agent working memory for this project: context that cannot live in the repository. Agents may add memos on their own initiative; never put secrets here.',
-          )}
-        </p>
+        <p className="small text-secondary">{hint}</p>
         {error ? (
           <div className="alert alert-danger py-1 px-2 small" role="alert">
             {error}
@@ -744,11 +848,11 @@ function ProjectMemosCard({
 
         {form ? (
           <>
-            <label className="form-label" htmlFor="project-memo-title">
-              {tr('Memo title')}
+            <label className="form-label" htmlFor="project-doc-title">
+              {titleLabel}
             </label>
             <input
-              id="project-memo-title"
+              id="project-doc-title"
               className="form-control"
               value={form.title}
               maxLength={200}
@@ -756,13 +860,36 @@ function ProjectMemosCard({
                 setForm({ ...form, title: event.target.value })
               }
             />
+            {showSlug ? (
+              <>
+                <label className="form-label mt-2" htmlFor="project-doc-slug">
+                  {tr('File slug')}
+                </label>
+                <input
+                  id="project-doc-slug"
+                  className="form-control font-monospace"
+                  value={form.slug}
+                  disabled={form.id !== null}
+                  placeholder="20261215-example"
+                  maxLength={120}
+                  onChange={(event) =>
+                    setForm({ ...form, slug: event.target.value })
+                  }
+                />
+                <div className="form-text">
+                  {tr(
+                    'The file name is <slug>.md. It is fixed after creation, like a lesson file.',
+                  )}
+                </div>
+              </>
+            ) : null}
             <div className="row g-3 mt-1">
               <div className="col-12 col-xl-6">
-                <label className="form-label" htmlFor="project-memo-body">
+                <label className="form-label" htmlFor="project-doc-body">
                   {tr('Markdown')}
                 </label>
                 <textarea
-                  id="project-memo-body"
+                  id="project-doc-body"
                   className="form-control font-monospace"
                   rows={12}
                   value={form.body}
@@ -803,58 +930,61 @@ function ProjectMemosCard({
               </button>
             </div>
           </>
-        ) : memos.length === 0 ? (
-          <p className="text-secondary mb-0">{tr('No memos yet.')}</p>
+        ) : documents.length === 0 ? (
+          <p className="text-secondary mb-0">{emptyText}</p>
         ) : (
           <div className="list-group">
-            {memos.map((memo) => (
-              <div className="list-group-item" key={memo.id}>
+            {documents.map((doc) => (
+              <div className="list-group-item" key={doc.id}>
                 <div className="d-flex flex-wrap align-items-center gap-2">
                   <button
                     type="button"
                     className="btn btn-link p-0 text-start flex-grow-1 text-decoration-none"
-                    aria-expanded={openId === memo.id}
-                    onClick={() => void open(memo)}
+                    aria-expanded={openId === doc.id}
+                    onClick={() => void open(doc)}
                   >
-                    <strong>{memo.title}</strong>
+                    <strong>{doc.title}</strong>
+                    {doc.meta ? (
+                      <code className="small text-secondary ms-2">{doc.meta}</code>
+                    ) : null}
                     <i
                       className={`bi ms-1 ${
-                        openId === memo.id ? 'bi-chevron-up' : 'bi-chevron-down'
+                        openId === doc.id ? 'bi-chevron-up' : 'bi-chevron-down'
                       }`}
                       aria-hidden="true"
                     />
                   </button>
                   <span className="small text-secondary text-nowrap">
                     {tr('Updated {{when}}', {
-                      when: formatDateTime(memo.updated_at),
+                      when: formatDateTime(doc.updated_at),
                     })}
                   </span>
                 </div>
-                {openId === memo.id ? (
+                {openId === doc.id ? (
                   <div className="mt-2">
-                    {loadingId === memo.id ? (
+                    {loadingId === doc.id ? (
                       <LoadingBlock />
-                    ) : openMemo ? (
+                    ) : openDoc ? (
                       <>
-                        {openMemo.body.trim() ? (
-                          <Markdown source={openMemo.body} />
+                        {openDoc.body.trim() ? (
+                          <Markdown source={openDoc.body} />
                         ) : (
                           <p className="text-secondary">
-                            {tr('This memo is empty.')}
+                            {tr('This document is empty.')}
                           </p>
                         )}
                         <div className="d-flex gap-2 mt-2">
                           <button
                             type="button"
                             className="btn btn-sm btn-outline-primary"
-                            onClick={() => startEdit(openMemo)}
+                            onClick={() => startEdit(openDoc)}
                           >
                             {tr('Edit')}
                           </button>
                           <button
                             type="button"
                             className="btn btn-sm btn-outline-danger"
-                            onClick={() => void remove(openMemo)}
+                            onClick={() => void removeDocument(openDoc)}
                           >
                             {tr('Delete')}
                           </button>
