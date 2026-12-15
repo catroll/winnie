@@ -37,6 +37,7 @@ import dev.winnie.app.audio.WakeWordController
 import dev.winnie.app.data.Session
 import dev.winnie.app.ui.account.AccountScreen
 import dev.winnie.app.ui.account.AccountViewModel
+import dev.winnie.app.ui.account.CalendarSyncViewModel
 import dev.winnie.app.ui.chat.ChatHistoryScreen
 import dev.winnie.app.ui.camera.CameraScreen
 import dev.winnie.app.ui.chat.ChatScreen
@@ -101,6 +102,16 @@ fun SignedInFlow(
         },
     )
     val accountUi by accountViewModel.ui.collectAsStateWithLifecycle()
+
+    // The on-demand sync is keyed like the other view models so its report does
+    // not survive a switch to another account on the same phone.
+    val calendarSyncViewModel: CalendarSyncViewModel = viewModel(
+        key = "calendar-sync:" + session.user.id,
+        factory = viewModelFactory {
+            initializer { CalendarSyncViewModel(container) }
+        },
+    )
+    val calendarSyncUi by calendarSyncViewModel.ui.collectAsStateWithLifecycle()
     val voiceRequest by container.voiceRequests.collectAsStateWithLifecycle()
 
     // Opening the app is the one moment Android allows this service to start,
@@ -306,6 +317,8 @@ fun SignedInFlow(
                         if (!next.enabled) chatViewModel.stopSpeaking()
                     },
                     onPreviewVoice = chatViewModel::previewVoice,
+                    calendarSync = calendarSyncUi,
+                    onCalendarSync = calendarSyncViewModel::syncNow,
                     onSignOut = onSignOut,
                     bottomBar = navBar,
                 )

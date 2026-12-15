@@ -273,6 +273,25 @@ class WinnieApi(
         json.encodeToString(result),
     )
 
+    /**
+     * Converges the phone's managed calendar with the host in one round trip.
+     *
+     * The body is the complete window plus the uid the phone already knows for
+     * each row; the answer is the ops to apply, not a diff the app computes.
+     */
+    suspend fun calendarSync(
+        deviceId: String,
+        request: PhoneCalendarSyncRequest,
+    ): PhoneCalendarSyncResponse =
+        postJson(
+            "/api/v1/phone/devices/$deviceId/calendar-sync",
+            json.encodeToString(request),
+        )
+
+    /** Writes the contact snapshot uploaded earlier into the host address book. */
+    suspend fun contactsSync(deviceId: String): PhoneContactsSyncResponse =
+        postJson("/api/v1/phone/devices/$deviceId/contacts-sync", "{}")
+
     suspend fun phoneSummary(): PhoneSummary = getJson("/api/v1/phone/summary")
 
     suspend fun wipePhoneDevice(deviceId: String) {

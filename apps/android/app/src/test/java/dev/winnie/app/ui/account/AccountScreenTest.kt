@@ -1,6 +1,7 @@
 package dev.winnie.app.ui.account
 
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.assertIsNotEnabled
 import androidx.compose.ui.test.hasTestTag
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
@@ -30,7 +31,9 @@ class AccountScreenTest {
     private var signedOut = 0
     private var alerts = 0
     private var previews = 0
+    private var calendarSyncs = 0
     private var voiceOutput = VoiceOutput()
+    private var calendarSync = CalendarSyncUi()
 
     private fun render(savedPassword: Boolean = true) {
         compose.setContent {
@@ -51,6 +54,8 @@ class AccountScreenTest {
                     voiceOutput = voiceOutput,
                     onVoiceOutputChange = { voiceOutput = it },
                     onPreviewVoice = { previews++ },
+                    calendarSync = calendarSync,
+                    onCalendarSync = { calendarSyncs++ },
                     onSignOut = { signedOut++ },
                     bottomBar = {},
                 )
@@ -131,6 +136,39 @@ class AccountScreenTest {
         compose.onNodeWithTag("voicePreview").performClick()
 
         assertEquals(1, previews)
+    }
+
+    @Test
+    fun theCalendarSyncCardRunsTheAction() {
+        render()
+
+        compose.onNodeWithTag("accountList")
+            .performScrollToNode(hasTestTag("calendarSync"))
+        compose.onNodeWithTag("calendarSync").performClick()
+
+        assertEquals(1, calendarSyncs)
+    }
+
+    @Test
+    fun aFinishedCalendarSyncShowsItsReport() {
+        calendarSync = CalendarSyncUi(
+            result = "Calendar: linked 26 · created 1",
+        )
+        render()
+
+        compose.onNodeWithTag("accountList")
+            .performScrollToNode(hasTestTag("calendarSyncResult"))
+        compose.onNodeWithText("Calendar: linked 26 · created 1").assertIsDisplayed()
+    }
+
+    @Test
+    fun aRunningCalendarSyncCannotBePressedTwice() {
+        calendarSync = CalendarSyncUi(running = true)
+        render()
+
+        compose.onNodeWithTag("accountList")
+            .performScrollToNode(hasTestTag("calendarSync"))
+        compose.onNodeWithTag("calendarSync").assertIsNotEnabled()
     }
 
     @Test

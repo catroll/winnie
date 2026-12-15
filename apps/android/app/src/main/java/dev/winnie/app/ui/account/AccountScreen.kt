@@ -49,8 +49,9 @@ import dev.winnie.app.data.VoiceOutput
 import java.util.Locale
 
 /**
- * The account tab: who is signed in, where the app points, the two settings that
- * are local to this device, and the way out.
+ * The account tab: who is signed in, where the app points, the settings that
+ * are local to this device, the on-demand calendar and contacts sync, and the
+ * way out.
  *
  * The sign-in name is not editable because the server does not expose a rename;
  * the server address is not editable here because changing it while a session
@@ -69,6 +70,8 @@ fun AccountScreen(
     voiceOutput: VoiceOutput,
     onVoiceOutputChange: (VoiceOutput) -> Unit,
     onPreviewVoice: () -> Unit,
+    calendarSync: CalendarSyncUi,
+    onCalendarSync: () -> Unit,
     onSignOut: () -> Unit,
     bottomBar: @Composable () -> Unit,
 ) {
@@ -148,6 +151,13 @@ fun AccountScreen(
                     output = voiceOutput,
                     onChange = onVoiceOutputChange,
                     onPreview = onPreviewVoice,
+                )
+            }
+
+            item {
+                CalendarSyncCard(
+                    state = calendarSync,
+                    onSync = onCalendarSync,
                 )
             }
 
@@ -383,7 +393,7 @@ private fun IdentityCard(user: User, serverUrl: String) {
 }
 
 @Composable
-private fun SectionCard(title: String, content: @Composable () -> Unit) {
+internal fun SectionCard(title: String, content: @Composable () -> Unit) {
     Column {
         Text(
             text = title,

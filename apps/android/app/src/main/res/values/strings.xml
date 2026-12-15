@@ -323,6 +323,24 @@
     <string name="account_forget_title">Forget the saved password?</string>
     <string name="account_forget_body">The next sign-in asks for the username and password again.</string>
 
+    <!-- On-demand calendar and contacts sync -->
+    <string name="calendar_sync_title">Calendar &amp; contacts sync</string>
+    <string name="calendar_sync_body">Uploads the WLB 计划 calendar and your contacts, then applies the host\'s changes to this phone. Uses the Calendar and Contacts scopes; it runs only when you press the button, never in the background.</string>
+    <string name="calendar_sync_now">Sync now</string>
+    <string name="calendar_sync_running">Syncing…</string>
+    <string name="calendar_sync_enable_scopes">Turn on the Calendar and Contacts scopes under Phone data first.</string>
+    <string name="calendar_sync_upload_failed">Upload: %1$s</string>
+    <string name="calendar_sync_calendar_failed">Calendar: %1$s</string>
+    <string name="calendar_sync_calendar_result">Calendar: linked %1$d · created %2$d · updated %3$d · deleted %4$d · skipped %5$d</string>
+    <string name="calendar_sync_conflicts">Conflicts: %1$d</string>
+    <string name="calendar_sync_warnings">Warnings: %1$s</string>
+    <string name="calendar_sync_contacts_result">Contacts: created %1$d · updated %2$d · deleted %3$d · skipped %4$d</string>
+    <string name="calendar_sync_contacts_failed">Contacts: %1$s</string>
+    <string name="calendar_sync_contacts_skipped">Contacts were not synced because their upload failed.</string>
+    <string name="calendar_sync_guard_deletions">The host guard skipped %1$d deletions.</string>
+    <string name="calendar_sync_errors">Errors: %1$s</string>
+    <string name="calendar_sync_server_message">Host: %1$s</string>
+
     <!-- Wake word and voice turns -->
     <string name="wake_channel_service">Wake word</string>
     <string name="wake_channel_service_description">Shown while Winnie holds the microphone to listen for the wake word.</string>

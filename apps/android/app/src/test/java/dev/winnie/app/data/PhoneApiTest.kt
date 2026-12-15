@@ -9,6 +9,7 @@ import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.encodeToJsonElement
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -195,6 +196,125 @@ class PhoneApiTest {
         assertEquals("/api/v1/phone/devices", requests.single().path)
         assertTrue(requests.single().body.contains("\"device_key\":\"key-1\""))
         assertTrue(requests.single().body.contains("\"scopes\":[\"message\"]"))
+    }
+
+    @Test
+    fun calendarSyncPostsTheWholeWindowAndParsesOps() = runBlocking {
+        respond = {
+            """
+            {"ok":true,"linked":2,
+             "ops":[
+               {"op":"create","uid":"uid-new","event":{"title":"带图图去上课",
+                "description":"","location":"","all_day":false,
+                "starts_at":"2026-12-15T09:00:00+08:00",
+                "ends_at":"2026-12-15T10:00:00+08:00",
+                "timezone":"Asia/Shanghai","recurrence":""}},
+               {"op":"update","event_id":"42","uid":"uid-42","event":{"title":"改名",
+                "description":"","location":"","all_day":false,
+                "starts_at":"2026-12-15T09:00:00+08:00",
+                "ends_at":"2026-12-15T10:00:00+08:00",
+                "timezone":"Asia/Shanghai","recurrence":""}},
+               {"op":"delete","event_id":"41","uid":"uid-41"}],
+             "assignments":[{"event_id":"77","uid":"uid-77"}],
+             "conflicts":[{"uid":"uid-42","reason":"phone wins","fields":["title"]}],
+             "deleted_remote":1,
+             "guards":{"deletions_skipped":0},
+             "errors":[],
+             "message":""}
+            """.trimIndent()
+        }
+        val request = PhoneCalendarSyncRequest(
+            calendar = "WLB 计划",
+            since = "2026-10-20",
+            until = "2027-12-14",
+            events = listOf(
+                PhoneCalendarSyncEvent(
+                    eventId = "42",
+                    uid = "",
+                    title = "带图图去上课",
+                    description = "",
+                    location = "",
+                    allDay = false,
+                    startsAt = "2026-12-15T09:00:00+08:00",
+                    endsAt = "2026-12-15T10:00:00+08:00",
+                    timezone = "Asia/Shanghai",
+                    recurrence = "",
+                ),
+            ),
+        )
+
+        val result = api().calendarSync("d1", request)
+
+        assertEquals(2, result.linked)
+        assertEquals("create", result.ops[0].op)
+        assertEquals("带图图去上课", result.ops[0].event?.title)
+        assertEquals("42", result.ops[1].eventId)
+        assertEquals("41", result.ops[2].eventId)
+        assertEquals("uid-77", result.assignments.single().uid)
+        assertEquals(1, result.conflicts.size)
+        assertEquals(1, result.deletedRemote)
+        assertEquals(0, result.guards.deletionsSkipped)
+        assertTrue(result.errors.isEmpty())
+
+        val captured = requests.single()
+        assertEquals("POST", captured.method)
+        assertEquals("/api/v1/phone/devices/d1/calendar-sync", captured.path)
+        // Every field is present even when empty: the server sees the full row,
+        // and an empty uid is what marks a phone-created event.
+        assertTrue(captured.body.contains("\"calendar\":\"WLB 计划\""))
+        assertTrue(captured.body.contains("\"event_id\":\"42\""))
+        assertTrue(captured.body.contains("\"title\":\"带图图去上课\""))
+        assertTrue(captured.body.contains("\"uid\":\"\""))
+        assertTrue(captured.body.contains("\"recurrence\":\"\""))
+        assertTrue(captured.body.contains("\"all_day\":false"))
+    }
+
+    @Test
+    fun contactsSyncPostsAnEmptyBodyAndParsesCounts() = runBlocking {
+        // The host route's ContactsSyncOut: counts, guards and errors only.
+        respond = {
+            """
+            {"created":3,"updated":1,"deleted":0,"skipped":2,
+             "guards":{"blocked":false,"reasons":[],
+                       "skipped_deletions":["contact-9"]},
+             "errors":[]}
+            """.trimIndent()
+        }
+
+        val result = api().contactsSync("d1")
+
+        assertEquals(3, result.created)
+        assertEquals(1, result.updated)
+        assertEquals(2, result.skipped)
+        assertEquals(listOf("contact-9"), result.guards.skippedDeletions)
+        assertTrue(result.errors.isEmpty())
+        val captured = requests.single()
+        assertEquals("POST", captured.method)
+        assertEquals("/api/v1/phone/devices/d1/contacts-sync", captured.path)
+        assertEquals("{}", captured.body)
+    }
+
+    @Test
+    fun calendarSyncReportsHostSideRowErrors() = runBlocking {
+        respond = {
+            """
+            {"ok":false,"linked":0,"ops":[],"assignments":[],"conflicts":[],
+             "deleted_remote":0,"guards":{"deletions_skipped":0},
+             "errors":["row 42: the event has no title"],"message":""}
+            """.trimIndent()
+        }
+
+        val request = PhoneCalendarSyncRequest(
+            calendar = "WLB 计划",
+            since = "2026-10-20",
+            until = "2027-12-14",
+            events = emptyList(),
+        )
+
+        val result = api().calendarSync("d1", request)
+
+        assertEquals(1, result.errors.size)
+        assertFalse(result.ok)
     }
 
     private fun api() = WinnieApi("http://127.0.0.1:${server.address.port}", "token")

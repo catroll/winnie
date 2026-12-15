@@ -319,6 +319,24 @@
     <string name="account_forget_title">清除已保存的密码？</string>
     <string name="account_forget_body">下次登录时需要重新输入用户名和密码。</string>
 
+    <!-- 按需同步日历与通讯录 -->
+    <string name="calendar_sync_title">日程与通讯录同步</string>
+    <string name="calendar_sync_body">上传“WLB 计划”日历和通讯录，再把服务器的改动应用到本机。使用“手机数据”中的日历和联系人范围；只在按下按钮时运行，不会后台同步。</string>
+    <string name="calendar_sync_now">立即同步</string>
+    <string name="calendar_sync_running">同步中…</string>
+    <string name="calendar_sync_enable_scopes">请先在“手机数据”中开启日历和联系人范围。</string>
+    <string name="calendar_sync_upload_failed">上传：%1$s</string>
+    <string name="calendar_sync_calendar_failed">日程：%1$s</string>
+    <string name="calendar_sync_calendar_result">日程：已关联 %1$d · 新建 %2$d · 更新 %3$d · 删除 %4$d · 跳过 %5$d</string>
+    <string name="calendar_sync_conflicts">冲突：%1$d</string>
+    <string name="calendar_sync_warnings">警告：%1$s</string>
+    <string name="calendar_sync_contacts_result">通讯录：新建 %1$d · 更新 %2$d · 删除 %3$d · 跳过 %4$d</string>
+    <string name="calendar_sync_contacts_failed">通讯录：%1$s</string>
+    <string name="calendar_sync_contacts_skipped">通讯录未同步：上传失败。</string>
+    <string name="calendar_sync_guard_deletions">服务器保护机制跳过了 %1$d 个删除。</string>
+    <string name="calendar_sync_errors">错误：%1$s</string>
+    <string name="calendar_sync_server_message">服务器：%1$s</string>
+
     <!-- 唤醒词与语音回合 -->
     <string name="wake_channel_service">唤醒词</string>
     <string name="wake_channel_service_description">Winnie 占用麦克风聆听唤醒词时显示。</string>

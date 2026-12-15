@@ -249,3 +249,115 @@ data class PhoneDeviceIds(
     val kind: String = "",
     @SerialName("external_ids") val externalIds: List<String> = emptyList(),
 )
+
+// -- on-demand calendar / contacts sync ---------------------------------
+//
+// This is a different protocol from the `kind` batches above: the request
+// carries the complete window of the managed calendar, and the response
+// carries whole events the phone must insert or overwrite. The request model
+// deliberately has no default values, so `Json`'s `encodeDefaults = false`
+// cannot drop empty description/location/recurrence fields: the server
+// expects the full field set on every row.
+
+/** One row of the managed calendar, as the sync request sends it. */
+@Serializable
+data class PhoneCalendarSyncEvent(
+    @SerialName("event_id") val eventId: String,
+    val uid: String,
+    val title: String,
+    val description: String,
+    val location: String,
+    @SerialName("all_day") val allDay: Boolean,
+    @SerialName("starts_at") val startsAt: String,
+    @SerialName("ends_at") val endsAt: String,
+    val timezone: String,
+    val recurrence: String,
+)
+
+/** The full field set of one event inside an op; it carries no local id. */
+@Serializable
+data class PhoneCalendarEvent(
+    val title: String = "",
+    val description: String = "",
+    val location: String = "",
+    @SerialName("all_day") val allDay: Boolean = false,
+    @SerialName("starts_at") val startsAt: String = "",
+    @SerialName("ends_at") val endsAt: String = "",
+    val timezone: String = "",
+    val recurrence: String = "",
+)
+
+/** One instruction from the server, applied in the order it was received. */
+@Serializable
+data class PhoneCalendarOp(
+    val op: String = "",
+    val uid: String = "",
+    @SerialName("event_id") val eventId: String = "",
+    val event: PhoneCalendarEvent? = null,
+)
+
+/** A phone row the server linked to a remote UID on this run. */
+@Serializable
+data class PhoneCalendarAssignment(
+    @SerialName("event_id") val eventId: String = "",
+    val uid: String = "",
+)
+
+/** Informational: the phone's edit won and was pushed to Radicale. */
+@Serializable
+data class PhoneCalendarConflict(
+    val uid: String = "",
+    val reason: String = "",
+    val fields: List<String> = emptyList(),
+)
+
+@Serializable
+data class PhoneCalendarGuards(
+    @SerialName("deletions_skipped") val deletionsSkipped: Int = 0,
+    val window: List<String> = emptyList(),
+)
+
+@Serializable
+data class PhoneCalendarSyncRequest(
+    val calendar: String,
+    val since: String,
+    val until: String,
+    val events: List<PhoneCalendarSyncEvent>,
+)
+
+@Serializable
+data class PhoneCalendarSyncResponse(
+    val ok: Boolean = false,
+    val linked: Int = 0,
+    val ops: List<PhoneCalendarOp> = emptyList(),
+    val assignments: List<PhoneCalendarAssignment> = emptyList(),
+    val conflicts: List<PhoneCalendarConflict> = emptyList(),
+    @SerialName("deleted_remote") val deletedRemote: Int = 0,
+    val guards: PhoneCalendarGuards = PhoneCalendarGuards(),
+    val errors: List<String> = emptyList(),
+    val message: String = "",
+)
+
+/**
+ * The address-book answer (`ContactsSyncOut` on the host).
+ *
+ * It reports only counts and errors: the contact sync is one-way, so there is
+ * no linked count and no message, and the phone's system address book is never
+ * written.
+ */
+@Serializable
+data class PhoneContactsSyncResponse(
+    val created: Int = 0,
+    val updated: Int = 0,
+    val deleted: Int = 0,
+    val skipped: Int = 0,
+    val guards: PhoneContactsGuards = PhoneContactsGuards(),
+    val errors: List<String> = emptyList(),
+)
+
+@Serializable
+data class PhoneContactsGuards(
+    val blocked: Boolean = false,
+    val reasons: List<String> = emptyList(),
+    @SerialName("skipped_deletions") val skippedDeletions: List<String> = emptyList(),
+)

@@ -7,6 +7,7 @@ import android.net.Network
 import dev.winnie.app.audio.AudioRecorder
 import dev.winnie.app.audio.WakePrefs
 import dev.winnie.app.audio.WavAudioRecorder
+import dev.winnie.app.calendar.PhoneCalendarSync
 import dev.winnie.app.data.AppSettings
 import dev.winnie.app.data.CredentialStore
 import dev.winnie.app.data.EndpointResolver
@@ -125,6 +126,14 @@ class AppContainer(context: Context) {
 
     fun newPhoneSyncEngine(): PhoneSyncEngine =
         PhoneSyncEngine(appContext, phonePrefs) { phoneApi() }
+
+    /**
+     * The on-demand calendar sync. It shares the phone's preferences and the
+     * stored-token client with the background engine, but schedules nothing:
+     * the account card owns when it runs.
+     */
+    fun newCalendarSync(): PhoneCalendarSync =
+        PhoneCalendarSync(appContext, phonePrefs, apiProvider = { phoneApi() })
 
     private val probeClient = OkHttpClient.Builder()
         .connectTimeout(1_500, TimeUnit.MILLISECONDS)

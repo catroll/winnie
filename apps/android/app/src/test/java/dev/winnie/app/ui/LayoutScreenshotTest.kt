@@ -18,6 +18,7 @@ import dev.winnie.app.data.DEFAULT_SERVER_URL
 import dev.winnie.app.data.User
 import dev.winnie.app.data.VoiceOutput
 import dev.winnie.app.ui.account.AccountScreen
+import dev.winnie.app.ui.account.CalendarSyncUi
 import dev.winnie.app.ui.chat.ChatHistoryScreen
 import dev.winnie.app.ui.chat.ChatMessage
 import dev.winnie.app.ui.chat.ChatScreen
@@ -282,6 +283,8 @@ class LayoutScreenshotTest {
                     voiceOutput = VoiceOutput(),
                     onVoiceOutputChange = {},
                     onPreviewVoice = {},
+                    calendarSync = CalendarSyncUi(),
+                    onCalendarSync = {},
                     onSignOut = {},
                     bottomBar = { navBar(SignedInTab.Account) },
                 )
@@ -379,6 +382,8 @@ class LayoutScreenshotTest {
                     voiceOutput = VoiceOutput(),
                     onVoiceOutputChange = {},
                     onPreviewVoice = {},
+                    calendarSync = CalendarSyncUi(),
+                    onCalendarSync = {},
                     onSignOut = {},
                     bottomBar = { navBar(SignedInTab.Account) },
                 )
@@ -407,6 +412,8 @@ class LayoutScreenshotTest {
                     voiceOutput = VoiceOutput(),
                     onVoiceOutputChange = {},
                     onPreviewVoice = {},
+                    calendarSync = CalendarSyncUi(),
+                    onCalendarSync = {},
                     onSignOut = {},
                     bottomBar = { navBar(SignedInTab.Account) },
                 )

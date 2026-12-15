@@ -89,6 +89,27 @@ class PhoneSyncEngine(
         pollCommands: Boolean = false,
     ): PhoneSyncOutcome = run(only = only, pollCommands = pollCommands)
 
+    /**
+     * A manual upload of [scopes] from a visible screen.
+     *
+     * The account tab's calendar card is the only caller. It needs the
+     * calendar and contact snapshots uploaded now without touching the other
+     * scopes, and it commits the change detector for the scopes it did upload:
+     * a manual run reads the same sources the loop reads, so leaving the
+     * fingerprints alone would make the next tick upload them a second time.
+     */
+    suspend fun syncScopesNow(scopes: Set<PhoneScope>): PhoneSyncOutcome {
+        val outcome = syncScopes(scopes)
+        if (outcome.uploadedScopes.isNotEmpty()) {
+            PhoneChangeDetector(context, prefs).commitCurrent(
+                scopes = outcome.uploadedScopes,
+                now = System.currentTimeMillis(),
+                failed = outcome.failedScopes,
+            )
+        }
+        return outcome
+    }
+
     private suspend fun run(
         only: Set<PhoneScope>?,
         pollCommands: Boolean,
