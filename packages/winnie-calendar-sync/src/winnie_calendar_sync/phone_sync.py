@@ -1,7 +1,8 @@
 """One-way import of a phone-local calendar into the week files.
 
-The Huawei "Phone" calendar is not a CalDAV collection, so DAVx5 cannot publish
-it. The Winnie Android app already uploads it to `phone_calendar_events`; this
+The Huawei "Phone" calendar is not a CalDAV collection, so no phone-side CalDAV
+client can publish it. The Winnie Android app already uploads it to
+`phone_calendar_events`; this
 module reads that snapshot and writes `[手机]` lines. The snapshot stores
 timed values in UTC (the all-day date is already a date); the importer converts
 them to the row timezone before writing the week file. Those lines are excluded

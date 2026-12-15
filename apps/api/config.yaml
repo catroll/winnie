@@ -418,6 +418,26 @@ schedule_sync:
   state_dir: ../../data/schedule-sync
   timeout_seconds: 20
 
+# The phone's on-demand sync (docs/phone-calendar-sync.md). The app posts its
+# calendar rows, applies the operations returned, and asks for the contact
+# export after uploading the snapshot. No background sync and no CalDAV client
+# on the phone. Connection settings are borrowed from schedule_sync above.
+phone_calendar:
+  enabled: true
+  calendar_name: WLB 计划
+  state_dir: ../../data/phone-device-sync
+  timezone: Asia/Shanghai
+  default_duration_minutes: 30
+  max_deletions_per_sync: 10
+  max_deletion_fraction: 0.2
+
+phone_contacts_sync:
+  enabled: true
+  collection: /winnie/contacts/
+  state_dir: ../../data/phone-contacts-sync
+  max_deletions_per_sync: 10
+  max_deletion_fraction: 0.2
+
 # Personal projects (packages/winnie-projects). Several projects, each with
 # tasks and groups. A software project uses a group as a version; deleting a
 # group returns its tasks to the backlog. The rows live in the application

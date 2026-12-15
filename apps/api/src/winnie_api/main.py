@@ -56,6 +56,7 @@ from winnie_api.news.gateway import NewsGatewayAdapter
 from winnie_api.news.llm import DynamicNewsLLM
 from winnie_api.news.search import build_news_search
 from winnie_api.phone.gateway import PhoneGatewayAdapter
+from winnie_api.phone_calendar import router as phone_sync_router
 from winnie_api.push.notify import PushNotifierAdapter
 from winnie_api.ai.router import router as ai_router
 from winnie_api.assistant_voice import router as assistant_voice_router
@@ -244,6 +245,7 @@ def create_app(
                 "gateway routes without a server credential: %s", ", ".join(missing)
             )
         app.state.ai_settings = ai_settings
+        app.state.settings = resolved
         app.state.usage_ledger = usage_ledger
         app.state.usage_prices = resolved.usage.price_table()
         app.state.usage_balances = balance_service
@@ -490,6 +492,10 @@ def create_app(
         framework.register(news_capability())
     if resolved.phone.enabled:
         framework.register(phone_capability())
+        # The on-demand calendar/contact sync belongs to the phone surface but
+        # needs the calendar package, so the host mounts it beside the
+        # capability instead of letting either package depend on the other.
+        app.include_router(phone_sync_router, prefix="/api/v1")
     if resolved.push.enabled:
         framework.register(push_capability())
     if resolved.mail.enabled:

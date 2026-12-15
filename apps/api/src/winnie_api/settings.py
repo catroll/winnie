@@ -86,8 +86,8 @@ class ScheduleSyncConfig(BaseModel):
     enabled: bool = False
     url: str = "http://127.0.0.1:5232"
     collection: str = "/winnie/wlb/"
-    # A second collection mirrors phone-local events. The phone's DAVx5 must
-    # NOT select it; other CalDAV clients select both.
+    # A second collection mirrors phone-local events. The app never reads it;
+    # other CalDAV clients (Ubuntu) select both.
     mirror_enabled: bool = True
     mirror_collection: str = "/winnie/phone/"
     mirror_scope_tag: str = "手机"
@@ -104,6 +104,39 @@ class ScheduleSyncConfig(BaseModel):
     max_deletion_fraction: float = 0.2
     state_dir: str = "../../data/schedule-sync"
     timeout_seconds: float = 20.0
+
+
+class PhoneCalendarConfig(BaseModel):
+    """The on-demand sync between one phone calendar and Radicale.
+
+    The phone posts its rows and applies the operations returned by the API;
+    the host owns the protocol, the UID map and the conflict policy. Connection
+    settings are borrowed from ``schedule_sync`` because it is the same server
+    and the same credential.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    calendar_name: str = "WLB 计划"
+    # Distinct from schedule_sync.mirror_state_dir (the phone mirror bridge).
+    state_dir: str = "../../data/phone-device-sync"
+    timezone: str = "Asia/Shanghai"
+    default_duration_minutes: int = 30
+    max_deletions_per_sync: int = 10
+    max_deletion_fraction: float = 0.2
+
+
+class PhoneContactsSyncConfig(BaseModel):
+    """One-way export of the phone contact snapshot into the address book."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool = True
+    collection: str = "/winnie/contacts/"
+    state_dir: str = "../../data/phone-contacts-sync"
+    max_deletions_per_sync: int = 10
+    max_deletion_fraction: float = 0.2
 
 
 class AIConfig(BaseModel):
@@ -140,6 +173,10 @@ class Settings(BaseModel):
     senses: SensesConfig = Field(default_factory=SensesConfig)
     schedule: ScheduleConfig = Field(default_factory=ScheduleConfig)
     schedule_sync: ScheduleSyncConfig = Field(default_factory=ScheduleSyncConfig)
+    phone_calendar: PhoneCalendarConfig = Field(default_factory=PhoneCalendarConfig)
+    phone_contacts_sync: PhoneContactsSyncConfig = Field(
+        default_factory=PhoneContactsSyncConfig
+    )
     ai: AIConfig = Field(default_factory=AIConfig)
     usage: UsageConfig = Field(default_factory=UsageConfig)
     mail: MailConfig = Field(default_factory=MailConfig)
@@ -194,6 +231,12 @@ class Settings(BaseModel):
 
     def resolve_schedule_mirror_state_dir(self) -> Path:
         return _resolve_path(self.schedule_sync.mirror_state_dir)
+
+    def resolve_phone_calendar_state_dir(self) -> Path:
+        return _resolve_path(self.phone_calendar.state_dir)
+
+    def resolve_phone_contacts_state_dir(self) -> Path:
+        return _resolve_path(self.phone_contacts_sync.state_dir)
 
     def resolve_proactive_root(self) -> Path:
         return _resolve_path(self.proactive.root)

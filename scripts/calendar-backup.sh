@@ -26,6 +26,8 @@ sync_dir="${WINNIE_SCHEDULE_SYNC_STATE:-$root/data/schedule-sync}"
 mirror_dir="$root/data/phone-calendar-sync"
 pim_dir="$root/data/pim-sync"
 phone_dir="$root/data/phone-sync"
+device_dir="$root/data/phone-device-sync"
+contacts_dir="$root/data/phone-contacts-sync"
 dest="${WINNIE_BACKUP_DIR:-$HOME/.cache/winnie-backup}/calendar"
 keep="${WINNIE_BACKUP_KEEP_DAYS:-30}"
 quiet=0
@@ -50,7 +52,8 @@ mkdir -p "$target"
 
 tar_args=(--create --gzip --file "$target/calendar.tar.gz"
 	--exclude='.Radicale.lock' --exclude='.Radicale.cache')
-for dir in "$radicale_dir" "$sync_dir" "$mirror_dir" "$pim_dir" "$phone_dir"; do
+for dir in "$radicale_dir" "$sync_dir" "$mirror_dir" "$pim_dir" "$phone_dir" \
+	"$device_dir" "$contacts_dir"; do
 	[ -d "$dir" ] || continue
 	tar_args+=(-C "$(dirname "$dir")" "$(basename "$dir")")
 done
@@ -70,6 +73,8 @@ manifest="$target/MANIFEST"
 	printf 'mirror_state=%s\n' "$mirror_dir"
 	printf 'pim_state=%s\n' "$pim_dir"
 	printf 'phone_state=%s\n' "$phone_dir"
+	printf 'phone_device_state=%s\n' "$device_dir"
+	printf 'phone_contacts_state=%s\n' "$contacts_dir"
 	printf 'entries=%s\n' "$entries"
 	printf 'calendar_items=%s\n' "$ics"
 	printf 'size_bytes=%s\n' "$(stat -c %s "$target/calendar.tar.gz")"

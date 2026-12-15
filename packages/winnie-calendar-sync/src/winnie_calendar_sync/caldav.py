@@ -197,8 +197,16 @@ class CalDAVClient:
             raise CalDAVError(f"GET {href} returned {response.status}")
         return response.body, response.etag
 
-    def put(self, href: str, data: bytes, *, etag: str | None = None, create: bool = False) -> tuple[int, str]:
-        headers = {"Content-Type": "text/calendar; charset=utf-8"}
+    def put(
+        self,
+        href: str,
+        data: bytes,
+        *,
+        etag: str | None = None,
+        create: bool = False,
+        content_type: str = "text/calendar; charset=utf-8",
+    ) -> tuple[int, str]:
+        headers = {"Content-Type": content_type}
         if etag is not None:
             headers["If-Match"] = _quoted(etag)
         elif create:

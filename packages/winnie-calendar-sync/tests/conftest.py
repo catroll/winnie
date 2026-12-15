@@ -40,6 +40,7 @@ class FakeCalDAV:
         self.items: dict[str, tuple[bytes, str]] = {}
         self.counter = 0
         self.requests: list[tuple[str, str]] = []
+        self.put_headers: list[dict[str, str]] = []
         self.server = ThreadingHTTPServer(("127.0.0.1", 0), self._handler())
         self.thread = threading.Thread(target=self.server.serve_forever, daemon=True)
         self.thread.start()
@@ -139,6 +140,7 @@ class FakeCalDAV:
                 if not self._authorized():
                     self._send(401)
                     return
+                fake.put_headers.append(dict(self.headers))
                 body = self._read()
                 path = self._path()
                 current = fake.items.get(path)
